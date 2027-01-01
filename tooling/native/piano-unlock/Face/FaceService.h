@@ -488,8 +488,8 @@ private:
         };
         const uint64_t started = nowMs();
         const FingerScan scan = hooks_.fingerprintVerify(uid, live);
-        // A match is checked for opt-out in release(), after OpenDirectory.
-        const bool enabled = scan == FingerScan::Match || (live() && hooks_.fingerprintOwner(user) == uid);
+        // An opt-out during the scan ends it here, before the password is used. release() asks again after OpenDirectory.
+        const bool enabled = live() && hooks_.fingerprintOwner(user) == uid;
         lock.lock();
         if (scanning_ == session) scanning_ = 0;
         if (session_ != session || !fingerLive(session)) {

@@ -53,7 +53,8 @@ _Static_assert(McaFields <= 32, "PianoMca.valid has one bit per field");
  * on the wire is the active firmware set's id for the same key (PianoFwSets.h, piano-fwset, default os3), and what comes back is
  * mapped before any decision. os3 maps every id to itself: today's bytes on the wire, today's decisions. A set that lacks a key
  * resolves to 0: the cycle skips the read, a queued write or auxiliary request of it is refused, MiPPS is refused outright
- * (piano_fwset_mipps). pad2's OS4.0.5.0 set resolves to the same values as os3 (the evidence is in its known-set JSON). */
+ * (piano_fwset_mipps). The OS4 set has the PD class from 0x2100b on one higher (the evidence is in its known-set JSON): a write
+ * with the other generation's id lands on another property, so the set follows the image that is started (piano_mca_firmware). */
 static const struct {uint32_t property; const char *key;} kAllProps[] = {
     {PIANO_MCA_STATUS, "status"},
     {PIANO_MCA_USB_TYPE, "usb_type"},
@@ -109,11 +110,23 @@ static unsigned prop_at(uint32_t property)
     return KALL_PROPS;
 }
 
+static int sFwUnknown;   /* the image is in no set: only ids no known firmware has moved */
+
 /* The active set's ids for every key; os3 gives the constants back (byte-identical). */
 static void fwset_resolve(void)
 {
     const PianoFwSet *s = piano_fwset_active();
-    for (unsigned i = 0; i < KALL_PROPS; ++i) sPropWire[i] = piano_fwset_mca_id(s, kAllProps[i].key);
+    for (unsigned i = 0; i < KALL_PROPS; ++i)
+        sPropWire[i] = sFwUnknown && kAllProps[i].property >= 0x2100bu ? 0 : piano_fwset_mca_id(s, kAllProps[i].key);
+}
+
+const char *piano_mca_firmware(uint32_t mdt_bytes, const uint8_t mdt_sha[32])
+{
+    const PianoFwSet *s = piano_fwset_by_adsp(mdt_bytes, mdt_sha);
+    sFwUnknown = !s;
+    piano_fwset_use(s ? s->id : 0);
+    fwset_resolve();
+    return s ? s->id : 0;
 }
 
 /* canonical -> the id on the wire; 0 refuses. An id outside the table (there is none today) passes as itself. */

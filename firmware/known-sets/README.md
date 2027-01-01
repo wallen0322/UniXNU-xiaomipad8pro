@@ -21,21 +21,29 @@ firmware blob is ever committed here (or anywhere in this repository).
 | `vpu35_4v.mbn` | **changed** (2413256 B vs OS3's 2409160): the video pin refuses; an unsigned sibling appears |
 | `amss20.bin` | changed (6930496 B, = the OS4.0.6 OTA's `amss.bin`); first 512 KiB changed; the name-based Wi-Fi selection (`bd_p81.elf`, `regdb_xiaomi.bin`, …) survives |
 | Bluetooth | the `gngbt*` files are **gone**: OS4 ships `brhbtfw10.tlv` (ROM 0x10) and `brhbtfw20.mbn` (ROM 0x20) — the kext's `gngbtfw20.mbn` name gate no longer matches |
-| ADSP `image/adsp.*` | rebuilt (37 of 56 segments differ) but the MCA property registry is identical — see `mca` in the JSONs |
+| ADSP `image/adsp.*` | rebuilt (37 of 56 segments differ) and the MCA property ids moved — see below and `mca` in the JSONs |
 
 ## MCA property ids (the silent-failure pin)
 
-`package/PianoPower/PianoMca.h` expected HyperOS 4 to insert a property at 0x2100b and shift the later ones by
-one. pad2's OS4.0.5.0 charger firmware proves the opposite: the property registry records in the ADSP
-(`adsp.b10`, 64-byte descriptors with the id at +0x10 and the class mask 0x21000 at +0x14) match record-for-record
-with identical ids after the segments' +8 byte layout shift, and no PD-class id appears or disappears anywhere in
-the 56 segments. The OS4 set therefore carries the **same** ids as OS3 (with the evidence in its `mca` block), and
-MiPPS stays allowed. A set whose ids are not derivable sets `mca.mipps = "refuse"` and the driver falls back to
-plain PD.
+HyperOS 4 inserts a property at 0x2100b of the charger firmware's PD class, so every later id of that class
+(0x2100b–0x21026 of OS3) is one higher; 0x21001–0x2100a and the charger class are unchanged. With the OS3 ids on an OS4
+image nothing fails loudly: the PD state reads 1, the source list reads empty, the authentication waits for an answer
+in the wrong place, and a fixed-voltage request lands on the PPS property. An OS4.0.6.0 unit charged at 5 V from a
+Xiaomi charger for that reason (2027-01-02).
+
+The ids come from the handlers in the ADSP image itself (OS4.0.6.0 and OS4.0.4.0, the same code; the `mca` note in
+`os4.0.5.json` has the details). An earlier version of this page said that they had not moved; its evidence, records in
+`adsp.b10`, is the audio clock table. A set whose ids are not derivable sets `mca.mipps = "refuse"` and the driver falls
+back to plain PD.
 
 ## Selection
 
-Boot arg `piano-fwset=os3|os4` (default os3). Drivers consult the active set when their build-time pin misses and
+PianoPower takes the MCA ids of the ADSP image it starts: the SHA-256 of `image/adsp.mdt` (the signed headers, one per
+build) is looked up in the sets' own pins and their `mca.adsp_mdt` lists (other builds with the same ids). An image in no
+set gets none of the ids that have moved and no MiPPS; a new HyperOS build is added to a list only after its handlers
+were read. `ioreg` shows the choice as `PianoChargerFirmware`.
+
+Boot arg `piano-fwset=os3|os4` (default os3) overrides that and selects the set for the other pins. Drivers consult the active set when their build-time pin misses and
 refuse/degrade loudly (one console line naming the file and the set) on a hash that is in no set. Build gates take
 the same selection from `PIANO_FWSET`. Regenerate the C tables the kexts embed with:
 

@@ -119,6 +119,9 @@ def main():
           'const PianoFwPin *piano_fwset_pin(const PianoFwSet *s, const char *name);',
           '/* 1 when (bytes, sha) is exactly this set\'s pin for name. */',
           'int piano_fwset_match(const PianoFwSet *s, const char *name, uint32_t bytes, const uint8_t sha[32]);',
+          '/* The set whose charger ids the ADSP image with this image/adsp.mdt speaks (the signed headers: one per build); NULL: a',
+          ' * build in no set, whose ids nobody has read. */',
+          'const PianoFwSet *piano_fwset_by_adsp(uint32_t bytes, const uint8_t sha[32]);',
           '/* The set\'s id for an MCA property key; 0 when unknown (the caller must skip or refuse). */',
           'uint32_t piano_fwset_mca_id(const PianoFwSet *s, const char *key);',
           '/* 1 when the set\'s MiPPS ids are known and MiPPS may run. */',
@@ -173,6 +176,12 @@ def main():
         c.append('};')
         c.append('')
 
+    c += ['/* image/adsp.mdt of every ADSP build whose charger ids a set carries: its own pin and the other builds with the same ids. */',
+          'static const struct {const PianoFwSet *set; uint32_t bytes; const uint8_t sha[32];} piano_fwset_adsp[] = {']
+    for s in sets:
+        for r in [r for r in s.get('files', []) if r['name'] == 'adsp.mdt'] + s.get('mca', {}).get('adsp_mdt', []):
+            c.append(f'    {{&{ident("piano_fwset_" + s["id"])}, {r["bytes"]}u, {{{c_bytes(r["sha256"])}}}}},')
+    c += ['    {0, 0u, {0}},', '};', '']
     c += ['static const PianoFwSet *const piano_fwsets[PIANO_FWSET_COUNT] = {']
     c += [f'    &{ident("piano_fwset_" + s["id"])} ,' for s in sets]
     c += ['};', '',
@@ -216,6 +225,17 @@ def main():
           '    if (!s) return 0;',
           '    for (i = 0; i < s->pins; ++i)',
           '        if (!strcmp(s->pin[i].name, name)) return &s->pin[i];',
+          '    return 0;',
+          '}',
+          '',
+          'const PianoFwSet *piano_fwset_by_adsp(uint32_t bytes, const uint8_t sha[32])',
+          '{',
+          '    unsigned i, k;',
+          '    if (!sha) return 0;',
+          '    for (i = 0; piano_fwset_adsp[i].set; ++i) {',
+          '        for (k = 0; k < 32 && piano_fwset_adsp[i].sha[k] == sha[k]; ++k) {}',
+          '        if (k == 32 && piano_fwset_adsp[i].bytes == bytes) return piano_fwset_adsp[i].set;',
+          '    }',
           '    return 0;',
           '}',
           '',

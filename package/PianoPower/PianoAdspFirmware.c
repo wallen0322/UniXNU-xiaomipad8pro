@@ -14,6 +14,7 @@
 #include <sys/fcntl.h>
 #include <sys/kauth.h>
 #include <IOKit/IOLib.h>
+#include "ChargeMipps.h"   // piano_mipps_sha256
 #include "FatVolume.h"
 #include "QcomMdt.h"
 #include "PianoAdsp.h"
@@ -137,6 +138,26 @@ static int openModem(const char *name, struct modem_image **image, uint64_t *siz
     *image = m;
     *size = m->split.size;
     return 0;
+}
+
+int piano_fw_mdt_digest(const char *name, uint32_t *bytes, uint8_t sha[32])
+{
+    char path[48];
+    FatFile file;
+    int rc = mountPartition();
+    if (rc) return rc;
+    snprintf(path, sizeof path, "image/%s.mdt", name);
+    if (fat_open(gVolume, path, &file)) return ENOENT;
+    if (!file.size || file.size > 1024 * 1024) return EFTYPE;
+    uint8_t *copy = IOMallocData(file.size);
+    if (!copy) return ENOMEM;
+    rc = fat_read(gVolume, &file, 0, copy, file.size) ? EIO : 0;
+    if (!rc) {
+        piano_mipps_sha256(copy, file.size, sha);
+        *bytes = file.size;
+    }
+    IOFreeData(copy, file.size);
+    return rc;
 }
 
 // ---- both kinds ----

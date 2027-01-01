@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "shift",
   "short_name": "shift",
-  "kind": "Host-test fixture: the +1 PD-class shift the PianoMca.h comment used to expect from HyperOS 4 (every id at or above 0x2100b moved up one; the charger class unchanged). Not a real firmware set.",
+  "kind": "Host-test fixture: the +1 PD-class shift of HyperOS 4 (every id at or above 0x2100b moved up one; the charger class unchanged). Not a real firmware set.",
   "os_build": "shift-fixture",
   "mca": {
     "mipps": "ok",

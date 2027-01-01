@@ -49,11 +49,10 @@ extern "C" {
 #define PIANO_MCA_UCSI_REQUEST_BYTES 12u
 
 /* Properties; bits 31:16 are the class (0 charger and battery, 2 USB and PD). The ids here are the OS3 firmware's and the canonical
- * ones of the codec: every request maps them through the active firmware set (piano_fwset_active, the boot arg piano-fwset, default
- * os3) at send, and every answer back. pad2's OS4.0.5.0 charger firmware carries the SAME ids (the property registry in its adsp.b10
- * matches OS3's record for record; the +1 shift this comment expected does not exist in that build), so os4 behaves like os3 here; a
- * set whose table lacks a key has the codec skip the read or refuse the write, and piano_fwset_mipps false refuses MiPPS (plain PD
- * only). */
+ * ones of the codec: every request maps them through the active firmware set (the one of the ADSP image that is started,
+ * piano_mca_firmware; the boot arg piano-fwset overrides it) at send, and every answer back. HyperOS 4 inserts a property at 0x2100b:
+ * every later id of the PD class is one higher there (firmware/known-sets/os4.0.5.json has the evidence); a set whose table lacks a
+ * key has the codec skip the read or refuse the write, and piano_fwset_mipps false refuses MiPPS (plain PD only). */
 #define PIANO_MCA_STATUS 0x2001u
 /* The input path, read only here (§5c): the charger firmware can suspend the USB input independently of the input current limit and
  * the charger's enable bit, and its automatic input-current limiting (AICL) walks the limit down when the source sags. Ids from the
@@ -230,6 +229,9 @@ void piano_mca_watch_set(PianoMcaOfferWatch *w, uint32_t pps_word);
 uint32_t piano_mca_watch_next(PianoMcaOfferWatch *w, uint64_t now, uint8_t out[PIANO_MCA_REQUEST_BYTES]);
 int piano_mca_watch_receive(PianoMcaOfferWatch *w, const uint8_t *data, uint32_t length);
 
+/* Before the DSP starts: takes the ids of the image with this image/adsp.mdt (its size and SHA-256) and returns the set's id. NULL: a
+ * build nobody has read; then no id from 0x2100b on goes out (those moved once already) and MiPPS has to stay off. */
+const char *piano_mca_firmware(uint32_t mdt_bytes, const uint8_t mdt_sha[32]);
 void piano_mca_init(PianoMca *m, unsigned policy, int hv_allowed);
 /* The channel came up (a started firmware is on its own defaults: everything is set again) or went down. */
 void piano_mca_link(PianoMca *m, int up);

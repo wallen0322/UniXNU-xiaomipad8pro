@@ -149,6 +149,7 @@ struct Args {
   bool sourceLease;                      // the USB host source lease from the firmware's VBUS (FirmwareSource.h): policy, writes,
                                          // board, UCSI and the own-bus guard on; no switch. reverseVbus = our own SC8541 writes.
   bool healthGiven;                      // piano-power-health came from the boot line (the owner rule: it never does)
+  bool fwsetGiven;                       // piano-fwset is on the boot line: it stands, whatever image is started
   bool mipps;                            // the firmware set carries the MiPPS property ids (ChargeMipps.h), and a proof can come
   bool hasRtcOffset;
   bool rtcStore;                         // piano-rtc-store, 1 by default: keepRtcCell writes the SDAM offset cell
@@ -162,6 +163,7 @@ Args gArgs;
 // MiPPS's keys (ChargeMipps.h): read once from the private file through its PRIVATE pin, kept in kernel memory only, never logged.
 PianoMippsKeys gMippsKeys;        // the keys (mippsLoadKeys), the engine's (serviceMipps)
 char gMippsText[200] = "not run yet";
+char gChargerFw[96] = "not read yet";   // whose property ids are in use (piano_power_charger_firmware); ioreg PianoChargerFirmware
 PianoMipps gMipps;                // the engine (ChargeMipps.h) and its transport: globals (PianoPower's instance is at its size cap)
 PianoMcaAux gMippsAux;
 bool gMippsActive = false, gMippsWasAttached = false;
@@ -308,10 +310,11 @@ void readArgs()
   gArgs.hasRtcOffset = PE_parse_boot_argn("piano-rtc-offset", &gArgs.rtcOffset, sizeof gArgs.rtcOffset);
   // the SDAM offset cell follows the clock (keepRtcCell, docs/drivers/rtc.md §10): 1 (default) on, 0 never written
   gArgs.rtcStore = bootArg("piano-rtc-store", 1) != 0;
-  // The firmware known set this boot runs against (firmware/known-sets/, boot arg piano-fwset=os3|os4, default os3): the MCA
-  // property ids and the MiPPS gate come from it (PianoMca.c maps through piano_fwset_active at every send and answer).
+  // The firmware known set this boot runs against (firmware/known-sets/): the MCA property ids and the MiPPS gate come from it
+  // (PianoMca.c maps through piano_fwset_active at every send and answer). It is the started image's own
+  // (piano_power_charger_firmware) unless the boot arg piano-fwset=os3|os4 names one.
   char fwset[12] = {};
-  PE_parse_boot_argn("piano-fwset", fwset, sizeof fwset - 1);
+  gArgs.fwsetGiven = PE_parse_boot_argn("piano-fwset", fwset, sizeof fwset - 1) && fwset[0];
   piano_fwset_use(fwset);
   const PianoFwSet *fw = piano_fwset_active();
   if (gArgs.mipps && !piano_fwset_mipps(fw)) {
@@ -765,6 +768,21 @@ GaugeReading readBus(GaugeBus &b, bool readTimes = false)
 }
 
 }  // namespace
+
+// On the DSP thread before the DSP runs, so before any property goes out. HyperOS 4 moved the PD class by one: with the other
+// generation's ids nothing reads and a voltage request lands on another property, so a build in no known set gets none of them.
+extern "C" void piano_power_charger_firmware(uint32_t mdt_bytes, const uint8_t *mdt_sha)
+{
+  if (gArgs.fwsetGiven) {
+    snprintf(gChargerFw, sizeof gChargerFw, "%s (piano-fwset)", piano_fwset_active()->id);
+  } else if (const char *set = piano_mca_firmware(mdt_bytes, mdt_sha)) {
+    snprintf(gChargerFw, sizeof gChargerFw, "%s (recognised)", set);
+  } else {
+    gArgs.mipps = false;
+    strlcpy(gChargerFw, "in no known set: no PD property ids, no MiPPS, the firmware's own charging", sizeof gChargerFw);
+  }
+  note("charger firmware: %s", gChargerFw);
+}
 
 extern "C" uint32_t piano_power_offer_poll(void)
 {
@@ -3427,6 +3445,7 @@ void PianoPower::report()
 {
   const uint64_t t = (nowMs() - fStartMs) / 1000;
   char line[520];   // one line buffer for every section: the report's frame stays small
+  setProperty("PianoChargerFirmware", gChargerFw);
   sampleGauges(gArgs.psFields);
   fGaugeCadence.sampled(nowMs());   // the 5 s cadence counts from the report's own sample too
   if (fGauges) {

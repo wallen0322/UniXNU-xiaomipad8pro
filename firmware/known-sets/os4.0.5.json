@@ -33,9 +33,20 @@
     }
   },
   "mca": {
-    "note": "The OS4.0.5.0 charger property ids, derived from pad2's own OS4 ADSP images (pad2 NAS backup, modem_a FAT image/adsp.*) against the pinned OS3 images: the property registry records in adsp.b10 (64-byte descriptors, id at +0x10, class mask 0x21000 at +0x14) match record-for-record with IDENTICAL ids after the segments' +8 byte layout shift - OS4 0x34fd0/0x35090/0x350d0/0x37628 -> OS4 0x34fd8/0x35098/0x350d8/0x37630 all carry the same ids (0x21020, 0x2100c, 0x21010, 0x21018). The full unaligned u32 scan over all 56 OS4 adsp.bNN segments finds no id that OS3 lacks and none missing that OS3 has. The +1 shift the PianoMca.h comment expected (\"HyperOS 4 inserts one at 0x2100b\") does NOT exist in this build: OS4.0.5.0's ids are byte-for-byte the OS3 ids.",
+    "note": "The HyperOS 4 charger property ids: HyperOS 4 inserts one property at 0x2100b, so the PD-class ids from there on are the OS3 ones plus one; 0x21001-0x2100a and the charger class are unchanged. Read from the ADSP image itself (OS4.0.6.0 and OS4.0.4.0, the same code in both; OS4.0.5.0 lies between them): the set handler takes 0x21018 as the PPS word (high half x 20 mV, low half x 50 mA) and 0x21019 as one fixed voltage, the get handler answers the PD state at 0x2100e (2 for the sink's ready state) and the source list (at least 28 bytes) at 0x21012, and dpm_get_xm_vdm_data names CURRENT_STATE 0x2100e, ADAPTER_ID 0x2100f, UVDM_STATE 0x21013. Seen from outside on an OS4.0.6.0 unit: with the OS3 ids the PD state read 1 and the list 0 for the whole of a live PD contract. An earlier note here said the ids had not moved; its evidence, records in adsp.b10, is the audio clock table and has nothing to do with the charger.",
     "mipps": "ok",
-    "same_as_os3": true,
+    "adsp_mdt": [
+      {
+        "os_build": "OS4.0.4.0.XPYCNXM",
+        "bytes": 8364,
+        "sha256": "6b4e45f96d394a6d851337deba968fea84b0cb2c908fdd3fce5d545aad3d3d0a"
+      },
+      {
+        "os_build": "OS4.0.6.0.XPYCNXM",
+        "bytes": 8364,
+        "sha256": "e511a6face033a055c3d4c6c638756520ccdc9860a81e454d6f013ce56ec9c39"
+      }
+    ],
     "ids": {
       "status": "0x2001",
       "usb_type": "0x20001",
@@ -69,18 +80,18 @@
       "mipps_version": "0x21003",
       "mipps_vdm_base": "0x21003",
       "mipps_auth": "0x21007",
-      "data_role": "0x2100c",
-      "pd_state": "0x2100d",
-      "mipps_adapter_id": "0x2100e",
-      "pd_verified": "0x21010",
-      "pdos": "0x21011",
-      "mipps_uvdm_state": "0x21012",
-      "typec_mode": "0x21015",
-      "pps": "0x21017",
-      "pd_fixed": "0x21018",
-      "otg_plugin": "0x21020",
-      "cc_toggle": "0x21021",
-      "snk_src": "0x21022"
+      "data_role": "0x2100d",
+      "pd_state": "0x2100e",
+      "mipps_adapter_id": "0x2100f",
+      "pd_verified": "0x21011",
+      "pdos": "0x21012",
+      "mipps_uvdm_state": "0x21013",
+      "typec_mode": "0x21016",
+      "pps": "0x21018",
+      "pd_fixed": "0x21019",
+      "otg_plugin": "0x21021",
+      "cc_toggle": "0x21022",
+      "snk_src": "0x21023"
     }
   },
   "files": [

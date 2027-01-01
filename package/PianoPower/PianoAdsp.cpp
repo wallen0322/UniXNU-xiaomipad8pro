@@ -1207,6 +1207,10 @@ bool start() {
     if (rc) {note("fw: ", path); fail(PianoAdspFirmware, rc); return false;}
     gAdspKib = (uint32_t)(adsp.size >> 10);
     say("firmware: %s (%u KiB, %u segments; DTB image %u segments)", path, gAdspKib, adsp.mdt.count, dtb.mdt.count);
+    uint32_t mdtBytes = 0;
+    uint8_t mdtSha[32];
+    const bool digest = !chosen && !piano_fw_mdt_digest("adsp", &mdtBytes, mdtSha);
+    piano_power_charger_firmware(mdtBytes, digest ? mdtSha : nullptr);
     stage(PianoAdspFirmware);
     if (gSlaveBits > 0) {  // running already: left alone
         note("", "the DSP is running already");

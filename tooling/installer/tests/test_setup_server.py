@@ -456,6 +456,26 @@ class Protocol(Case):
         self.assertEqual(reboots, ['reboot'])
         self.assertEqual(t.changes, 0)
 
+    def test_fastbootd_is_asked_for_as_android_does_also_with_macos_alone(self):
+        t, reboots = self.installed('macos'), []
+        misc = t.root / 'dev/disk/by-partlabel/misc'
+        kept = bytes(range(256)) * 128   # Xiaomi's own bytes, and the state of an update at 32 KiB
+        misc.write_bytes(b'boot-recovery'.ljust(64, b'\0') + b'recovery\n--wipe_data\n'.ljust(800, b'\0') + kept)
+        server, sent = self.server(t, reboot=reboots.append)
+        self.assertEqual(self.check(sent[-1])['screen'], 'welcome')
+        self.act(server, dict(action='reboot_fastbootd'), dict(action='reboot'))
+        data = misc.read_bytes()
+        self.assertEqual((data[:864], data[864:]), (b'boot-fastboot'.ljust(864, b'\0'), kept))   # and no wipe is left asked for
+        self.assertEqual(reboots, ['reboot-fastbootd'])
+        # Without Android's kernel there is no recovery to start: nothing is asked for, and the screen says why.
+        t, reboots = self.installed('macos'), []
+        server, sent = self.server(t, reboot=reboots.append)
+        with mock.patch.object(tablet.TabletInstaller, 'slot_boot_has_android', lambda self, slot='a': False):
+            self.act(server, dict(action='reboot_fastbootd'))
+        error = self.check(sent[-1])
+        self.assertEqual((error['screen'], reboots), ('error', []))
+        self.assertIn('boot_a', error['detail'])
+
     def test_recovery_during_update_preview_restores_read_only_access(self):
         t = self.installed()
         server, sent = self.server(t)

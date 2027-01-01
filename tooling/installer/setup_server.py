@@ -20,11 +20,12 @@ import urllib.request
 
 from board import REPO
 import account_recipe
+import fastbootd
 import feedback
 from network import Network, parse_version
 from progress import NOMINAL_BYTES, STATUS, STEPS, Progress, nominal_rate
 import tablet
-from layout import GIB, LAYOUT_SYSTEMS, LAYOUTS, LEAST_GIB, SHARED_NAME, log_line, note, plan, shares, unrecognised
+from layout import GIB, LAYOUT_SYSTEMS, LAYOUTS, LEAST_GIB, SHARED_NAME, log_line, need, note, plan, shares, unrecognised
 
 sys.path.insert(0, str(REPO / 'tooling/userland/account-setup'))
 import account_seed  # noqa: E402
@@ -148,7 +149,7 @@ class Server(tablet.Events, Network):
         self.options = installer_options or {}
         self.net = net or self.net
         self.release = release or {}
-        self.reboot_command = reboot or (lambda action: subprocess.run(
+        self.reboot_command = reboot or (lambda action: fastbootd.restart() if action == 'reboot-fastbootd' else subprocess.run(
             ['sh', '-c', 'sync; ' + ('reboot-bootloader' if action == 'reboot-bootloader' else f'{action} -f')]))
         self.latest_release = latest_release or self.latest_release
         self.log = Log()
@@ -912,6 +913,13 @@ class Server(tablet.Events, Network):
                 self.probe.reboot_to_android()
             self.stopping = True
             self.reboot_command('reboot')
+        elif kind == 'reboot_fastbootd' and not self.stopping:
+            need(self.probe is not None and self.probe.slot_boot_has_android('a'),
+                 'boot_a 里没有安卓的内核，进不了 fastbootd / boot_a has no Android kernel, so there is no fastbootd', 'no-recovery')
+            with contextlib.redirect_stdout(self.log):
+                fastbootd.request(self.probe.channel, self.probe.fb)
+            self.stopping = True
+            self.reboot_command('reboot-fastbootd')
         elif kind in ('reboot', 'poweroff') and not self.stopping:
             # The countdown and the button may both send it: the first one counts.
             self.stopping = True

@@ -212,6 +212,8 @@ class Shell(LocalSerial):
             return 'boot_a marked'
         elif name == 'blockdev':
             assert len(words) == 3, words   # BusyBox's takes one device
+            if words[1] == '--getro':
+                return str(int(not self.writable))
             if words[1] in ('--setrw', '--setro') and words[2] == tablet.CFG['disk']:
                 self.writable = words[1] == '--setrw'
             if words[1] == '--rereadpt':

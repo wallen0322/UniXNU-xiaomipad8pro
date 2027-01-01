@@ -685,6 +685,33 @@ class Transactions(Case):
             self.app(t2, 'restore-android').run()
         self.assertEqual((t2.log, t2.parts, t2.boot('boot_a')), ([], before2, before_boot))
 
+    def test_a_cut_return_to_android_goes_on_or_has_left_android(self):
+        """The power gone at each change of a return from macOS alone: either the backup is still there and the return goes on, or Android's own
+        boot images and a data partition are, which is a tablet that starts Android."""
+        stock = self.tablet()
+        reference = self.installed('macos')
+        reference.changes = 0
+        self.app(reference, 'restore-android').run()
+        self.assertGreater(reference.changes, 8)
+        for cut in range(reference.changes):
+            with self.subTest(cut=cut, of=reference.changes):
+                t = self.installed('macos')
+                app = self.app(t, 'restore-android')   # it starts the tablet anew, and with it ends a cut
+                t.changes, t.cut = 0, cut
+                with self.assertRaises(Stop):
+                    app.run()
+                t.reset()
+                app = self.app(t, 'restore-android')
+                app.connect()
+                again = 'restore-android' in app.modes()
+                app.cleanup()
+                if again:
+                    self.app(t, 'restore-android').run()
+                else:
+                    self.assertNotIn('macos', t.parts)
+                self.assertEqual({name: t.boot(name) for name in t.triplet}, {name: stock.boot(name) for name in t.triplet})
+                self.assertIn('userdata', t.parts)
+
     def test_macos_alone_goes_back_to_the_tablet_as_it_was(self):
         place = lambda t: {n: (p['number'], p['first'], p['last'], p['kind']) for n, p in t.parts.items()}  # noqa: E731
         stock = self.tablet()

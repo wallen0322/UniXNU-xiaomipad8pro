@@ -119,14 +119,14 @@ func (u *ui) progress() {
 		if left < 60 {
 			s.lead = u.t("不到 1 分钟了", "Less than a minute left")
 		} else {
-			s.lead = fmt.Sprintf(u.t("还要约 %d 分钟", "About %d min left"), int(math.Ceil(left/60)))
+			s.lead = fmt.Sprintf(u.t("大约还要 %d 分钟", "About %d min left"), int(math.Ceil(left/60)))
 		}
 	} else {
-		s.lead = u.t("正在估算时间…", "Working out the time…")
+		s.lead = u.t("正在计算剩余时间…", "Working out the time…")
 	}
-	s.note = u.t("可以拔掉连 Mac 的线。\n完成前不要关机。", "The cable to the Mac may be unplugged. Do not power off.")
+	s.note = u.t("数据线可以拔了。\n完成之前别关机。", "The cable may be unplugged. Do not power off.")
 	if low(u.msg) {
-		s.note = u.t("电量不到 30%，接着充电器。\n完成前不要关机。", "Below 30%: keep the charger connected and do not power off.")
+		s.note = u.t("电量不到 30%，别拔充电器。\n完成之前别关机。", "Below 30%: keep the charger connected and do not power off.")
 	}
 	s.note += "\n" + u.t("电量 ", "Battery ") + u.battery(u.msg)
 	s.more = func(y, end int) {
@@ -138,7 +138,7 @@ func (u *ui) progress() {
 			}
 			if o.str("id") == "download" {
 				at := rect{sideX, end - 84, sideIn, 84}
-				text, face, letters := u.t("更换网络或代理", "Change network or proxy"), later, white
+				text, face, letters := u.t("换网络或代理", "Change network or proxy"), later, white
 				if u.stopping {
 					text, letters = u.t("正在停止下载…", "Stopping the download…"), rule2
 				} else if u.down("network") {
@@ -269,26 +269,26 @@ func (u *ui) done() {
 	s := side{percent: -1, step: -1, title: u.t("装好了", "Installed"), next: u.t("重启进入 macOS", "Restart into macOS"), act: func() {
 		u.end = 0
 		u.ask(object{"action": "reboot"}, u.t("正在重启…", "Restarting…"))
-	}, lead: u.t("重启后就进入 macOS。", "macOS starts after the restart.")}
+	}, lead: u.t("重启后就能用 macOS 了。", "macOS starts after the restart.")}
 	switch mode {
 	case "restore-android":
-		s.title, s.next = u.t("已恢复原厂系统", "The original system is back"), u.t("重启进入 HyperOS", "Restart into HyperOS")
-		s.lead = u.t("重启后像新平板一样设置 HyperOS。", "Set up HyperOS after the restart, like a new tablet.")
+		s.title, s.next = u.t("安卓恢复好了", "Android is back"), u.t("重启进入安卓", "Restart into Android")
+		s.lead = u.t("重启后像新平板一样重新设置就行。", "Set up Android after the restart, like a new tablet.")
 	case "update":
 		s.title = u.t("更新好了", "Updated")
-		s.lead = u.t("重启后就是新版本，数据都在。", "The new version starts after the restart, with all your data.")
+		s.lead = u.t("重启后就是新版，数据都在。", "The new version starts after the restart, with all your data.")
 	case "update-installer":
-		s.title, s.next = u.t("安装器已更新", "The installer is updated"), u.t("重启", "Restart")
-		s.lead = u.t("重启后自动继续更新，不用操作。", "The update goes on by itself after the restart.")
+		s.title, s.next = u.t("安装器更新好了", "The installer is updated"), u.t("重启", "Restart")
+		s.lead = u.t("重启后会自动接着更新，不用管它。", "The update goes on by itself after the restart.")
 	}
 	command := ""
 	switch note {
 	case "slot-b":
 		command = "fastboot --set-active=b"
-		s.lead = u.t("还差一步，要在电脑上完成。", "One step is left, on a computer.")
+		s.lead = u.t("还差一步，要用电脑完成。", "One step is left, on a computer.")
 	case "inactive":
 		command = "fastboot --set-active=a"
-		s.lead = u.t("都写好了。还差一步，要在电脑上完成。", "Everything is written. One step is left, on a computer.")
+		s.lead = u.t("文件都写好了。还差一步，要用电脑完成。", "Everything is written. One step is left, on a computer.")
 	case "unmarked":
 		command = "fastboot --set-active=a"
 	}
@@ -306,9 +306,9 @@ func (u *ui) done() {
 	}
 	var all []group
 	if command != "" {
-		title := u.t("重启后，在电脑上依次运行", "After the restart, run on a computer")
+		title := u.t("重启后，在电脑上运行这两条命令", "After the restart, run on a computer")
 		if note == "unmarked" {
-			title = u.t("平板如果停在 fastboot，在电脑上依次运行", "If the tablet stops in fastboot, run on a computer")
+			title = u.t("如果平板停在 fastboot，在电脑上运行这两条命令", "If the tablet stops in fastboot, run on a computer")
 		}
 		all = append(all, group{title, red, []string{command, "fastboot reboot"}})
 	}

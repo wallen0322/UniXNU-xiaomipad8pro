@@ -125,7 +125,7 @@ func (u *ui) main(at rect, s side) {
 	if s.hold && !off {
 		if u.down("next") {
 			if !u.fired {
-				text = u.t("继续按住", "Keep holding")
+				text = u.t("别松手…", "Keep holding")
 			}
 			done := int(float64(at.w) * clamp(float64(u.ms-u.since)/holdTime))
 			u.c.within(rect{at.x, at.y, done, at.h}, func() { u.c.box(at, peach, all(14)) })
@@ -139,7 +139,7 @@ func (u *ui) main(at rect, s side) {
 }
 
 func (u *ui) steps(y, now int) {
-	names := []string{u.t("系统", "System"), u.t("账户", "Account"), u.t("网络", "Network"), u.t("确认", "Confirm")}
+	names := []string{u.t("方案", "Systems"), u.t("账户", "Account"), u.t("网络", "Network"), u.t("确认", "Confirm")}
 	w := (sideIn - 6*(len(names)-1)) / len(names)
 	for i, name := range names {
 		face, letters := later, pale

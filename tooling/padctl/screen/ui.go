@@ -153,6 +153,11 @@ func (u *ui) show(msg object) {
 		u.flow = true
 	case "welcome":
 		u.flow = false
+		if plan := msg.obj("plan"); plan != nil {
+			u.choose(plan.str("selected"))
+			u.region = plan.str("region")
+			u.flow = true
+		}
 	case "wifi":
 		u.enterWifi(entering)
 	case "account":

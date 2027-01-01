@@ -20,24 +20,24 @@ func (u *ui) named(table map[string]name, id string) string {
 }
 
 var systems = map[string]name{
-	"android": {"HyperOS", "HyperOS"}, "windows": {"Windows", "Windows"}, "linux": {"Ubuntu", "Ubuntu"},
+	"android": {"安卓", "Android"}, "windows": {"Windows", "Windows"}, "linux": {"Ubuntu", "Ubuntu"},
 	"shared": {"共享空间", "Shared"}, "macos": {"macOS", "macOS"},
 }
 
 var contents = map[string]name{
-	"android_data":     {"HyperOS 里的应用和数据", "Apps and data in HyperOS"},
-	"android_system":   {"HyperOS 系统本身", "The HyperOS system itself"},
-	"macos_data":       {"macOS 里的全部数据", "All data in macOS"},
-	"windows_data":     {"Windows 的分区", "The Windows partition"},
-	"linux_data":       {"Ubuntu 里的全部数据", "All data in Ubuntu"},
+	"android_data":     {"安卓里的应用和数据", "Apps and data in Android"},
+	"android_system":   {"安卓系统本身", "The Android system itself"},
+	"macos_data":       {"macOS 里的所有数据", "All data in macOS"},
+	"windows_data":     {"Windows 分区里的内容", "The Windows partition"},
+	"linux_data":       {"Ubuntu 里的所有数据", "All data in Ubuntu"},
 	"shared_data":      {"共享空间里的文件", "The files in Shared"},
 	"other_partitions": {"其他工具建的分区", "Partitions another tool made"},
-	"all":              {"macOS 和平板上的全部数据", "macOS and everything else on this tablet"},
+	"all":              {"macOS 和平板上的所有数据", "macOS and everything else on this tablet"},
 }
 
 var stepNames = map[string]name{
-	"check": {"检查", "Check"}, "partition": {"分区", "Partition"}, "download": {"下载", "Download"},
-	"assemble": {"组装", "Assemble"}, "boot": {"启动项", "Boot"},
+	"check": {"检查", "Check"}, "partition": {"划分空间", "Storage"}, "download": {"下载", "Download"},
+	"assemble": {"安装", "Install"}, "boot": {"启动设置", "Start-up"},
 }
 
 // Each in its own language.
@@ -61,9 +61,9 @@ func (u *ui) gb(n int) string { return itoa(n) + " GB" }
 
 func (u *ui) minutes(n int) string {
 	if n <= 1 {
-		return u.t("约 1 分钟", "About a minute")
+		return u.t("大约 1 分钟", "About a minute")
 	}
-	return fmt.Sprintf(u.t("约 %d 分钟", "About %d minutes"), n)
+	return fmt.Sprintf(u.t("大约 %d 分钟", "About %d minutes"), n)
 }
 
 func clock(seconds int) string { return fmt.Sprintf("%d:%02d", seconds/60, seconds%60) }
@@ -82,7 +82,7 @@ func (u *ui) battery(m object) string {
 	case charging:
 		text += u.t("，已接电源", ", plugged in")
 	case low(m):
-		text += u.t("，请接充电器", ", plug in the charger")
+		text += u.t("，请接上充电器", ", plug in the charger")
 	}
 	return text
 }
@@ -97,5 +97,5 @@ func (u *ui) change() string {
 	if from := c.str("from"); from != "" {
 		to = from + " → " + to
 	}
-	return fmt.Sprintf(u.t("macOS %s，要有两段各 %d GB 的空闲空间", "macOS %s; needs two free pieces of %d GB"), to, int(c.num("gib")))
+	return fmt.Sprintf(u.t("macOS %s，需要两块 %d GB 的空闲空间", "macOS %s; needs two free pieces of %d GB"), to, int(c.num("gib")))
 }

@@ -81,26 +81,26 @@ func (u *ui) input(name, label string, at rect, secret bool) {
 func (u *ui) account() {
 	userOK := goodUser.MatchString(u.user)
 	ready := userOK && u.pass != ""
-	u.side(side{percent: -1, step: 1, back: u.do("back"), title: u.t("创建你的账户", "Create your account"),
-		lead: u.t("以后用它登录 macOS。", "The name and password for macOS."), next: u.t("继续", "Continue"), off: !ready, act: func() {
+	u.side(side{percent: -1, step: 1, back: u.do("back"), title: u.t("设置登录账户", "Create your account"),
+		lead: u.t("装好后用它登录 macOS。", "The name and password for macOS."), next: u.t("继续", "Continue"), off: !ready, act: func() {
 			if ready {
 				u.ask(object{"action": "account", "user": u.user, "password": u.pass, "confirm": u.pass}, u.t("请稍等…", "One moment…"))
 			}
 		}})
 	u.input("user", u.t("用户名", "Name"), rect{rightX, 80, rightW, 138}, false)
 	u.input("pass", u.t("密码", "Password"), rect{rightX, 242, rightW, 138}, true)
-	hint, col := u.t("请记住这个密码，忘了只能重装。", "Remember this password: without it, macOS has to be installed again."), soft
+	hint, col := u.t("记住这个密码，忘了就只能重装。", "Remember this password: without it, macOS has to be installed again."), soft
 	switch fault := u.msg.str("error"); {
 	case u.user != "" && !userOK:
-		hint, col = u.t("用户名以小写字母开头，只能用小写字母、数字和下划线，最多 31 位。", "Start with a small letter; only small letters, digits and underscores, 31 at most."), red
+		hint, col = u.t("用户名要用小写字母开头，只能有小写字母、数字和下划线，最多 31 位。", "Start with a small letter; only small letters, digits and underscores, 31 at most."), red
 	case fault == "reserved":
-		hint, col = u.t("这个用户名是系统自己用的，换一个。", "macOS uses this name itself. Choose another."), red
+		hint, col = u.t("这个名字系统自己要用，换一个吧。", "macOS uses this name itself. Choose another."), red
 	case fault == "user":
-		hint, col = u.t("这个用户名不能用，换一个。", "This name cannot be used. Choose another."), red
+		hint, col = u.t("这个名字不能用，换一个吧。", "This name cannot be used. Choose another."), red
 	case fault != "":
-		hint, col = u.t("这个密码不能用，换一个。", "This password cannot be used. Choose another."), red
+		hint, col = u.t("这个密码不能用，换一个吧。", "This password cannot be used. Choose another."), red
 	case u.pass == "":
-		hint = u.t("没有默认密码，只有你知道。", "There is no default password. Only you know it.")
+		hint = u.t("密码自己定，没有默认密码。", "There is no default password. Only you know it.")
 	}
 	u.para(rightX, 396, rightW, hint, noteStyle.in(col))
 	u.keyboard()
@@ -143,8 +143,8 @@ func (u *ui) wifi() {
 	chosen, connecting := u.network(u.ssid), u.msg.str("connecting")
 	need := 8 - len(u.psk)
 	secure := chosen.yes("secure")
-	s := side{percent: -1, step: -1, back: u.do("back"), title: u.t("连接网络", "Connect to a network"), next: u.t("连接", "Connect"),
-		lead: u.t("安装要从网上下载文件。", "The installation downloads files."),
+	s := side{percent: -1, step: -1, back: u.do("back"), title: u.t("连接 Wi-Fi", "Connect to Wi-Fi"), next: u.t("连接", "Connect"),
+		lead: u.t("安装时要联网下载文件。", "The installation downloads files."),
 		off:  chosen == nil || secure && need > 0, act: func() {
 			u.tried = u.ssid
 			u.ask(object{"action": "wifi_connect", "ssid": u.ssid, "psk": u.psk, "proxy": u.proxy}, u.t("正在连接…", "Connecting…"))
@@ -153,9 +153,9 @@ func (u *ui) wifi() {
 		s.step = 2
 	}
 	if mib := u.msg.num("download_mib"); mib >= 1024 {
-		s.lead = fmt.Sprintf(u.t("要下载约 %.0f GB。", "About %.0f GB to download."), mib/1024)
+		s.lead = fmt.Sprintf(u.t("大约要下载 %.0f GB。", "About %.0f GB to download."), mib/1024)
 	} else if mib > 0 {
-		s.lead = fmt.Sprintf(u.t("要下载约 %.0f MB。", "About %.0f MB to download."), mib)
+		s.lead = fmt.Sprintf(u.t("大约要下载 %.0f MB。", "About %.0f MB to download."), mib)
 	}
 	if connecting != "" {
 		s.next, s.off = u.t("正在连接…", "Connecting…"), true
@@ -167,11 +167,11 @@ func (u *ui) wifi() {
 	if u.field != "" {
 		bottom = keysTop - 20
 	}
-	u.line(rightX, 70, w, u.t("选一个网络", "Choose a network"), headStyle)
+	u.line(rightX, 70, w, u.t("选择 Wi-Fi", "Choose a network"), headStyle)
 	u.plain("scan", rightX+w+24, 34, true, u.t("刷新", "Refresh"), u.do("wifi_scan"))
 	nets := u.msg.list("networks")
 	if len(nets) == 0 {
-		u.para(rightX, 130, w, u.t("没有找到网络，点“刷新”再找一次。", "No networks found. Tap Refresh to look again."), noteStyle)
+		u.para(rightX, 130, w, u.t("没找到 Wi-Fi，点“刷新”再试试。", "No networks found. Tap Refresh to look again."), noteStyle)
 	}
 	u.list("nets", rect{rightX, 112, w, bottom - 112}, false, func(y int) int {
 		for _, v := range nets {
@@ -191,7 +191,7 @@ func (u *ui) wifi() {
 				edge = green
 			}
 			u.c.frame(at, edge, face, 4, 14)
-			tag := u.t("不用密码", "Open")
+			tag := u.t("无密码", "Open")
 			if n.yes("secure") {
 				tag = ""
 			}
@@ -227,25 +227,25 @@ func (u *ui) wifi() {
 		y += 138 + 14
 	}
 	fault := map[string]string{
-		"auth":    u.t("密码不对，重新输入。", "The password is not right."),
-		"dhcp":    u.t("连上了，但没有分到网络地址。", "Connected, but no address was given."),
-		"dns":     u.t("连上了，但这个网络不能解析网址。换一个网络，或填写 IP 形式的代理。", "Connected, but this network finds no addresses. Choose another, or enter a proxy by its IP address."),
-		"proxy":   u.t("连不上这个代理，检查地址和端口。", "The proxy does not answer. Check its address and port."),
-		"timeout": u.t("连接超时，再试一次。", "It took too long. Try again."),
+		"auth":    u.t("密码不对，再输一次。", "The password is not right."),
+		"dhcp":    u.t("连上了，但上不了网。再试一次，或换一个 Wi-Fi。", "Connected, but no address was given."),
+		"dns":     u.t("连上了，但打不开网址。换一个 Wi-Fi，或者用 IP 地址填代理。", "Connected, but this network finds no addresses. Choose another, or enter a proxy by its IP address."),
+		"proxy":   u.t("代理连不上，检查一下地址和端口。", "The proxy does not answer. Check its address and port."),
+		"timeout": u.t("等太久没连上，再试一次。", "It took too long. Try again."),
 	}[u.msg.str("error")]
 	switch {
 	case fault != "" && connecting == "" && !u.busy():
 		y = u.para(x, y, w, fault, noteStyle.in(red)) + 8
 	case chosen == nil:
 	case !secure:
-		y = u.para(x, y, w, u.t("这个网络不用密码。", "This network needs no password."), noteStyle) + 8
+		y = u.para(x, y, w, u.t("这个 Wi-Fi 不用密码。", "This network needs no password."), noteStyle) + 8
 	case need > 0:
-		y = u.para(x, y, w, fmt.Sprintf(u.t("至少 8 位，还差 %d 位。", "At least 8 characters; %d to go."), need), noteStyle) + 8
+		y = u.para(x, y, w, fmt.Sprintf(u.t("密码至少 8 位，还差 %d 位。", "At least 8 characters; %d to go."), need), noteStyle) + 8
 	}
 	if u.proxied || u.proxy != "" {
-		u.input("proxy", u.t("代理，主机:端口", "Proxy, host:port"), rect{x, y, w, 138}, false)
+		u.input("proxy", u.t("代理（地址:端口）", "Proxy, host:port"), rect{x, y, w, 138}, false)
 	} else if chosen != nil { // it goes with a network
-		u.plain("proxy", x-24, y, false, u.t("要用代理？", "Use a proxy?"), func() { u.proxied, u.field, u.focus, u.stale = true, "proxy", "", true })
+		u.plain("proxy", x-24, y, false, u.t("使用代理", "Use a proxy?"), func() { u.proxied, u.field, u.focus, u.stale = true, "proxy", "", true })
 	}
 	if u.field != "" {
 		u.keyboard()

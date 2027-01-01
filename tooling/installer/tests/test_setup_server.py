@@ -66,7 +66,7 @@ class Protocol(Case):
             if 'log_tail' in message:
                 self.assertIsInstance(message['log_tail'], (str, NONE), 'error.log_tail')
         elif screen == 'welcome':
-            allowed = {'screen', *self.SCREENS[screen], 'host_cached'}
+            allowed = {'screen', *self.SCREENS[screen], 'host_cached', *(['plan'] if message['installed'] is None else [])}
             self.assertTrue({'screen', *self.SCREENS[screen]} <= set(message) <= allowed, line)
             if 'host_cached' in message:
                 self.assertIsInstance(message['host_cached'], bool, 'welcome.host_cached')
@@ -91,14 +91,16 @@ class Protocol(Case):
             if message['update_check']:
                 self.assertEqual(set(message['update_check']), {'state', 'version', 'detail'})
                 self.assertIn(message['update_check']['state'], {'checking', 'up_to_date', 'error'})
-        elif screen == 'layouts':
-            for option in message['options']:
+        if screen == 'layouts' or 'plan' in message:   # the systems are chosen on the first screen of a tablet without macOS
+            offered = message.get('plan', message)
+            self.assertLessEqual({'options', 'selected', 'region', 'regions'}, set(offered))
+            for option in offered['options']:
                 names = {name for name, *_ in option['parts']}
                 self.assertEqual(names - {'shared'}, set(LAYOUT_SYSTEMS[option['id']]))
                 self.assertEqual(option['parts'][-1][0], 'macos')   # the interface gives it the rest
                 self.assertTrue(all(least is None or LEAST_GIB[name] == least <= gib for name, gib, least in option['parts']))
-            self.assertEqual(message['regions'], list(account_recipe.REGIONS))
-        elif screen == 'wifi':
+            self.assertEqual(offered['regions'], list(account_recipe.REGIONS))
+        if screen == 'wifi':
             self.assertIn(message['error'], {'auth', 'dhcp', 'dns', 'proxy', 'timeout', None})
             for network in message['networks']:
                 self.assertEqual(set(network), {'ssid', 'signal', 'secure'})
@@ -153,7 +155,7 @@ class Protocol(Case):
         for line in SAMPLES.read_text().splitlines():
             self.check(line)
 
-    def test_a_fresh_installation_message_by_message(self):
+    def test_a_fresh_installation_offeredby_message(self):
         t = self.tablet()
         net = self.folder / 'piano-net'
         net.write_text('#!/bin/sh\ncase "$1" in\nscan) echo \'{"ssid":"home","signal":3,"secure":true}\';;\n'
@@ -313,7 +315,7 @@ class Protocol(Case):
         server, sent = self.server(t)
         error = self.check(sent[-1])
         self.assertEqual((error['screen'], error['step']), ('error', 'check'))
-        self.assertIn('未写入任何数据', error['detail'])
+        self.assertIn('平板没有改动', error['detail'])
         self.assertIn('nothing was written', error['detail'])
         self.assertIn('CHECK stop protected-partition step=check number=20 name=my_metadata first=36352 last=52735', server.log.text())
 
@@ -383,7 +385,7 @@ class Protocol(Case):
         self.assertEqual((error['screen'], error['step'], error['can_reboot_android']), ('error', 'check', False))
         self.assertEqual(error['detail'], tablet.ON_B)   # all of it: the command for a computer, as there is no button
         self.assertIn('fastboot --set-active=b && fastboot reboot', error['detail'])
-        self.assertNotIn('重启到澎湃 OS', error['detail'])
+        self.assertNotIn('重启到安卓', error['detail'])
         self.assertEqual(t.log, [])
 
         # Restore Android on Slot B finishes with note='slot-b', reboot_in=0, and Reboot goes to reboot-bootloader.
@@ -941,11 +943,17 @@ class Protocol(Case):
         server2, sent2 = self.server(t_clean, net='/nonexistent/piano-net', release=release2)
         server2.options['assembly']['offline_ready'] = lambda mode, **kw: mode == 'install'
         server2.online = lambda: False
-        self.act(server2, dict(action='mode', value='install'),
-                 dict(action='layout', id='macos', region='zh_CN'),
-                 dict(action='default_account'), dict(action='confirm'))
+        # The first screen has the choice of the systems, and shows it again on the way back.
+        first = self.check(sent2[-1])['plan']
+        self.assertEqual({option['id'] for option in first['options']} >= {'macos', 'android-macos'}, True)
+        self.act(server2, dict(action='layout', id='android-macos', region='ja_JP', sizes=dict(android=100)), dict(action='back'))
+        again = self.check(sent2[-1])
+        self.assertEqual((again['screen'], again['plan']['selected'], again['plan']['region']), ('welcome', 'android-macos', 'ja_JP'))
+        self.assertIn(['android', 100, LEAST_GIB['android']], next(o['parts'] for o in again['plan']['options'] if o['id'] == 'android-macos'))
+        self.act(server2, dict(action='layout', id='macos', region='zh_CN'), dict(action='default_account'), dict(action='confirm'))
         screens2 = collapse([self.check(line)['screen'] for line in sent2])
-        self.assertEqual(screens2, ['welcome', 'layouts', 'account', 'confirm', 'progress', 'done'])
+        self.assertEqual(screens2, ['welcome', 'account', 'welcome', 'account', 'confirm', 'progress', 'done'])
+        self.assertEqual(server2.mode, 'install')
 
     def test_host_usb_cache_handoff_releases_host_busy_and_sets_welcome_badge(self):
         t = self.installed()
@@ -1116,7 +1124,7 @@ class Protocol(Case):
         self.act(server, dict(action='confirm'))
         error = self.check(sent[-1])
         self.assertEqual((error['screen'], error['step'], error['can_reboot_android']), ('error', 'check', True))
-        self.assertIn('重启到澎湃 OS', error['detail'])
+        self.assertIn('重启到安卓', error['detail'])
         self.assertNotIn('--set-active=b', error['detail'])
         self.assertIn('vab=merging:src_b whole=a:0,b:0', error['log_tail'])
         self.assertEqual((t.changes, t.log), (0, []))
@@ -1216,18 +1224,18 @@ class Protocol(Case):
                     self.assertEqual((error['screen'], error['step']), ('error', 'check'))
                     zh, en = error['detail'].split(' / ')
                     shown = error['can_reboot_android']
-                    self.assertEqual(('重启到澎湃 OS' in zh, 'Reboot to Android' in en), (shown, shown))
+                    self.assertEqual(('重启到安卓' in zh, 'Reboot to Android' in en), (shown, shown))
                     self.assertFalse('{' in error['detail'] or len(server.problem_detail) > setup.MAX_ERROR_DETAIL)
                     self.assertIn('nothing written', en)
                     if vab.startswith('merging') or (active, android, vab) == ('b', 'updating', 'none'):
                         self.assertNotIn('--set-active', error['detail'])
                     if active == 'b':
-                        self.assertEqual(('位于 B 槽' in zh, 'is in slot B' in en), (android == 'b',) * 2)
-                        self.assertEqual(('位于 A 槽' in zh, 'is in slot A' in en), (android == 'a',) * 2)
+                        self.assertEqual(('安卓在 B 槽' in zh, 'is in slot B' in en), (android == 'b',) * 2)
+                        self.assertEqual(('安卓在 A 槽' in zh, 'is in slot A' in en), (android == 'a',) * 2)
                     if active == 'b' and android in ('b', 'unknown') and vab == 'none':
                         self.assertIn('装一次官方更新，会换到 A 槽', zh)
                         self.assertTrue(en.endswith('macOS only: install script with --fix-slot-a.'), en)   # nothing is cut off
-                    if not shown and '--set-active=a' not in zh.split('仅装')[0]:
+                    if not shown and '--set-active=a' not in zh.split('只装')[0]:
                         way = ('官方完整包', 'stock full ROM') if (system, active) == ('macos', 'a') else \
                             (f'原厂 boot_{active}', f'stock boot_{active} image') if system == 'no-kernel' else \
                             ('按电源键开机', 'turn the tablet on')

@@ -332,7 +332,7 @@ class Server(tablet.Events, Network):
         what_zh, what_en = (f'{STATUS[status][0]} · {STATUS[status][2]}', STATUS[status][3]) if status else ('', '')
         self.problem_detail = f'The last run stopped without an error: {step} / {status or "-"}'
         self.send(dict(screen='error', step=step, stopped=True, log=tablet.LOG, can_reboot_android=bool(self.can_reboot_android()),
-                       detail=('上次运行时平板突然重启或断电，没有留下错误信息。' + (f'最后在做：{what_zh}。' if status else '') + '点「继续」可以接着安装。 / '
+                       detail=('上次装到一半，平板突然重启或断电了。' + (f'当时正在做：{what_zh}。' if status else '') + '点「继续」可以接着安装。 / '
                                'The tablet restarted or lost power during the last run, without an error message. ' +
                                (f'Last operation: {what_en}. ' if status else '') + "Tap 'Continue' to go on."),
                        log_tail=redact_log_tail(self.log.text()) or None, **self.stopped_feedback()))
@@ -431,6 +431,12 @@ class Server(tablet.Events, Network):
                    update_check=None)
         if self.host_cache_present():
             msg['host_cached'] = True
+        if not layout:
+            # Without macOS there is nothing else to do here than to install it: the systems are chosen on this screen.
+            try:
+                msg['plan'] = {key: value for key, value in self.layouts().items() if key not in ('screen', 'disk_gb')}
+            except (OSError, RuntimeError, ValueError) as error:   # the choice of 'install' says why
+                note('no-plan', error=str(error)[-200:])
         return msg
 
     def present_layout(self):
@@ -869,10 +875,13 @@ class Server(tablet.Events, Network):
                 self.send(self.wifi(networks=self.scan()) if self.needs_network() and not self.online() else self.confirm())
             else:
                 self.send(self.confirm())
-        elif kind == 'layout' and screen == 'layouts':
+        elif kind == 'layout' and (screen == 'layouts' or screen == 'welcome' and 'plan' in self.current()):
+            if screen == 'welcome':
+                self.mode, self.change, self.target_release = 'install', None, None
+                self._refresh_shared_policy()
             self.layout, self.sizes = action['id'], action.get('sizes') or {}
             self.region = action.get('region', self.region)
-            self.history[-1] = self.layouts()   # what Back shows
+            self.history[-1] = self.layouts() if screen == 'layouts' else self.welcome()   # what Back shows
             self.send(dict(screen='account', error=None))
         elif kind in ('account', 'default_account') and screen == 'account':
             self.account = {}
@@ -918,7 +927,7 @@ class Server(tablet.Events, Network):
         elif kind == 'reboot_fastbootd' and not self.stopping:
             self.may_restart()
             need(self.probe is not None and self.probe.slot_boot_has_android('a'),
-                 'boot_a 里没有安卓的内核，进不了 fastbootd / boot_a has no Android kernel, so there is no fastbootd', 'no-recovery')
+                 '平板上没有安卓的启动文件，进不了 fastbootd / boot_a has no Android kernel, so there is no fastbootd', 'no-recovery')
             with contextlib.redirect_stdout(self.log):
                 fastbootd.request(self.probe.channel, self.probe.fb)
             self.stopping = True

@@ -21,9 +21,17 @@ type choice struct {
 	divisible      bool
 }
 
+// plan is what the installer offers to choose from: a message of its own, or a part of the first one on a tablet without macOS.
+func (u *ui) plan() object {
+	if u.name == "welcome" {
+		return u.msg.obj("plan")
+	}
+	return u.msg
+}
+
 // option is the layout ID as the installer offers it, or nil.
 func (u *ui) option(id string) object {
-	for _, v := range u.msg.list("options") {
+	for _, v := range u.plan().list("options") {
 		if o, ok := v.(map[string]any); ok && object(o).str("id") == id {
 			return o
 		}
@@ -111,27 +119,44 @@ func stepOf(s *share) int {
 	return 16
 }
 
+// layouts is the choice of the systems: the first screen on a tablet without macOS, and the one after a clean installation was chosen.
 func (u *ui) layouts() {
+	first := u.name == "welcome"
 	both, alone := u.with("android", true), u.with("android", false)
 	canBoth, canAlone := u.option(both) != nil, u.option(alone) != nil
-	many := len(u.msg.list("options")) > 1
-	s := side{percent: -1, step: 0, back: u.do("back"), next: u.t("继续", "Continue"), act: u.sendLayout,
-		title: u.t("要留着 HyperOS 吗？", "Keep HyperOS?"),
-		lead:  u.t("两种都会清空平板上现有的数据。", "Either way, the data on this tablet is erased.")}
+	many := len(u.plan().list("options")) > 1
+	s := side{percent: -1, step: 0, back: u.do("back"), next: u.t("下一步", "Next"), act: u.sendLayout,
+		title: u.t("选择安装方案", "Choose what to install"),
+		lead:  u.t("两种都会清空平板。以后不想用 macOS 了，可以恢复成安卓。", "Both erase this tablet. You can go back to Android later.")}
 	if !many && !u.divisible {
-		s.title, s.lead = u.t("重装 macOS", "Reinstall macOS"), u.t("各系统占的空间不变。", "The storage of each system stays as it is.")
+		s.title, s.lead = u.t("重装 macOS", "Reinstall macOS"), u.t("只重装 macOS，各系统的空间大小不变。", "The storage of each system stays as it is.")
 	} else if !canBoth {
-		s.title, s.lead = u.t("空间怎么分？", "Divide the storage"), u.t("平板上没有能启动的 HyperOS，所以只装 macOS。", "This tablet has no HyperOS that starts, so macOS comes alone.")
+		s.title, s.lead = u.t("安装 macOS", "Install macOS"), u.t("没找到能启动的安卓，所以只能单独装 macOS。安装会清空平板。",
+			"This tablet has no Android that starts, so macOS comes alone. This erases the tablet.")
+	}
+	bottom := foot
+	if first {
+		dev := u.msg.obj("device")
+		s.back = nil
+		s.note = fmt.Sprintf(u.t("小米平板 8 Pro\n%d GB 内存，%d GB 存储\n电量 %s", "Xiaomi Pad 8 Pro\n%d GB memory, %d GB storage\nBattery %s"),
+			int(max(0, dev.num("ram_gb"))), int(max(0, dev.num("disk_gb"))), u.battery(dev))
+		if low(dev) && !dev.yes("charging") {
+			s.lead, s.warn = u.t("电量太低，先充到 30% 以上再装。", "The battery is low. Charge it above 30% first."), true
+		}
+		bottom -= 88
 	}
 	u.side(s)
-	y := 104
+	if first {
+		u.footer()
+	}
+	y := 72
 	if many && canBoth && canAlone {
 		for _, l := range []struct {
 			id, name, note string
 			on             bool
-		}{{"alone", u.t("只装 macOS", "macOS only"), u.t("空间都给 macOS，以后也能恢复 HyperOS。", "All the storage for macOS. HyperOS can be restored later."), false},
-			{"both", u.t("两个系统都要", "Both systems"), u.t("开机时选择进入哪一个。", "Choose one at every start."), true}} {
-			at := rect{rightX, y, rightW, 156}
+		}{{"alone", u.t("只装 macOS", "macOS only"), u.t("空间都给 macOS 用", "All the storage for macOS"), false},
+			{"both", u.t("macOS 和安卓都要", "macOS and Android"), u.t("开机时选择进哪个系统", "Choose one at every start"), true}} {
+			at := rect{rightX, y, rightW, 148}
 			chosen := (u.part("android") != nil) == l.on
 			edge, face := white, white
 			if u.down(l.id) {
@@ -144,22 +169,37 @@ func (u *ui) layouts() {
 			} else {
 				u.c.frame(at, edge, face, 4, 16)
 			}
-			u.line(at.x+36, at.y+54, at.w-140, l.name, style{36, 1.3, true, ink})
-			u.line(at.x+36, at.y+106, at.w-140, l.note, style{26, 1.5, false, soft})
+			u.line(at.x+36, at.y+52, at.w-140, l.name, style{36, 1.3, true, ink})
+			u.line(at.x+36, at.y+102, at.w-140, l.note, style{26, 1.5, false, soft})
 			u.put(spot{id: l.id, at: at, act: func() { u.turn("android", l.on) }})
 			y += at.h + 20
 		}
 	}
-	y = u.link("region", y, 84, u.t("macOS 的语言和地区", "Language and region of macOS"), regions[u.region], u.open("regions"))
-	if u.divisible {
-		more := u.t("Windows、Ubuntu、共享空间", "Windows, Ubuntu, Shared")
-		y = u.link("sizes", y, 84, u.t("更多分配", "More choices"), more, u.open("sizes"))
-	}
 	if s := u.part("android"); s != nil && u.divisible {
-		u.line(rightX, y+68, 400, u.t("给 HyperOS 的空间", "Storage for HyperOS"), factStyle.in(ink))
-		u.stepper(s, rightX+rightW, y+24)
+		u.line(rightX, y+50, 400, u.t("给安卓多少空间", "Storage for Android"), factStyle.in(ink))
+		u.stepper(s, rightX+rightW, y+6)
+		y += 100
+		u.c.box(rect{rightX, y - 2, rightW, 2}, rule, corners{})
 	}
-	u.bar(foot - 127)
+	y = u.link("region", y, 84, u.t("macOS 的语言", "Language of macOS"), regions[u.region], u.open("regions"))
+	if u.divisible {
+		u.link("sizes", y, 84, u.t("给 Windows、Ubuntu 留空间", "Room for Windows and Ubuntu"), u.others(), u.open("sizes"))
+	}
+	u.bar(bottom - 127)
+}
+
+// others says which systems get room besides macOS and Android.
+func (u *ui) others() string {
+	var all []string
+	for _, id := range []string{"windows", "linux"} {
+		if s := u.part(id); s != nil {
+			all = append(all, u.named(systems, id)+" "+u.gb(s.gb))
+		}
+	}
+	if len(all) == 0 {
+		return u.t("不留", "None")
+	}
+	return strings.Join(all, u.t("、", ", "))
 }
 
 func (u *ui) sendLayout() {
@@ -244,10 +284,10 @@ func (u *ui) bar(y int) {
 }
 
 func (u *ui) regions() {
-	u.side(side{percent: -1, step: -1, back: u.open(""), title: u.t("macOS 用什么语言？", "Which language for macOS?"),
-		lead: u.t("以后可以在系统设置里改。", "You can change it later in System Settings.")})
+	u.side(side{percent: -1, step: -1, back: u.open(""), title: u.t("macOS 用哪种语言？", "Which language for macOS?"),
+		lead: u.t("装好后也能在系统设置里改。", "You can change it later in System Settings.")})
 	y := 104
-	for _, id := range u.msg.strs("regions") {
+	for _, id := range u.plan().strs("regions") {
 		text := regions[id]
 		if text == "" {
 			text = id
@@ -272,9 +312,9 @@ func (u *ui) regions() {
 
 // sizes is every system's share, and the systems that can have one.
 func (u *ui) sizes() {
-	u.side(side{percent: -1, step: -1, back: u.open(""), title: u.t("分配空间", "Divide the storage"),
-		lead: u.t("剩下的都归 macOS。Windows 和 Ubuntu 只留分区，要以后自己装。", "macOS gets the rest. Windows and Ubuntu get an empty partition, for you to install later."),
-		next: u.t("好了", "Done"), act: u.open("")})
+	u.side(side{percent: -1, step: -1, back: u.open(""), title: u.t("给别的系统留空间", "Room for other systems"),
+		lead: u.t("这里只是先把空间留出来，Windows 和 Ubuntu 要以后自己装。剩下的都给 macOS。", "macOS gets the rest. Windows and Ubuntu get an empty partition, for you to install later."),
+		next: u.t("完成", "Done"), act: u.open("")})
 	y := 72
 	for _, id := range []string{"android", "windows", "linux", "shared"} {
 		s := u.part(id)
@@ -283,18 +323,18 @@ func (u *ui) sizes() {
 			continue
 		}
 		u.line(rightX, y+44, 320, u.named(systems, id), style{30, 1, true, ink})
-		note := u.t("不留", "None")
+		note := u.t("还没留", "None")
 		if id == "shared" {
-			note = u.t("几个系统都能读写", "Open to every system")
+			note = u.t("每个系统都能存取", "Open to every system")
 		} else if s != nil {
-			note = fmt.Sprintf(u.t("至少 %d GB", "At least %d GB"), s.least)
+			note = fmt.Sprintf(u.t("最少 %d GB", "At least %d GB"), s.least)
 		}
 		u.line(rightX, y+88, 320, note, noteStyle)
 		x := rightX + rightW
 		if can {
-			text := u.t("加上", "Add")
+			text := u.t("添加", "Add")
 			if s != nil {
-				text = u.t("去掉", "Remove")
+				text = u.t("不留", "Remove")
 			}
 			u.pill("turn:"+id, rect{x - 150, y + 22, 150, 88}, text, false, func() { u.turn(id, s == nil) })
 		}

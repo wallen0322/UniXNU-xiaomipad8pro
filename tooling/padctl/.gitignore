@@ -1,3 +1,4 @@
 /padctl
 # Its links lead to files that `go mod vendor` leaves out.
 /vendor/**/README.md
+/padctl.exe

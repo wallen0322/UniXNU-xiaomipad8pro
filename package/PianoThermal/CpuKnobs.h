@@ -28,7 +28,7 @@ constexpr Spec kCpuKnobs[cpuKnobCount] = {
   {"perf_max",     0, PerfMaxLease::kMaxSeconds,               {{0, 0, 0, 0, 0, 0}}},
 };
 
-// Room for every row at its longest, with the state (tests/knob_table_host.cpp).
-constexpr unsigned kCpuTableText = 320;
+// Room for every row at its longest, with the state (tests/knob_table_host.cpp). Not more: a kernel function has 384 bytes of stack here.
+constexpr unsigned kCpuTableText = 288;
 
 }  // namespace pianothermal::knobs

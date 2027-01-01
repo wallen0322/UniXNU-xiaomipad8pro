@@ -4,7 +4,7 @@
   schema: 1,
   device: { symbol: "ipad.landscape" },
   platform: {
-    github: "lenzhang/UniXNU-xiaomipad8pro",
+    github: "wallen0322/UniXNU-xiaomipad8pro",
     manages_app: false,
   },
   hardware: {

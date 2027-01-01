@@ -43,9 +43,9 @@ try:
 except ModuleNotFoundError:
     tomllib = None
 
-RELEASES_API = 'https://api.github.com/repos/lenzhang/UniXNU-xiaomipad8pro/releases'
-DEFAULT_RELEASE_BASE = 'https://github.com/lenzhang/UniXNU-xiaomipad8pro/releases/download'
-RAW_MAIN_VERSION = 'https://raw.githubusercontent.com/lenzhang/UniXNU-xiaomipad8pro/main/VERSION'
+RELEASES_API = 'https://api.github.com/repos/wallen0322/UniXNU-xiaomipad8pro/releases'
+DEFAULT_RELEASE_BASE = 'https://github.com/wallen0322/UniXNU-xiaomipad8pro/releases/download'
+RAW_MAIN_VERSION = 'https://raw.githubusercontent.com/wallen0322/UniXNU-xiaomipad8pro/main/VERSION'
 GITHUB_PREFIXES = ('https://github.com/', 'https://raw.githubusercontent.com/')
 GITHUB_MIRRORS = ('https://ghfast.top', 'https://gh-proxy.com', 'https://ghproxy.net')
 COMMIT_MIRRORS = ('https://fastly.jsdelivr.net', 'https://gcore.jsdelivr.net', 'https://cdn.jsdelivr.net')   # as in the installer's transfer.py

@@ -36,7 +36,7 @@ ARCHIVE_NAMES = {
 FOLDERS = {'kernel': 'kernel', 'kexts': 'native-kexts', 'userland': 'userland', 'setup': 'setup'}   # of each archive, its one folder
 INSTALLER_NAME = 'installer.img'
 KERNEL, RECORD = 'kernel/kernel.macho', 'kernel/kernel.build-record.json'
-DEFAULT_RELEASE_BASE = 'https://github.com/lenzhang/UniXNU-xiaomipad8pro/releases/download'
+DEFAULT_RELEASE_BASE = 'https://github.com/wallen0322/UniXNU-xiaomipad8pro/releases/download'
 
 FORBIDDEN_KERNEL_MARKERS = (
     b'libclang_rt.cc_kext',

@@ -18,7 +18,7 @@ import urllib.request
 import progress
 import transfer
 
-REPO_SLUG = 'lenzhang/UniXNU-xiaomipad8pro'
+REPO_SLUG = 'wallen0322/UniXNU-xiaomipad8pro'
 RELEASES_API = f'https://api.github.com/repos/{REPO_SLUG}/releases'
 RELEASE_DOWNLOAD_BASE = f'https://github.com/{REPO_SLUG}/releases/download'
 RELEASES_LATEST_HTML = f'https://github.com/{REPO_SLUG}/releases/latest'

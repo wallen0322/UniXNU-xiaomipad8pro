@@ -56,6 +56,8 @@ piano-knob-launch_clamp|V|-|package/PianoThermal/PianoThermal.cpp|"piano-knob-la
 piano-knob-perf_tick_ms|V|-|package/PianoThermal/PianoThermal.cpp|"piano-knob-perf_tick_ms"|selects the perf_tick_ms row in CpuKnobs.h
 piano-knob-schedutil|V|-|package/PianoThermal/PianoThermal.cpp|"piano-knob-schedutil"|selects the schedutil row in CpuKnobs.h
 piano-knob-fullopp|V|-|package/PianoThermal/PianoThermal.cpp|"piano-knob-fullopp"|selects the fullopp row in CpuKnobs.h
+piano-knob-light_mhz|V|-|package/PianoThermal/PianoThermal.cpp|"piano-knob-light_mhz"|selects the light_mhz row in CpuKnobs.h
+piano-knob-sustain_s|V|-|package/PianoThermal/PianoThermal.cpp|"piano-knob-sustain_s"|selects the sustain_s row in CpuKnobs.h
 piano-knob-perf_max|V|-|package/PianoThermal/PianoThermal.cpp|"piano-knob-perf_max"|selects the perf_max row in CpuKnobs.h
 piano-audio-sleep|A|1|package/PianoAudio/PianoAudio.cpp|gArgs\.sleep = bootArg\("piano-audio-sleep", (1)\)
 piano-audio-gain|A|243|package/PianoAudio/PianoAudio.cpp|l\.liveGain = bootArg\("piano-audio-gain", (243)\)

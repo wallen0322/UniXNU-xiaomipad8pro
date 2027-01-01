@@ -77,6 +77,7 @@ struct Scheduler {
 schedutil::CallbackGate gGate;
 Scheduler *gScheduler;  // valid only inside an admitted scope
 uint32_t gFcReady, gSchedutil;
+uint32_t gLightMhz = schedutil::kInteractiveFloorKhz / 1000;   // CpuKnobs.h light_mhz of the power state
 uint64_t gCswUpdates, gQuantumUpdates, gFcChanges, gSaturatedSnaps;   // gSaturatedSnaps: poll decisions at saturation
 schedutil::LoadArm gLoadArm;
 storage::Floor<kDomains> gVideoFloor;     // independent of HID and storage
@@ -96,9 +97,10 @@ unsigned schedTarget(const Scheduler &sched, const SchedDomain &ds, const schedu
 {
   uint32_t peak = 0;
   if (saturated) *saturated = false;
+  const uint32_t lightKhz = __atomic_load_n(&gLightMhz, __ATOMIC_RELAXED) * 1000u;
   for (uint64_t m = ds.mask; m; m &= m - 1) {
     const auto &core = sched.cores[__builtin_ctzll(m)];
-    const auto khz = core.demandKhz(now, sched.halfLife, ds.currentKhz(), ds.maxKhz(), saturated);
+    const auto khz = core.demandKhz(now, sched.halfLife, ds.currentKhz(), ds.maxKhz(), saturated, lightKhz);
     if (khz > peak) peak = khz;
   }
   unsigned demand = scmi::slowestAtLeast(*ds.table, peak);

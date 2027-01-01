@@ -1099,7 +1099,19 @@ the order in `perf::PowerState`. Startup uses `battery-auto` until the first pow
 | `perf_tick_ms` | 5 | 5 | 5 | 5 | 5 | 5 |
 | `schedutil` | 1 | 1 | 1 | 1 | 1 | 1 |
 | `fullopp` | 1 | 1 | 1 | 1 | 1 | 1 |
+| `light_mhz` | 1689 | 1689 | 1689 | 960 | 960 | 960 |
+| `sustain_s` | 0 | 0 | 0 | 10 | 0 | 0 |
 | `perf_max` | 0 | 0 | 0 | 0 | 0 | 0 |
+
+`light_mhz` and `sustain_s` (2027-01-02) are what the comparison with the stock tuning of OS4.0.6.0 left, after a load test on battery:
+
+- `light_mhz`: the clock that a core with many short runs asks for. The stock system idles at 537.6 / 844.8 MHz. On battery it is 960 MHz
+  for cpu0-5; cpu6-7 have nothing under 1017.6. Real work asks for its own clock either way, and the touch boost is for a charger only.
+- `sustain_s`: seconds with at least four cores over 80 % busy before both clusters are held at 2745.6 / 3072 MHz, the stock caps.
+  Stock has them always. Here they hold in Automatic on battery only, because one or two heavy threads and short work lose speed by them,
+  and on a charger the die trip at 95 C is the limit. Two seconds under four busy cores end them. `sustained=1` in
+  `machdep.piano_cpufreq_state` says that they hold. Measured without them: six busy threads 22145 work/s at 10.3 W, 95 C and
+  3028 / 3502 MHz on average. Their gain is not measured yet: `sustain_s=0` and `sustain_s=10` can be compared without a restart.
 
 - `machdep.piano_knob_table` reads all rows followed by `knob_state=<state>`. Root writes space-separated rows such as
   `hot=90 launch_clamp=0,0,0,1,1,1`. Supply one value to fill a row or six values in column order. Writes clamp values to each

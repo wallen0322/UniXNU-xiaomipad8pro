@@ -3507,6 +3507,27 @@ struct CapPoll {
   testBalanceGate();
 }
 
+// The sustained limit (Perf.h SustainedLoad): ten seconds of full load, gaps of up to two seconds belong to it.
+static void testSustainedLoad()
+{
+  constexpr uint64_t s = 1000000000ull;
+  perf::SustainedLoad load;
+  CHECK(!load.tick(5 * s, 10, false));
+  for (uint64_t t = 10; t < 20; ++t) CHECK(!load.tick(t * s, 10, true));
+  CHECK(load.tick(20 * s, 10, true));
+  CHECK(load.tick(21 * s, 10, false) && load.tick(22 * s, 10, false));
+  CHECK(!load.tick(22 * s + 1, 10, false));
+  // A new load has its ten seconds again, a short pause does not give them back.
+  for (uint64_t t = 30; t < 40; ++t) CHECK(!load.tick(t * s, 10, t != 33));
+  CHECK(load.tick(40 * s, 10, true));
+  // No pass for a long time, as over a sleep.
+  CHECK(!load.tick(4000 * s, 10, true));
+  // 0 is off at once, a change of the power state too.
+  for (uint64_t t = 4001; t <= 4010; ++t) (void)load.tick(t * s, 10, true);
+  CHECK(load.on() && !load.tick(4011 * s, 0, true) && !load.on());
+  CHECK(!load.tick(4012 * s, 10, true));
+}
+
 int main(int argc, char **argv)
 {
   if (argc > 1 && !strcmp(argv[1], "--map")) {
@@ -3545,6 +3566,7 @@ int main(int argc, char **argv)
   testLaunchClamp();
   testPowerStates();
   testBatteryCap();
+  testSustainedLoad();
   if (failures) {
     std::printf("thermal_host: %d of %d checks FAILED\n", failures, checks);
     return 1;

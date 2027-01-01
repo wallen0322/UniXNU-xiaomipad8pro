@@ -7,7 +7,7 @@
 
 namespace pianothermal::knobs {
 
-enum CpuKnob { hot, launchClamp, perfTickMs, schedutil, fullopp, perfMax, cpuKnobCount };
+enum CpuKnob { hot, launchClamp, perfTickMs, schedutil, fullopp, lightMhz, sustainS, perfMax, cpuKnobCount };
 constexpr uint32_t kPerfTickMinMs = 4, kPerfTickMaxMs = 1000;
 
 // acStrong, acWeak, batteryHigh, batteryAuto, lowPower, batteryLow. Owner 2026-12-15: a knob with no measured cost is on in
@@ -19,7 +19,16 @@ constexpr Spec kCpuKnobs[cpuKnobCount] = {
   {"perf_tick_ms", kPerfTickMinMs, kPerfTickMaxMs,              {{5, 5, 5, 5, 5, 5}}},
   {"schedutil",    0, 1,                                      {{1, 1, 1, 1, 1, 1}}},
   {"fullopp",      0, 1,                                      {{1, 1, 1, 1, 1, 1}}},
+  // The clock that a core with many short runs asks for (Schedutil.h interactiveFloor). On battery the stock tablet's light load is the
+  // measure: it idles at 537.6 / 844.8 MHz; 960 is the level between, the Prime cluster then stays at its lowest.
+  {"light_mhz",    384, 1689,                                 {{1689, 1689, 1689, 960, 960, 960}}},
+  // Seconds of full load before Perf.h's kSustainKhz holds; 0: never. Stock has those caps at all times. Here only on battery in
+  // Automatic: on a charger and in High Power the speed counts, and Low Power is under them already.
+  {"sustain_s",    0, 600,                                    {{0, 0, 0, 10, 0, 0}}},
   {"perf_max",     0, PerfMaxLease::kMaxSeconds,               {{0, 0, 0, 0, 0, 0}}},
 };
+
+// Room for every row at its longest, with the state (tests/knob_table_host.cpp).
+constexpr unsigned kCpuTableText = 320;
 
 }  // namespace pianothermal::knobs

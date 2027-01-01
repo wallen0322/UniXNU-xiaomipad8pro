@@ -217,7 +217,7 @@ using knobs::kPerfTickMinMs;
 using knobs::kPerfTickMaxMs;
 knobs::Table gCpuKnobs(knobs::kCpuKnobs);
 IOLock *gCpuKnobLock;
-uint32_t gPerfTickMs, gFullopp, gLaunchClamp;
+uint32_t gPerfTickMs, gFullopp, gLaunchClamp, gSustainS, gSustained;
 bool gBootFullopp;
 
 uint32_t clampU(uint32_t v, uint32_t lo, uint32_t hi);
@@ -239,7 +239,8 @@ void readCpuKnobs()
     gCpuKnobs.fillRow(knobs::fullopp, value != 0);
 
   const char *const args[] = {"piano-knob-hot", "piano-knob-launch_clamp", "piano-knob-perf_tick_ms",
-                              "piano-knob-schedutil", "piano-knob-fullopp", "piano-knob-perf_max"};
+                              "piano-knob-schedutil", "piano-knob-fullopp", "piano-knob-light_mhz",
+                              "piano-knob-sustain_s", "piano-knob-perf_max"};
   static_assert(sizeof args / sizeof args[0] == knobs::cpuKnobCount);
   for (unsigned i = 0; i < knobs::cpuKnobCount; ++i)
     if (!pianoknobctl::readBootRow(gCpuKnobs, i, args[i])) note("knob table: malformed %s", args[i]);
@@ -966,7 +967,7 @@ struct sysctl_oid gKnobTableOid, gKnobAutoOid;
 bool gPerfMaxTablePending;
 uint32_t gCpuKnobRevision;
 
-uint32_t *const gCpuKnobSlots[] = {&gCpuHotC, &gLaunchClamp, &gPerfTickMs, &gSchedutil, &gFullopp};
+uint32_t *const gCpuKnobSlots[] = {&gCpuHotC, &gLaunchClamp, &gPerfTickMs, &gSchedutil, &gFullopp, &gLightMhz, &gSustainS};
 static_assert(sizeof gCpuKnobSlots / sizeof gCpuKnobSlots[0] == knobs::perfMax);
 
 // The table lock also orders sysctl writes against the poll. FastChannel
@@ -990,7 +991,7 @@ void applyPerfMaxDefault()
 }
 
 struct CpuKnobSnapshot {
-  uint32_t hot, tickMs, revision;
+  uint32_t hot, tickMs, revision, sustainS;
   bool fullopp, launchClamp, schedutil;
 };
 
@@ -1015,6 +1016,7 @@ struct CpuKnobSnapshot {
           end = catf(changes, sizeof changes, end, " %s=%u", knobs::kCpuKnobs[i].name, gCpuKnobs.effective(i));
     }
     result = {gCpuKnobs.effective(knobs::hot), gCpuKnobs.effective(knobs::perfTickMs), gCpuKnobRevision,
+              gCpuKnobs.effective(knobs::sustainS),
               gCpuKnobs.effective(knobs::fullopp) != 0, gCpuKnobs.effective(knobs::launchClamp) != 0,
               gCpuKnobs.effective(knobs::schedutil) != 0};
   }
@@ -1065,7 +1067,7 @@ int sysctlKnobAuto(struct sysctl_oid *oid, void *, int, struct sysctl_req *req)
 int sysctlKnobTable(struct sysctl_oid *, void *, int, struct sysctl_req *req)
 {
   if (req->newptr && !kauth_cred_issuser(kauth_cred_get())) return EPERM;
-  char text[256];
+  char text[knobs::kCpuTableText];
   {
     pianoknobctl::Lock lock(gCpuKnobLock);
     gCpuKnobs.format(text, sizeof text, true);
@@ -1422,8 +1424,8 @@ int sysctlPerfState(struct sysctl_oid *, void *, int, struct sysctl_req *req)
     for (unsigned i = 0; i < gCpuCount; ++i) at = catf(buf, size, at, "%s%u:%u", i ? "," : "", gCpus[i].id, gClkOn[i] ? gClkMhz[i] : 0u);
     if (gThermalLogLock) IOLockUnlock(gThermalLogLock);
     // appended after the clock list (its parsers keep working): the launch clamp (Perf.h, 2026-11-29)
-    at = catf(buf, size, at, " launch_clamp=%u boost_latch=%u", __atomic_load_n(&gLaunchClamp, __ATOMIC_ACQUIRE),
-              __atomic_load_n(&gBoostLatch, __ATOMIC_ACQUIRE));
+    at = catf(buf, size, at, " launch_clamp=%u boost_latch=%u sustained=%u", __atomic_load_n(&gLaunchClamp, __ATOMIC_ACQUIRE),
+              __atomic_load_n(&gBoostLatch, __ATOMIC_ACQUIRE), __atomic_load_n(&gSustained, __ATOMIC_ACQUIRE));
   }
   if (__atomic_load_n(&gPerfReady, __ATOMIC_ACQUIRE)) {   // the power states (Perf.h PowerState), last
     const uint32_t ac = __atomic_load_n(&gAcFloorMhz, __ATOMIC_ACQUIRE), lpm = __atomic_load_n(&gLpmCapMhz, __ATOMIC_ACQUIRE);
@@ -1938,7 +1940,7 @@ class PianoThermal : public IOService {
     perf::BatteryHeat battHeat;
     uint32_t hotC, tickMs, acFloorMhz, lpmCapMhz;
     int32_t boostLimitMilli;
-    bool perfMode, beyond, fullNow, highNow, envOn, clampNow, latchHolds, perfMax, loadTick, junctionTightened, schedutil;
+    bool perfMode, beyond, fullNow, highNow, envOn, clampNow, latchHolds, sustained, perfMax, loadTick, junctionTightened, schedutil;
     int32_t busy[kDomains];
     ThermalInput thermal[kDomains];
     unsigned limitBefore[kDomains];
@@ -1966,6 +1968,7 @@ class PianoThermal : public IOService {
   void cpuSampleSkin();
   void cpuUpdateSkin(bool perfMode, bool fullNow, bool envOn, bool clampNow, perf::Scene scene);
   void cpuConfigureDomain(unsigned d, const CpuDomainPolicy &config);
+  bool cpuSustained(uint64_t now, uint32_t afterS, bool loadTick);
   void cpuJunctionInputs(const Monitor &m, CpuDomainPolicy &config, bool critical);
   void cpuUpdatePerfMax(CpuDomainPolicy &config, uint64_t nowMs, const CpuControlInputs &inputs);
   void cpuPowerReport(const CpuDomainPolicy &config, bool batteryStrict, unsigned packRung);
@@ -2079,6 +2082,7 @@ class PianoThermal : public IOService {
   // the stock-level policy (Perf.h): per cluster the skin step and the burst; the last skin reading; the mode last applied
   perf::SceneCaps skinCaps_[kDomains];
   perf::Burst burst_[kDomains];
+  perf::SustainedLoad sustained_;
   perf::Skin skin_{}, envelopeSkin_{};
   int32_t skinIn_[perf::kSkinInputs] = {};
   uint32_t skinInMask_ = 0, perfSeen_ = 9, perfChanges_ = 0;
@@ -3865,6 +3869,7 @@ void PianoThermal::cpuTick(const Monitor &m, bool slow, bool loadTick, bool sens
     config.envOn = envOn;
     config.clampNow = clampNow;
     config.latchHolds = latchHolds;
+    config.sustained = cpuSustained(now, perfMode && fullNow ? knobsNow.sustainS : 0, loadTick);
     config.loadTick = loadTick;
     cpuControl(m, config, in, selection, {inputNs, loadWindowNs, knobsNow.revision, slow, sensorsDue, critical, waltNow});
   }();
@@ -4151,11 +4156,28 @@ void PianoThermal::cpuTick(const Monitor &m, bool slow, bool loadTick, bool sens
   if (gArgs.androidArmed && !critical && !unresolved) cpuAndroidReport(in, selection, slow);
 }
 
+// The sustained limit's verdict for this pass, from the cores' load as sampled at its top.
+[[clang::noinline]] bool PianoThermal::cpuSustained(uint64_t now, uint32_t afterS, bool loadTick)
+{
+  const bool before = sustained_.on();
+  if (loadTick || !afterS) {
+    unsigned busy = 0;
+    for (unsigned i = 0; i < gCpuCount; ++i) busy += gCpus[i].busy >= perf::kSustainBusy;
+    sustained_.tick(now, afterS, busy >= perf::kSustainCores);
+  }
+  if (sustained_.on() != before) {
+    __atomic_store_n(&gSustained, unsigned(!before), __ATOMIC_RELEASE);
+    note("[%us] sustained load: %s %u / %u MHz", upS(), before ? "no longer held at" : "held at", perf::kSustainKhz[0] / 1000,
+         perf::kSustainKhz[1] / 1000);
+  }
+  return sustained_.on();
+}
+
 [[clang::noinline]] void PianoThermal::cpuConfigureDomain(unsigned d, const CpuDomainPolicy &config)
 {
   const auto &[now, launchNs, power, profile, pstate, scene, bk, battHeat, hotC, tickMs, acFloorMhz, lpmCapMhz, boostLimitMilli,
-               perfMode, beyond, fullNow, highNow, envOn, clampNow, latchHolds, perfMax, loadTick, junctionTightened, schedutilOn, busy, thermal,
-               limitBefore, bootStep] = config;
+               perfMode, beyond, fullNow, highNow, envOn, clampNow, latchHolds, sustained, perfMax, loadTick, junctionTightened, schedutilOn, busy,
+               thermal, limitBefore, bootStep] = config;
   const uint64_t nowMs = now / 1000000ull;
   const uint32_t policyTick = pianodark::cpuTickMs(tickMs, cpuDark(), !responsiveCpuLoad(profile, perfMax));
   Governor &g = governor_[d];
@@ -4289,6 +4311,8 @@ void PianoThermal::cpuTick(const Monitor &m, bool slow, bool loadTick, bool sens
   if (battHeat >= perf::BatteryHeat::hot)
     g.setRuntimeCaps(false, 0, perf::fullCapKhz(g.perfKhz(), capKhz(perf::batteryCapMhz(d, battHeat, guardP, gArgs.guardE,
                                                                                         gArgs.bat[1], gArgs.bat[0]))));
+  // The sustained limit (Perf.h SustainedLoad) yields to a maximum request and to the test pin.
+  if (sustained && !perfMax && !sweepMhz) g.clampPerfKhz(perf::kSustainKhz[d]);
   // Maximum requests obey every skin rung, including the approach rungs where a normal burst can briefly lift the cap.
   if (perfMax && envOn) g.clampPerfKhz(envCaps_[d].khz());
   // On a measured battery (owner 12-20; every Energy Mode), last over every branch above (sweep, full table, policy 1/2), the
@@ -4535,7 +4559,7 @@ void PianoThermal::cpuPerfReport()
   {
     const int32_t bm = __atomic_load_n(&gBattMilli, __ATOMIC_ACQUIRE);
     const uint32_t src = __atomic_load_n(&gBattSrc, __ATOMIC_ACQUIRE);
-    note("[%us] envelope: skin policy %u, c0 rung %d cap %u MHz, c1 rung %d cap %u MHz (ceiling 45 C); battery %s C (%s), guard %s %s",
+    note("[%us] envelope: skin policy %u, c0 rung %d cap %u MHz, c1 rung %d cap %u MHz (ceiling 48 C); battery %s C (%s), guard %s %s",
          upS(), __atomic_load_n(&gSkinPolicy, __ATOMIC_ACQUIRE), __atomic_load_n(&gEnvStep[0], __ATOMIC_ACQUIRE),
          __atomic_load_n(&gEnvKhz[0], __ATOMIC_ACQUIRE) / 1000, __atomic_load_n(&gEnvStep[1], __ATOMIC_ACQUIRE),
          __atomic_load_n(&gEnvKhz[1], __ATOMIC_ACQUIRE) / 1000, __atomic_load_n(&gBattValid, __ATOMIC_ACQUIRE) ? Deci(bm / 100).s : "-",

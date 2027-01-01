@@ -11,7 +11,7 @@ static void checkRows()
 {
   static Table table(kCpuKnobs);
   assert(table.replace("hot=80,96,99,100,110,100000000000000000000 perf_tick_ms=2"));
-  static char text[256], copy[256];
+  static char text[kCpuTableText], copy[kCpuTableText];
   assert(table.format(text, sizeof text));
   assert(strstr(text, "hot=85,95,95,95,95,95"));   // never above the stock 95 C die trip
   assert(strstr(text, "perf_tick_ms=4,4,4,4,4,4"));
@@ -19,6 +19,14 @@ static void checkRows()
   assert(parsed.replace(text));
   assert(parsed.format(copy, sizeof copy) && !strcmp(text, copy));
   assert(parsed.format(copy, sizeof copy, true) && strstr(copy, "knob_state=battery-auto"));
+
+  assert(strstr(text, "light_mhz=1689,1689,1689,960,960,960") && strstr(text, "sustain_s=0,0,0,10,0,0"));
+  {
+    // The longest table still fits the buffer of the sysctl (PianoThermal.cpp sysctlKnobTable).
+    static Table longest(kCpuKnobs);
+    for (unsigned i = 0; i < cpuKnobCount; ++i) longest.fillRow(i, kCpuKnobs[i].max);
+    assert(longest.format(copy, sizeof copy, true) && strstr(copy, "knob_state=battery-auto"));
+  }
 
   const char *bad[] = {"", "hot=100 fullopp=bad", "hot=100,90", "hot=1,2,3,4,5,6,7", "hot=95,",
                        "hot=95+1", "hot=95 unknown=1", "hot=95=95", "hot=95 launch_clamp="};

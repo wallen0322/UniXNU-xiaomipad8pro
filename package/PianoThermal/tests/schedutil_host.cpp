@@ -223,6 +223,9 @@ void testFloor()
     core.contextSwitch(1200, halfLife, &b, &a, scale);
     CHECK(core.interactiveFloor(1200, halfLife) == 1689600);
     CHECK(core.demandKhz(1200, halfLife, 384000, 3532800) == 1689600);
+    // The battery's row (CpuKnobs.h light_mhz): 960 MHz; the Prime cluster has no level under 1017.6.
+    CHECK(core.interactiveFloor(1200, halfLife, 960000) == 960000);
+    CHECK(core.demandKhz(1200, halfLife, 384000, 3532800, nullptr, 960000) == 960000);
     core.contextSwitch(1300, halfLife, &a, nullptr, scale);
     CHECK(core.interactiveFloor(1300, halfLife) == 0);
     const auto level = scmi::slowestAtLeast(tables[d], core.demandKhz(3300, halfLife, 384000, 3532800));

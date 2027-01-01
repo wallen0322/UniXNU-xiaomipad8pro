@@ -53,6 +53,42 @@ void highPowerDemand(bool battery, bool partial = false)
   }
 }
 
+// The sustained limit holds both clusters in the full table; a maximum request lifts it, and it never lifts a lower cap.
+void sustainedLimit()
+{
+  gT->cpuPauseScheduler(w.now);
+  auto &p = gT->cpuPolicy_;
+  p.now = w.now;
+  const auto cap = [&](unsigned d) {
+    gT->cpuConfigureDomain(d, p);
+    return gT->governor_[d].perfKhz();
+  };
+  EXPECT(p.fullNow && !p.sustained && !p.perfMax, true);
+  const uint32_t free[] = {cap(0), cap(1)};
+  p.sustained = true;
+  for (unsigned d = 0; d < 2; ++d) {
+    EXPECT(free[d] > perf::kSustainKhz[d], true);
+    EXPECT(cap(d), perf::kSustainKhz[d]);
+  }
+  p.perfMax = true;
+  for (unsigned d = 0; d < 2; ++d) EXPECT(cap(d), free[d]);
+  p.perfMax = false;
+  p.battHeat = perf::BatteryHeat::critical;
+  for (unsigned d = 0; d < 2; ++d) EXPECT(cap(d) < perf::kSustainKhz[d], true);
+  p.battHeat = perf::BatteryHeat::normal;
+  p.sustained = false;
+  for (unsigned d = 0; d < 2; ++d) EXPECT(cap(d), free[d]);
+  // The count: four busy cores for the row's ten seconds, and only on the battery's column.
+  for (unsigned i = 0; i < gCpuCount; ++i) gCpus[i].busy = i < 3 ? 1000 : 0;
+  EXPECT(gT->cpuSustained(100 * kSec, 10, true) || gT->cpuSustained(111 * kSec, 10, true), false);
+  gCpus[3].busy = 1000;
+  for (uint64_t t = 200; t < 210; ++t) EXPECT(gT->cpuSustained(t * kSec, 10, true), false);
+  EXPECT(gT->cpuSustained(210 * kSec, 10, true), true);
+  EXPECT(gT->cpuSustained(211 * kSec, 0, true), false);
+  for (unsigned i = 0; i < gCpuCount; ++i) gCpus[i].busy = 0;
+  gT->cpuResumeScheduler(false, false);
+}
+
 // Drive the comfort table explicitly. The daily skin envelope uses a
 // different temperature and has no step at 15 C.
 void sceneLimits()
@@ -290,6 +326,7 @@ int main()
   highPowerDemand(false);
   highPowerDemand(true);
   highPowerDemand(true, true);
+  sustainedLimit();
   sceneLimits();
   protection();
   invalidRange();

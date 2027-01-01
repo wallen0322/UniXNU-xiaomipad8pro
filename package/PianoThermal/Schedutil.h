@@ -36,6 +36,7 @@ constexpr uint32_t kUtilOne = 1u << 20;   // thread utilisation 1.0
 
 // Interactive burst activity floor (~1.69 GHz Oryon Prime OPP 3 / 1.79 GHz Perf OPP 7),
 // decaying with halfLife/4 (8 ms) back to 384 MHz idle minimum and strictly subordinate to thermalCapKhz.
+// The knob row light_mhz lowers it per power state (CpuKnobs.h).
 constexpr uint32_t kInteractiveFloorKhz = 1689600;
 constexpr uint32_t kInteractiveThreshold = 512;
 constexpr uint32_t kInteractiveMax = 1024;
@@ -213,11 +214,11 @@ struct CoreLoad {
     if (estimate > fi) fi = estimate;
   }
 
-  uint32_t interactiveFloor(uint64_t now, uint64_t halfLife) const
+  uint32_t interactiveFloor(uint64_t now, uint64_t halfLife, uint32_t floorKhz = kInteractiveFloorKhz) const
   {
     if (!running || !floorEligible || burst < kInteractiveThreshold) return 0;
     const uint64_t elapsed = now > stamp ? now - stamp : 0;
-    return fade(burst, remains(elapsed, halfLife / 4)) >= kInteractiveThreshold ? kInteractiveFloorKhz : 0;
+    return fade(burst, remains(elapsed, halfLife / 4)) >= kInteractiveThreshold ? floorKhz : 0;
   }
 
   // How busy the core is now, per mille, for the thread that sets the limits (the DDR vote, the statistics, the sweep guard): the
@@ -238,7 +239,7 @@ struct CoreLoad {
   // Project the snapshot without consuming it on a quantum or on a peer CPU.
   // Idle retains the decaying measured work, never UTIL_EST or a burst floor.
   uint32_t demandKhz(uint64_t now, uint64_t halfLife, uint32_t curKhz, uint32_t maxKhz,
-                     bool *saturated = nullptr) const
+                     bool *saturated = nullptr, uint32_t floorKhz = kInteractiveFloorKhz) const
   {
     if (!maxKhz || (!running && !wall && !fi)) return 0;
     const uint64_t f = remains(now > stamp ? now - stamp : 0, halfLife);
@@ -253,7 +254,7 @@ struct CoreLoad {
     const uint64_t invariant = uint64_t(running && fi > projected ? fi : projected) * maxKhz;
     const uint64_t clocked = uint64_t(busy) * current;
     const uint32_t load = uint32_t((invariant > clocked ? invariant : clocked) * 1000 / (kTargetPermille * kUtilOne));
-    return effectiveTargetKhz(maxKhz, load, interactiveFloor(now, halfLife));
+    return effectiveTargetKhz(maxKhz, load, interactiveFloor(now, halfLife, floorKhz));
   }
 };
 

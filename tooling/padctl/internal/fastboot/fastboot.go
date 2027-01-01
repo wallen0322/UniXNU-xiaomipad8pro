@@ -138,7 +138,11 @@ func Inspect(t Tablet, product, slot string) ([]Finding, error) {
 			out = append(out, Finding{Stop, what, value + "：" + advice})
 		}
 	}
-	expect("机型", get("product"), product, "不是这款平板")
+	name := get("product")
+	if strings.EqualFold(name, product+"-uefi") { // the boot menu of UniXNU has a fastboot of its own, which cannot do what the tablet's does
+		return append(out, Finding{Stop, "模式", "这是启动菜单自带的 fastboot，不是平板官方的：关机后按住 电源 + 音量下，出现官方 FASTBOOT 画面再连"}), failure
+	}
+	expect("机型", name, product, "不是这款平板")
 	expect("解锁", get("unlocked"), "yes", "先解锁 Bootloader")
 	if strings.EqualFold(get("is-userspace"), "yes") {
 		out = append(out, Finding{Stop, "模式", "这是 fastbootd：运行 fastboot reboot bootloader 换到 fastboot"})

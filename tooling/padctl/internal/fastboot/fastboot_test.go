@@ -38,6 +38,7 @@ func TestInspect(t *testing.T) {
 		{"a stock tablet", nil, true, "115.9 GiB"},
 		{"capitals, as some bootloaders answer", map[string]string{"product": "PIANO", "unlocked": "Yes", "current-slot": "_A"}, true, "PIANO"},
 		{"another tablet", map[string]string{"product": "erhai"}, false, "不是这款平板"},
+		{"the boot menu's own fastboot", map[string]string{"product": "piano-uefi", "unlocked": "", "current-slot": ""}, false, "不是平板官方的"},
 		{"locked", map[string]string{"unlocked": "no"}, false, "先解锁"},
 		{"no product", map[string]string{"product": ""}, false, "没回答"},
 		{"no lock state", map[string]string{"unlocked": ""}, false, "没回答"},

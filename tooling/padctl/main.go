@@ -8,22 +8,44 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
+	"time"
 
 	"padctl/internal/config"
-	"padctl/internal/fastboot"
 	"padctl/internal/pack"
+	"padctl/internal/tablet"
 )
 
 const usage = `padctl：你自己的平板 macOS 安装和更新工具
 
-  padctl status [--serial S]          看 fastboot 里的平板能不能全新安装（只读）
-  padctl key new                      生成更新签名密钥，只做一次
-  padctl package sign MANIFEST.json   给更新清单签名，放进仓库
-  padctl package verify [FILE.tar]    校验更新包：不给文件就查仓库里的
-  padctl package export FILE.tar      把仓库里的更新包导出成一个文件
+装系统
+  padctl status                       看平板现在是什么状态（只读）
+  padctl install                      启动安装器，备份原系统的启动部分，传安装文件
+  padctl push                         安装器已经在运行时，重新备份和传文件
+  padctl back                         从 fastboot 回安卓
 
+更新
+  padctl update check                 看你的仓库有没有新版本
+  padctl update get                   下载新版本并校验，不安装
+
+发布（维护用）
+  padctl key new                      生成更新签名密钥，只做一次
+  padctl package sign MANIFEST.json   给更新清单签名，放进本机仓库
+  padctl package verify [FILE.tar]    校验更新包：不给文件就查本机仓库里的
+  padctl package export FILE.tar      导出成一个文件，放 U 盘用
+  padctl package release FOLDER       导出成一个文件夹，上传到 GitHub Release 用
+
+选项
   --config FILE    用别的配置文件（默认 tooling/padctl/padctl.toml）
+  --serial S       连了多台设备时选一台
+  --port PATH      指定安装器的串口
+  --yes            不再询问，直接开始
 `
+
+type options struct {
+	serial, port string
+	yes          bool
+}
 
 // errNotReady is a tablet that answered, but cannot be installed on as it is.
 var errNotReady = errors.New("现在还不能安装")
@@ -39,7 +61,10 @@ func run(args []string) error {
 	flags := flag.NewFlagSet("padctl", flag.ContinueOnError)
 	flags.Usage = func() { fmt.Fprint(flags.Output(), usage) }
 	path := flags.String("config", "", "")
-	serial := flags.String("serial", "", "")
+	var o options
+	flags.StringVar(&o.serial, "serial", "", "")
+	flags.StringVar(&o.port, "port", "", "")
+	flags.BoolVar(&o.yes, "yes", false, "")
 	var words []string
 	for { // options may stand before, between and after the words
 		if err := flags.Parse(args); err != nil {
@@ -69,7 +94,7 @@ func run(args []string) error {
 		return err
 	}
 	command := words[0]
-	if len(words) > 1 && (command == "key" || command == "package") {
+	if len(words) > 1 && (command == "key" || command == "package" || command == "update") {
 		command, words = command+" "+words[1], words[1:]
 	}
 	file, count := "", len(words)-1
@@ -84,11 +109,16 @@ func run(args []string) error {
 	}
 	store := pack.Store(c.Update.Store)
 	switch command {
-	case "status":
+	case "status", "install", "push", "back":
 		if err := wants(0, 0); err != nil {
 			return err
 		}
-		return status(c, *serial)
+		return map[string]func(*config.Config, options) error{"status": status, "install": install, "push": push, "back": back}[command](c, o)
+	case "update check", "update get":
+		if err := wants(0, 0); err != nil {
+			return err
+		}
+		return update(c, store, command == "update get")
 	case "key new":
 		if err := wants(0, 0); err != nil {
 			return err
@@ -115,7 +145,7 @@ func run(args []string) error {
 			return show(pack.VerifyFile(file, public))
 		}
 		return show(store.Verify(c.Tablet.Unit, public))
-	case "package export":
+	case "package export", "package release":
 		if err := wants(1, 1); err != nil {
 			return err
 		}
@@ -123,27 +153,42 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		if command == "package release" {
+			return show(store.WriteFolder(c.Tablet.Unit, file, public))
+		}
 		return show(store.WriteTar(c.Tablet.Unit, file, public))
 	}
 	return fmt.Errorf("没有 %s 这个命令，运行 padctl 看用法", command)
 }
 
-func status(c *config.Config, serial string) error {
-	tablet, err := fastboot.Open("fastboot", serial)
+func status(c *config.Config, o options) error {
+	t, err := programs.Find(o.serial)
 	if err != nil {
 		return err
 	}
-	all, err := fastboot.Inspect(tablet, c.Tablet.Product, c.Tablet.Slot)
-	for _, f := range all {
-		fmt.Printf("[%s] %s：%s\n", f.Level, f.What, f.Found)
+	fmt.Println("平板在：" + t.Mode.String())
+	if t.Mode != tablet.Android {
+		if err := inspect(t, c); err != nil {
+			return err
+		}
+		fmt.Println("可以安装。这次只读取了状态，没有写入")
+		return nil
 	}
-	if err != nil {
+	for _, p := range []struct{ name, property string }{
+		{"机型", "ro.product.device"}, {"系统", "ro.build.version.incremental"}, {"槽位", "ro.boot.slot_suffix"}} {
+		value, err := t.Property(p.property)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s：%s\n", p.name, strings.TrimPrefix(value, "_"))
+	}
+	if err := checkAndroid(t, c.Tablet.Product); err != nil {
 		return err
 	}
-	if !fastboot.Ready(all) {
-		return errNotReady
+	if err := checkSlots(c, t); err != nil {
+		return err
 	}
-	fmt.Println("可以全新安装。这次只读取了状态，没有写入。")
+	fmt.Println("可以运行 padctl install，它会先重启进 fastbootd 再检查一遍")
 	return nil
 }
 
@@ -163,6 +208,7 @@ func sign(c *config.Config, store pack.Store, file string) error {
 	if err != nil {
 		return err
 	}
+	m.Stamp(time.Now().Unix())
 	return show(store.Offer(m, key))
 }
 

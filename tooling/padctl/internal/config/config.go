@@ -15,8 +15,10 @@ import (
 )
 
 type Config struct {
-	Tablet Tablet `toml:"tablet"`
-	Update Update `toml:"update"`
+	Tablet  Tablet  `toml:"tablet"`
+	Install Install `toml:"install"`
+	Update  Update  `toml:"update"`
+	Release Release `toml:"release"`
 }
 
 type Tablet struct {
@@ -25,12 +27,25 @@ type Tablet struct {
 	Unit    string `toml:"unit"`
 }
 
+type Install struct {
+	Bundle string `toml:"bundle"`
+	Backup string `toml:"backup"`
+	Source string `toml:"-"` // tooling/installer beside the configuration: what the installer on the tablet is made of
+}
+
+type Release struct {
+	Repo string `toml:"repo"`
+}
+
 type Update struct {
 	Key   string `toml:"key"`
 	Store string `toml:"store"`
 }
 
-var name = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var (
+	name = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	repo = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
+)
 
 // Load reads PATH. Relative paths in it start at the main checkout that holds PATH, or at PATH's folder outside git.
 func Load(path string) (*Config, error) {
@@ -51,20 +66,27 @@ func Load(path string) (*Config, error) {
 	if c.Tablet.Slot != "a" && c.Tablet.Slot != "b" {
 		return nil, fmt.Errorf("配置文件 %s 的 tablet.slot 只能是 a 或 b", path)
 	}
-	if c.Update.Key == "" || c.Update.Store == "" {
-		return nil, fmt.Errorf("配置文件 %s 缺 update.key 或 update.store", path)
+	if c.Update.Key == "" || c.Update.Store == "" || c.Install.Bundle == "" || c.Install.Backup == "" {
+		return nil, fmt.Errorf("配置文件 %s 缺 install.bundle、install.backup、update.key 或 update.store", path)
+	}
+	if c.Release.Repo != "" && !repo.MatchString(c.Release.Repo) {
+		return nil, fmt.Errorf("配置文件 %s 的 release.repo 应该是 用户名/仓库名", path)
 	}
 	base, err := root(path)
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range []*string{&c.Update.Key, &c.Update.Store} {
+	for _, p := range []*string{&c.Install.Bundle, &c.Install.Backup, &c.Update.Key, &c.Update.Store} {
 		if !filepath.IsAbs(*p) {
 			*p = filepath.Join(base, *p)
 		}
 	}
+	c.Install.Source = filepath.Join(filepath.Dir(path), "../installer")
 	return &c, nil
 }
+
+// Image is where the installer image is.
+func (i Install) Image() string { return filepath.Join(i.Bundle, "installer.img") }
 
 // PublicKey is where the public half of the signing key is.
 func (u Update) PublicKey() string {

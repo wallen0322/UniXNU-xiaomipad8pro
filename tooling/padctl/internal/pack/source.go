@@ -190,6 +190,106 @@ func (s Store) Offer(m Manifest, key *ecdsa.PrivateKey) (*Report, error) {
 	})
 }
 
+// Held is UNIT's package in the store, its signature checked; nil when there is none. Its pieces are not read.
+func (s Store) Held(unit string, public *ecdsa.PublicKey) (Manifest, error) {
+	raw, err := os.ReadFile(s.packageOf(unit))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return Unseal(raw, public)
+}
+
+// Has is whether the store holds P whole.
+func (s Store) Has(p Piece) bool {
+	f, err := os.Open(s.blob(p))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return p.check(f) == nil
+}
+
+// Add has FILL complete P in a file that keeps what an earlier, interrupted FILL wrote, and takes it into the store only when it is P.
+func (s Store) Add(p Piece, fill func(*os.File) error) error {
+	part := s.blob(p) + ".part"
+	if err := os.MkdirAll(filepath.Dir(part), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(part, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := fill(f); err != nil {
+		return err // the part stays, to go on from
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if err := p.check(f); err != nil {
+		return errors.Join(err, os.Remove(part))
+	}
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(part, s.blob(p))
+}
+
+// Adopt makes RAW, a signed package whose pieces are all here, its unit's package.
+func (s Store) Adopt(raw []byte, public *ecdsa.PublicKey) (*Report, error) {
+	m, err := Unseal(raw, public)
+	if err != nil {
+		return nil, err
+	}
+	pieces, err := m.Pieces()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkPieces(pieces); err != nil {
+		return nil, err
+	}
+	return report(m, pieces), replace(s.packageOf(m.Text("unit")), func(f *os.File) error {
+		_, err := f.Write(raw)
+		return err
+	})
+}
+
+// WriteFolder writes UNIT's package as a release has it: package.json and the pieces side by side in PATH, a new folder.
+func (s Store) WriteFolder(unit, path string, public *ecdsa.PublicKey) (*Report, error) {
+	r, err := s.Verify(unit, public)
+	if err != nil {
+		return nil, err
+	}
+	pieces, err := r.Manifest.Pieces()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		return nil, err
+	}
+	for _, p := range pieces {
+		if err := copyFile(filepath.Join(path, p.SHA256), s.blob(p)); err != nil {
+			return nil, err
+		}
+	}
+	return r, copyFile(filepath.Join(path, "package.json"), s.packageOf(unit))
+}
+
+func copyFile(to, from string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	return replace(to, func(f *os.File) error {
+		_, err := io.Copy(f, in)
+		return err
+	})
+}
+
 // WriteTar writes UNIT's package as one file for a USB stick, and checks the file.
 func (s Store) WriteTar(unit, path string, public *ecdsa.PublicKey) (*Report, error) {
 	r, err := s.Verify(unit, public)

@@ -1,53 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Package fastboot asks a tablet in fastboot mode what it is. It can only ask: there is no call here that writes, restarts or switches.
+// Package fastboot understands what a tablet in fastboot answers and judges whether an installation may start. It runs nothing itself.
 package fastboot
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
-
-const patience = 15 * time.Second
 
 // Tablet answers questions: the value of a variable, "" when it does not know it.
 type Tablet interface {
 	Get(variable string) (string, error)
-}
-
-type device struct{ program, serial string }
-
-// Open finds the one tablet in fastboot mode, or the one with SERIAL.
-func Open(program, serial string) (Tablet, error) {
-	if _, err := exec.LookPath(program); err != nil {
-		return nil, errors.New("没找到 fastboot：先运行 brew install --cask android-platform-tools")
-	}
-	out, err := run(program, "devices")
-	if err != nil {
-		return nil, fmt.Errorf("fastboot devices 失败：%w", err)
-	}
-	found := Devices(out)
-	if serial != "" {
-		for _, s := range found {
-			if s == serial {
-				return device{program, serial}, nil
-			}
-		}
-		return nil, errors.New("没找到这个序列号的平板")
-	}
-	switch len(found) {
-	case 0:
-		return nil, errors.New("没有平板处于 fastboot：关机后按住 电源 + 音量下，用能传数据的线连到 Mac")
-	case 1:
-		return device{program, found[0]}, nil
-	}
-	return nil, fmt.Errorf("连了 %d 台设备，用 --serial 选一台：%s", len(found), strings.Join(found, " "))
 }
 
 // Devices are the serial numbers in the answer of `fastboot devices`.
@@ -61,25 +26,9 @@ func Devices(out string) []string {
 	return found
 }
 
-func (d device) Get(variable string) (string, error) {
-	out, err := run(d.program, "-s", d.serial, "getvar", variable)
-	if value := Value(out, variable); value != "" {
-		return value, nil
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "", fmt.Errorf("平板 %v 没有回答：重新插线或重进 fastboot", patience)
-	}
-	return "", nil // the bootloader does not know the variable
-}
-
-func run(program string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), patience)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, program, args...).CombinedOutput()
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
-	return string(out), err
+// Move says how Android gets into SLOT.
+func Move(slot string) string {
+	return "安卓要在 " + slot + " 槽：在平板的系统更新里重装一次当前版本的完整包，重启后它会换过去"
 }
 
 // Value is VARIABLE in the answer of `fastboot getvar`. A name may have a colon of its own (slot-unbootable:a).
@@ -116,7 +65,8 @@ type Finding struct {
 
 var hex = regexp.MustCompile(`^(0[xX])?[0-9a-fA-F]+$`)
 
-// Inspect checks what an installation from scratch needs: this product, unlocked, in the bootloader's own fastboot, slot SLOT whole.
+// Inspect checks what an installation from scratch needs: this product, unlocked, with a whole Android in SLOT, the active one. In fastbootd
+// the installer goes into the other slot, and the tablet falls back to SLOT only when it is marked as started well.
 func Inspect(t Tablet, product, slot string) ([]Finding, error) {
 	var out []Finding
 	var failure error
@@ -140,21 +90,24 @@ func Inspect(t Tablet, product, slot string) ([]Finding, error) {
 	}
 	name := get("product")
 	if strings.EqualFold(name, product+"-uefi") { // the boot menu of UniXNU has a fastboot of its own, which cannot do what the tablet's does
-		return append(out, Finding{Stop, "模式", "这是启动菜单自带的 fastboot，不是平板官方的：关机后按住 电源 + 音量下，出现官方 FASTBOOT 画面再连"}), failure
+		return append(out, Finding{Stop, "模式", "这是启动菜单自带的 fastboot，装不了系统：先进安卓，打开 USB 调试再连"}), failure
 	}
 	expect("机型", name, product, "不是这款平板")
 	expect("解锁", get("unlocked"), "yes", "先解锁 Bootloader")
-	if strings.EqualFold(get("is-userspace"), "yes") {
-		out = append(out, Finding{Stop, "模式", "这是 fastbootd：运行 fastboot reboot bootloader 换到 fastboot"})
+	written := strings.EqualFold(get("is-userspace"), "yes")
+	if written {
+		out = append(out, Finding{OK, "模式", "fastbootd"})
 	}
-	current := strings.TrimPrefix(strings.ToLower(get("current-slot")), "_")
-	switch current {
-	case slot:
-		out = append(out, Finding{OK, "当前槽位", current})
+	switch current := strings.TrimPrefix(strings.ToLower(get("current-slot")), "_"); current {
 	case "":
 		out = append(out, Finding{Unknown, "当前槽位", "平板没回答"})
+	case slot:
+		out = append(out, Finding{OK, "当前槽位", current})
 	default:
-		out = append(out, Finding{Note, "当前槽位", current + "：安装前要换到 " + slot})
+		out = append(out, Finding{Stop, "当前槽位", current + "：" + Move(slot)})
+	}
+	if written {
+		expect("安卓启动正常", get("slot-successful:"+slot), "yes", "先回安卓桌面等几分钟")
 	}
 	// Android marks the slot an update goes to before it writes there: until the update ends, its boot firmware may be half written.
 	if strings.EqualFold(get("slot-unbootable:"+slot), "yes") {

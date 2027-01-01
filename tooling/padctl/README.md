@@ -1,18 +1,38 @@
 # padctl
 
-你自己的安装和更新工具，在 Mac 上运行，用 Go 写。目前是第一块：
+你自己的安装和更新工具，在 Mac 上运行，用 Go 写。
 
 | 命令 | 作用 | 写平板吗 |
 | --- | --- | --- |
-| `padctl status` | 看 fastboot 里的平板能不能全新安装 | 不写，只用 `getvar` |
+| `padctl status` | 看平板现在的状态、能不能安装 | 不写 |
+| `padctl install` | 启动安装器，备份，传安装文件 | 写空着的 `boot_b` 和启动槽位 |
+| `padctl push` | 安装器已经在运行时，重新备份和传文件 | 不写分区 |
+| `padctl back` | 从 fastboot 回安卓 | 需要时改启动槽位 |
+| `padctl update check` / `get` | 看你的仓库有没有新版本 / 下载并校验 | 不写，也不安装 |
 | `padctl key new` | 生成你的更新签名密钥，已有时拒绝覆盖 | 不写 |
-| `padctl package sign` | 核对清单和每个文件后签名，放进本机仓库 | 不写 |
-| `padctl package verify` | 校验签名和每个文件 | 不写 |
-| `padctl package export` | 把更新包导出成一个文件 | 不写 |
+| `padctl package sign` / `verify` / `export` / `release` | 签名、校验、导出更新包 | 不写 |
 
-全新安装、更新和回退还没有做。
+## 安装的过程
+
+1. 安卓要在 A 槽，并且 B 槽的固件是同一个版本。安卓在 B 槽时，先运行一次 `padctl status` 记下版本，再在平板的系统更新里重装一次当前版本的完整包。
+2. `padctl install` 核对安装文件，在官方安装器里补上本仓库改过的文件，再让平板重启进 fastbootd。
+3. 输入“安装”后，安装器写进 `boot_b` 并从那里启动。安卓所在的 A 槽不写。
+4. 安装器一启动就把启动槽位改回 A（`tooling/installer/boot_slot.py home`），之后重启会回到安卓。它没启动起来时，引导程序试几次后退回 A 槽。
+5. 分区表和 A 槽的启动镜像备份到 `private/backup/`，再传安装文件。清空数据要在平板屏幕上确认。
+
+从另一个槽启动，也会启动那个槽的固件。固件比用过的旧时，芯片的防回滚可能让平板再也开不了机，所以版本没有记录或不一致时 `install` 会拒绝。
+
+## 还没有做
+
+- 平板上的新安装界面。
+- 平板上的更新程序改从你的仓库下载，以及更新后退回上一版。
+- 只装 macOS 时，不靠电脑进入还原。
+- 安装过程还没有在真机上跑过。启动槽位的改动在虚拟机里用安装器自己的内核测过。
+
+## 维护
 
 - 属于你的设置都在 [padctl.toml](padctl.toml)。写错的项会报错，不会被忽略。
-- 更新包的格式见 [MANIFEST.md](../pipeline/MANIFEST.md)，和平板上的更新程序相同。测试会把两边的判断逐项对照，少数更严格的地方在测试里标明。
+- 更新包的格式见 [MANIFEST.md](../pipeline/MANIFEST.md)，和平板上的更新程序相同。测试会把两边的判断逐项对照，少数更严格的地方在测试里标明。签名时间记在 `signed` 里，比手里旧的包会被拒绝。
+- 在线更新：把 `padctl package release` 导出的文件传到 GitHub Release，在 `padctl.toml` 的 `[release]` 填仓库名。
 - 编译：在这个目录运行 `go build -o padctl .`。依赖已放在 `vendor/`，不用联网。
 - 测试：`bash tooling/padctl/tests/test-padctl.sh`。

@@ -103,6 +103,22 @@ func (m Manifest) Text(field string) string {
 	return s
 }
 
+// signedField is when the manifest was signed, in seconds since 1970: what tells a newer package from an older one. The version cannot, it
+// is made of a commit and a hash. The tablet's updater ignores the field.
+const signedField = "signed"
+
+// Signed is that time, 0 when the manifest has none.
+func (m Manifest) Signed() int64 {
+	n, err := whole(m[signedField])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// Stamp sets it.
+func (m Manifest) Stamp(seconds int64) { m[signedField] = json.Number(strconv.FormatInt(seconds, 10)) }
+
 // Check refuses what the tablet's updater could not install safely.
 func (m Manifest) Check() error {
 	if n, ok := m["schema"].(json.Number); !ok || n.String() != schema {

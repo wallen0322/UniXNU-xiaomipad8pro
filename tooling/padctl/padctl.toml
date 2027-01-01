@@ -7,6 +7,13 @@ product = "piano"   # what fastboot must answer; any other device is refused
 slot = "a"          # the slot macOS starts from
 unit = "pad1"       # this tablet's name in an update package; another tablet refuses it
 
+[install]
+bundle = "private/install"   # installer.img, PREBUILT-SHA256SUMS and cache/, as a release's package for a computer has them
+backup = "private/backup"    # the tablet's partition tables and its own boot images, copied before an installation
+
 [update]
 key = "private/update/signing-key.pem"     # only on this Mac; its public half (.pub) goes onto the tablet
 store = "private/update/store"             # the signed packages and their pieces
+
+[release]
+repo = ""   # "name/repository" on GitHub whose newest release holds the update package; empty: no online updates yet

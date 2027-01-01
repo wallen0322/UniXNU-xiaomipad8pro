@@ -7,14 +7,15 @@ command -v go >/dev/null || { echo 'SKIP: no Go toolchain'; exit 0; }
 W=$(mktemp -d)
 trap 'chmod -R u+w "$W"; rm -rf "$W"' EXIT
 export GOCACHE=$W/cache GOPATH=$W/go GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off CGO_ENABLED=0
-[ -z "$(gofmt -l main.go internal)" ] || { echo 'FAIL: gofmt'; exit 1; }
+[ -z "$(gofmt -l ./*.go internal)" ] || { echo 'FAIL: gofmt'; exit 1; }
 go vet ./...
 go test ./...
 go build -trimpath -o "$W/padctl" .
 GOOS=linux GOARCH=arm64 go build -trimpath -o "$W/padctl-tablet" .   # the maintenance system on the tablet
 
 mkdir "$W/home" "$W/home/store" "$W/home/store/blobs"
-sed -e 's|private/update/signing-key.pem|key.pem|' -e 's|private/update/store|store|' padctl.toml > "$W/home/padctl.toml"
+ln -s "$PWD/../installer" "$W/installer"
+sed -e 's|private/update/signing-key.pem|key.pem|' -e 's|private/update/store|store|' -e 's|private/install|install|' -e 's|private/backup|backup|' padctl.toml > "$W/home/padctl.toml"
 python3 - "$W/home" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
@@ -40,5 +41,45 @@ pad package verify out.tar | grep -qF 'pad1，版本 test-1'
 printf x | dd of="$W/home/out.tar" bs=1 seek=2100 conv=notrunc 2>/dev/null
 refuses '' package verify out.tar
 refuses '参数个数' package export
-refuses '没有 flash 这个命令' flash
+pad package release out >/dev/null
+[ "$(ls "$W/home/out" | wc -l)" -eq 6 ]
+refuses '[release]' update check
+
+# An installation from Android to the end against a stand-in tablet, whose installer runs the real server script.
+python3 tests/stand-in-tablet.py "$W" "$PWD/../installer/server" &
+T=$!
+trap 'kill $T 2>/dev/null; chmod -R u+w "$W"; rm -rf "$W"' EXIT
+for _ in $(seq 100); do [ -s "$W/port" ] && break; sleep 0.1; done
+PATH=$W/bin:$PATH
+
+# Android in slot b: nothing is done to the tablet, but what runs there is written down. Then the same system in slot a.
+refuses '重装一次' install --yes
+echo a > "$W/vars/current-slot"
+pad status | grep -qF '可以运行 padctl install'
+echo OS5 > "$W/system"
+refuses '变砖风险' install --yes   # an update left older firmware in slot b
+echo OS4 > "$W/system"
+! grep -v ' devices$' "$W/log" | grep -qE '^fastboot|reboot' || { echo 'FAIL: restarted for a refusal'; exit 1; }
+refuses '已取消' install --port "$(cat "$W/port")" </dev/null
+[ -e "$W/android" ] && [ ! -e "$W/flashed" ] || { echo 'FAIL: written without a yes'; exit 1; }
+
+: > "$W/log"
+pad install --yes --port "$(cat "$W/port")" > "$W/said" 2>&1 || { cat "$W/said"; echo 'FAIL: install'; exit 1; }
+grep -qF '可以拔线' "$W/said"
+sed -n 's/^fastboot -s AAA //p' "$W/log" | grep -v getvar | sed "s|boot_b .*|boot_b IMAGE|" > "$W/did"
+printf '%s\n' 'flash boot_b IMAGE' 'set_active b' 'reboot' | diff "$W/did" - || { echo 'FAIL: what was done to the tablet'; exit 1; }
+python3 ../build/support/avbtool.py info_image --image "$W/flashed" | grep -q 'Partition Name:  *boot$'
+cp "$W/flashed" "$W/boot.img"   # the name avbtool looks for
+python3 ../build/support/avbtool.py verify_image --image "$W/boot.img" >/dev/null
+grep -qaF 'boot_slot.py home' "$W/flashed"
+cmp "$W/home/install/installer.img" "$W/run/piano/cache/installer.img"
+cmp "$W/home/install/cache/kernel.tar.zst" "$W/run/piano/cache/kernel.tar.zst"
+(cd "$W"/home/backup/2* && shasum -a 256 -c SHA256SUMS >/dev/null && [ "$(wc -l < SHA256SUMS)" -eq 5 ])
+cmp "$W"/home/backup/2*/vendor_boot_a.img "$W/dev/disk/by-partlabel/vendor_boot_a"
+
+refuses '看不到安卓的版本' install --yes
+pad back | grep -qF '已切回 a 槽'
+[ -e "$W/android" ]
+rm "$W/android"; echo b > "$W/vars/current-slot"; echo yes > "$W/vars/slot-successful:b"
+pad back | grep -qF '槽位没换'   # Android is at home in b
 echo 'ok: padctl'

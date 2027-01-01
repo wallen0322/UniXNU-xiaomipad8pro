@@ -163,7 +163,9 @@ mkdir -p "$O/gen"
 python3 "$D/tooling/firmware/make-fwset-header.py" --out-dir "$O/gen"
 python3 "$D/tooling/firmware/check-kext-fwsets.py" "$O/gen"
 MIPPS_KEYS=${PIANO_POWER_MIPPS_KEYS:-$D/private/charging/mipps-keys.bin}
-MIPPS_SRC=()
+# The loader is in every build: without a pin of its own the kext takes the file the installer made from the tablet's own Android, whose
+# size and SHA-256 are in the device tree (tooling/installer/own_files.py).
+MIPPS_SRC=("$D/package/common/PianoFirmware.cpp" "$D/package/common/PianoFirmwareCore.c" "$D/package/common/PianoFirmwareZlib.c")
 # PIANO_POWER_MIPPS=require (every build for a tablet: the charge pump needs MiPPS): no key file is an error, not a silent MiPPS-off
 # kext. A git worktree has no private/ of its own: point PIANO_POWER_MIPPS_KEYS at the main checkout's (11-30: the
 # installed combined11/12 kexts were built this way without it, and MiPPS did nothing on the installed system).
@@ -182,20 +184,19 @@ if [ "${PIANO_POWER_MIPPS:-1}" != 0 ] && [ -f "$MIPPS_KEYS" ]; then
     --source "$O/gen/PianoPowerFirmware.c" "$O/mipps/mipps-keys.bin"
   rm -rf "${O:?}/mipps"
   printf '#pragma once\n#define PIANO_POWER_MIPPS_FILE 1\n' > "$O/gen/PianoPowerMippsFile.h"
-  MIPPS_SRC=("$D/package/common/PianoFirmware.cpp" "$D/package/common/PianoFirmwareCore.c" "$D/package/common/PianoFirmwareZlib.c" \
-             "$O/gen/PianoPowerFirmware.c" -I "$D/package/common")
+  MIPPS_SRC+=("$O/gen/PianoPowerFirmware.c")
   echo "PianoPower: MiPPS's private key file pinned and staged (private: this unit's kext, never published)" >&2
 else
   printf '#pragma once\n#define PIANO_POWER_MIPPS_FILE 0\n' > "$O/gen/PianoPowerMippsFile.h"
   rm -f "$D/out/firmware/PianoPower/mipps-keys.bin"
-  echo "PianoPower: no MiPPS key file ($(basename "$MIPPS_KEYS")): built without it (no adapter can be authenticated: eligible third-party PPS can still use the pump)" >&2
+  echo "PianoPower: no MiPPS key file ($(basename "$MIPPS_KEYS")): built without its pin (an installation supplies the tablet's own; without one eligible third-party PPS can still use the pump)" >&2
 fi
 k27_hidevent_headers
 python3 "$D/tooling/k27/build-native-kext.py" PianoPower "$P/PianoPower.cpp" "$P/PianoAdsp.cpp" "$P/PianoBattery.cpp" "$P/PenCharger/PenPower.cpp" \
   "$P/PenCharger/PianoPenCharger.cpp" "$D/tooling/k27/NativeKextGlue.cpp" \
   "$P/PianoMca.c" "$P/ChargePolicy.c" "$P/ChargePumpSession.c" "$P/PianoQrtr.c" "$P/PianoAdspFirmware.c" "$P/QcomSmem.c" "$P/QcomSmp2p.c" "$P/QcomGlink.c" "$P/QcomQmp.c" \
   "$P/QcomRpmh.c" "$P/QcomMdt.c" "$P/QcomQrtr.c" "$P/QrtrPorts.c" "$P/PortEvents.c" "$P/FatVolume.c" "$P/Sm8750Scm.c" "$P/UsbcRelay.c" \
-  "$P/PianoUsbcRelay.cpp" "$P/ChargeMipps.c" "$P/AcDebounce.c" "$O/gen/PianoFwSets.c" ${MIPPS_SRC[@]+"${MIPPS_SRC[@]}"} \
+  "$P/PianoUsbcRelay.cpp" "$P/ChargeMipps.c" "$P/AcDebounce.c" "$O/gen/PianoFwSets.c" "${MIPPS_SRC[@]}" \
   -I "$P" -I "$D/package/common" -I "$O/gen" \
   -I "$D/package/PianoSensors/hid" -I "$K27_HEADER_ROOT/inc-hid" -I "$HIDEVENT" -I "$K27_HEADER_ROOT/inc-gfx" \
   -I "$K27_HEADER_ROOT/storage-abi/include" -D U:TARGET_OS_OSX -D TARGET_OS_OSX=1 --obj "${K27_OBJ:-k27-native-obj}"

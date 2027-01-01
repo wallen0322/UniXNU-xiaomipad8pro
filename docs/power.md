@@ -256,6 +256,9 @@ Fixes and defaults:
   intermittently left CPU 4 taking no interrupts from <=2 s uptime on both pads (`REA-early-boot-freeze`, two guard-confirmed
   freezes in the 12-06 release tally), and the reference (Android live DT, the Ubuntu mainline DTS) is plain retention, so the
   experimental path is off until re-qualified; `piano-cpuidle=1` keeps the reference `ret`.
+- **The first cluster (cpu0-5) only does WFI** (k27 0196, 0214): cpu3 and cpu5 sometimes did not come back from `CPU_SUSPEND`. Since
+  k27 0225 the CPUs are powered on one at a time, which cured the same fault on the OnePlus Pad 2 Pro (same chip);
+  `piano-cpuidle-first=1` lets the first cluster suspend again. Not yet tried on this tablet.
 - **Latency holds:** `piano_cpuidle_latency_hold(max_exit_us)` / `_release(handle)` (8 slots, any context); PianoTouch holds 2000
   around a DMA read, which keeps ss3 out and leaves cl5 (1983 µs). The kernel-wide secure-call lock (`docs/scm-lock.md`) holds
   1 us (WFI only) from a kext's first take to its last give, so no CPU enters PSCI suspend while a yielding SCM call runs.

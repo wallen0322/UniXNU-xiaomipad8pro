@@ -22,6 +22,10 @@ Patch 0211 adapts [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/one
 BTI and deeper vtable offsets; the host test is `tooling/k27/osmemberfunctioncast/test_osmfc_host.cpp` with
 `tooling/k27/test-k27-osmemberfunctioncast.py` (GPL-2.0-or-later). The patch has a `.license` sidecar.
 
+Patch 0225 takes its `osfmk/kern/processor.c` part from [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos)
+`d6047cebe0b1a6c67625f7049b8ea8469be66189`, `kernel/patches/xnu-12377.121.6/local/arm64-start-the-CPUs-one-at-a-time.patch`
+(APSL-2.0, as this series; Copyright (c) 2026 yzddmr6 and contributors). The boot argument for the first cluster is ours.
+
 Patch 0140 uses launchd ordering from yzddmr6/onepluspad-2pro-macos `afa79040fdaec9a2fbef19bb718f8410ef0c78a8`, `kernel/patches/xnu-12377.121.6/local/arm64-suspend-CPUs-only-once-every-CPU-is-up.patch` (APSL-2.0). Copyright (c) 2026 yzddMr6 and contributors. All rights reserved. Piano uses its own VM checkpoint and readiness policy.
 
 Patch 0189 adapts the launchd start and pending-wake verdict from yzddmr6/onepluspad-2pro-macos

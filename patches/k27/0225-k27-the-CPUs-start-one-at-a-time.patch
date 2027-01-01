@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano <noreply@unixnu-piano.invalid>
+Date: Fri, 1 Jan 2027 21:00:00 +0800
+Subject: [PATCH] k27 0225: the CPUs start one at a time
+
+SPDX-License-Identifier: APSL-2.0
+osfmk/kern/processor.c adapted from onepluspad-2pro-macos
+d6047cebe0b1a6c67625f7049b8ea8469be66189 (yzddmr6), kernel/patches/
+xnu-12377.121.6/local/arm64-start-the-CPUs-one-at-a-time.patch.
+
+On the same chip that project found a CPU, nearly always the fourth, that
+sometimes never wakes from its first CPU_SUSPEND when the CPUs are powered
+on in parallel: neither its timer nor an interrupt reaches it. That is the
+fault 0196 and 0214 contain here (cpu3, cpu5) by keeping the first cluster
+in WFI. Wait for each CPU before the next one is powered on.
+
+The first cluster stays in WFI until a tablet has shown that it comes back:
+piano-cpuidle-first=1 lets it use ret again. Not yet run on a tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+--- a/osfmk/arm64/piano_pm.c
++++ b/osfmk/arm64/piano_pm.c
+@@ -1360,6 +1360,8 @@ piano_pm_probe(void)
+ }
+ 
+ /* ---- the choice ---- */
++
++static uint32_t piano_cpuidle_first;   /* k27 0225: read before piano_cpuidle_on, so before any CPU's setup */
+ 
+ static void
+ piano_idle_cpu_setup(cpu_data_t *cdp, struct piano_idle_cpu *pc)
+@@ -1367,8 +1369,9 @@ piano_idle_cpu_setup(cpu_data_t *cdp, struct piano_idl
+ 	const bool prime = piano_is_prime_affinity(cdp->cpu_phys_id);
+ 	pc->table = prime ? piano_pm_states_p : piano_pm_states_e;
+ 	pc->gicr = piano_gicr_of(cdp->cpu_phys_id);
+-	/* k27 0214: with 0209's GIC steps too CPU_SUSPEND lost cpu3 in a system sleep: the first cluster only does WFI (0196) */
+-	pc->disabled[1] = !prime || pc->gicr == NULL;
++	/* k27 0214: with 0209's GIC steps too CPU_SUSPEND lost cpu3 in a system sleep: the first cluster only does WFI (0196).
++	 * k27 0225: that was before the CPUs started one at a time; piano-cpuidle-first=1 lets it suspend again, to be tried */
++	pc->disabled[1] = (!prime && !piano_cpuidle_first) || pc->gicr == NULL;
+ 	for (int l = 0; l < PIANO_IDLE_LEVELS; l++) {
+ 		nanoseconds_to_absolutetime((uint64_t)pc->table[l].residency_us * NSEC_PER_USEC, &pc->residency_abs[l]);
+ 	}
+@@ -1948,6 +1951,7 @@ piano_cpuidle_init(void)
+ 	uint32_t level = 0, probe = 0, pd = 0;
+ 	PE_parse_boot_argn("piano-cpuidle", &level, sizeof(level));
+ 	PE_parse_boot_argn("piano-pm-probe", &probe, sizeof(probe));
++	PE_parse_boot_argn("piano-cpuidle-first", &piano_cpuidle_first, sizeof(piano_cpuidle_first));
+ 	if (level == 0 && probe == 0) {
+ 		return;
+ 	}
+--- a/osfmk/kern/processor.c
++++ b/osfmk/kern/processor.c
+@@ -1346,10 +1346,6 @@ processor_boot(
+ 	} else {
+ 		processor->last_startup_reason = REASON_SYSTEM;
+ 
+-		/*
+-		 * We don't wait for startup to finish, so all CPUs can start
+-		 * in parallel.
+-		 */
+ 		processor_dostartup(processor, true);
+ 	}
+ 
+@@ -1357,6 +1353,14 @@ processor_boot(
+ 
+ 	lck_mtx_unlock(&processor_updown_lock);
+ 	lck_mtx_unlock(&cluster_powerdown_lock);
++
++	/*
++	 * k27 0225: one CPU at a time, as Linux starts them. A CPU of this chip that is powered on while the firmware
++	 * still powers on another one may never wake from its first CPU_SUSPEND.
++	 */
++	if (processor != master_processor) {
++		processor_wait_for_start(processor, PROCESSOR_FIRST_BOOT);
++	}
+ }
+ 
+ /*

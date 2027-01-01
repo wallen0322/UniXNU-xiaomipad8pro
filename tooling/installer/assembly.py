@@ -485,9 +485,12 @@ def boot_tree(release, output, work, record, seed, roots, apple, kernelcache, be
         kc = collection(output, kernelcache, reader, known, release.status)
         release.status('drivers')
         driver_files(kc, reader, known, tree)
-        own, finger = own_files.for_drivers(reader), bool(own_files.fingerprint(reader))
-    for path, data in own.items():
-        place = tree / run_time_firmware.ESP_DIR / path
+        own, finger = own_files.for_drivers(reader), own_files.fingerprint(reader)
+    theirs = {f'{run_time_firmware.ESP_DIR}/{path}': data for path, data in own.items()}
+    if finger:
+        theirs[own_files.FINGERPRINT_ARCHIVE] = own_files.fingerprint_archive(finger)
+    for path, data in theirs.items():
+        place = tree / path
         place.parent.mkdir(parents=True, exist_ok=True)
         place.write_bytes(data)
     release.status('payload')
@@ -502,7 +505,9 @@ def boot_tree(release, output, work, record, seed, roots, apple, kernelcache, be
                                          (kc.read_bytes(), trust, (setup / 'kernel.adt').read_bytes(), apply.read_bytes())))[:8]
     version = f'{release.version}-{mark}'
     folder = f'{menu_config.PAYLOADS}/v-{version}'
-    arguments = adopted.arguments if adopted else kernel_arguments(Window(**record['store']), known, finger)
+    arguments = adopted.arguments if adopted else kernel_arguments(Window(**record['store']), known, bool(finger))
+    if adopted and finger and not any(boot_args.name_of(word) == 'piano-fingerprint' for word in arguments):
+        arguments.append(own_files.FINGERPRINT_ARGUMENT)   # a system from before the sensor's driver
     # First: kern.bootargs, where macOS's piano-update reads them, ends after 1023 bytes.
     shipped = ['piano-version=' + version, 'piano-userland=' + userland_seed.digest(apply.read_bytes()), *arguments]
     menu, line = release.menu(folder, ' '.join(shipped))

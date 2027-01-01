@@ -585,6 +585,22 @@ panel_numbers() {
   rm -f "$numbers"
 }
 
+# The fingerprint sensor's firmware and models of this tablet, which the installer leaves on the EFI partition (own_files.py there): a Data
+# volume that an update keeps is macOS's alone to write. Without them there is no fingerprint, and nothing else waits for them.
+fingerprint_files() {
+  mount_hidden_esp && archive=$ESP_MNT/EFI/UniXNU/Update/fingerprint.tar && [ -f "$archive" ] || return 0
+  dir=$P/.fingerprint-files
+  rm -rf "$dir"
+  if said=$( (umask 077; mkdir "$dir" && tar -xof "$archive" -C "$dir" &&
+      /bin/bash -p "$R/usr/local/libexec/piano-update/fingerprint-install.sh" --missing "$dir") 2>&1); then
+    esp_rm_path "$archive"
+  else
+    said="$said (tried again at the next start)"
+  fi
+  rm -rf "$dir"
+  log "fingerprint files: $said"
+}
+
 boot() {
   # Mount Shared and apply any pending userland update early during system startup, before the user logs into the desktop:
   # unpacking and running install.sh --live after login lags the session, and a restart (when needed) must not interrupt it.
@@ -592,6 +608,7 @@ boot() {
   tries=30      # ESP / legacy Shared may still be checked while the system starts
   until shared || [ -n "$ESP_MNT" ] || [ -d "$R/Volumes/Shared" ]; do tries=$((tries - 1)); [ $tries -gt 0 ] || break; sleep 2; done
   panel_numbers      # first: before the login window is touched
+  fingerprint_files
   if [ -d "$U" ]; then
     checked_early=1
     reconcile_boot
@@ -630,6 +647,7 @@ housekeeping() {
     sleep 3
     lockf -k "$STATE/install.lock" true 2>/dev/null || :
     panel_numbers    # installed live by the piano-update before this one, which may know nothing of them
+    fingerprint_files
   fi
   post_update_housekeeping "$(running)"
 }

@@ -26,6 +26,7 @@ PINS = {'PianoPower/mipps-keys.bin': 'piano-mipps-pin', 'PianoAudio/spk-prot.bin
         'PianoAudio/spk-re25.bin': 'piano-spk-re25-pin'}
 FINGERPRINT = 'private/var/piano/fingerprint'   # on the Data volume (tooling/fingerprint/piano_fpd.c)
 FINGERPRINT_ARGUMENT = 'piano-fingerprint=1'
+FINGERPRINT_ARCHIVE = 'EFI/UniXNU/Update/fingerprint.tar'   # on the ESP, for a Data volume that stays: tooling/update/piano-update.sh
 USERS = 'private/var/db/dslocal/nodes/Default/users'
 
 
@@ -90,6 +91,19 @@ def fingerprint(reader):
     return _tried('fingerprint', _fingerprint, reader)
 
 
+def fingerprint_archive(files):
+    """FILES of fingerprint() as tooling/fingerprint/install.sh takes them, with the list of their SHA-256, in one tar. Only macOS writes
+    the Data volume an update keeps, so it gets them this way."""
+    sums = ''.join(f'{hashlib.sha256(data).hexdigest()}  {name}\n' for name, data in sorted(files.items())).encode()
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w') as tar:
+        for name, data in {**files, 'SHA256SUMS': sums}.items():
+            entry = tarfile.TarInfo(name)
+            entry.mode, entry.size = 0o600, len(data)
+            tar.addfile(entry, io.BytesIO(data))
+    return out.getvalue()
+
+
 def owner(overlay, user):
     """The record that binds the sensor's fingers to USER, from that account in the tar OVERLAY: its UID and directory UUID."""
     with tarfile.open(overlay) as tar:
@@ -99,8 +113,8 @@ def owner(overlay, user):
 
 def add_fingerprint(overlay, files, user=None):
     """Append FILES of fingerprint() to the tar OVERLAY of a new Data volume, for the account USER it makes. Without one the folder has no
-    owner, and the service stays off until tooling/fingerprint/install.sh names one. Enrolling, and what a finger may unlock, stay the
-    user's own steps."""
+    owner, and the service stays off until tooling/fingerprint/install.sh names one: at a start of macOS when there is one account, or by
+    hand. Enrolling, and what a finger may unlock, stay the user's own steps."""
     record = owner(overlay, user) if user else None
     with tarfile.open(overlay, 'a') as tar:
         def put(name, mode, data=None):

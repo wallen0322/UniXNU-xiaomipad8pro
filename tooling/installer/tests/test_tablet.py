@@ -408,6 +408,17 @@ class Transactions(Case):
         check(t)
         self.app(t, 'update', release=Release(t, **NEW)).run()   # what it is stays as it is the next time
         check(t)
+        # It gets the sensor's driver with the files, once; a choice of its own stays.
+        finger = {'firmware/gfpia.mdt': b'firmware'}
+        for args, word in (([], 'piano-fingerprint=1'), (['piano-fingerprint=0'], 'piano-fingerprint=0')):
+            t = prepare()
+            menu = t.data('esp') / tablet.MENU
+            entry = menu_config.parse(menu.read_text())['macos-27.3']
+            menu.write_text(menu_config.set_entry(menu.read_text(), dict(entry, args=' '.join([entry['args'], *args]))))
+            for _ in range(2):
+                self.app(t, 'update', release=Release(t, finger=finger, **NEW)).run()
+                check(t)
+                self.assertEqual([w for w in self.sensor(t)[1] if w.startswith('piano-fingerprint')], [word])
         # Another macOS: nothing of it changes.
         trust = tablet_files.APPLE.replace(b'apple' * 3, b'other' * 3)
         t = prepare()
@@ -415,6 +426,24 @@ class Transactions(Case):
         with self.assertRaisesRegex(ValueError, 'not the one this version carries'):
             self.app(t, 'update', release=Release(t, **NEW)).run()
         self.assertEqual({name: data for name, data in t.files().items() if name in before}, before)
+
+    def sensor(self, t):
+        """(the archive for the fingerprint sensor on the ESP, the arguments macOS starts with)."""
+        esp = t.files()
+        entry = menu_config.parse(esp[tablet.MENU].decode())['macos']
+        line, _ = boot_args.merged(entry['args'], esp[menu_config.folder(entry) + '/kernel.macho.adt'])
+        return esp.get(assembly.own_files.FINGERPRINT_ARCHIVE), line.split()
+
+    def test_an_update_from_before_the_sensor_brings_its_files_and_its_driver(self):
+        finger = {'firmware/gfpia.mdt': b'firmware'}
+        for mode, new in (('update', NEW), ('update', OTHER_MACOS), ('reinstall-macos', NEW)):
+            with self.subTest(mode, **new):
+                t = self.installed('android-macos')
+                archive, line = self.sensor(t)
+                self.assertEqual((archive, line.count('piano-fingerprint=1')), (None, 0))
+                self.app(t, mode, release=Release(t, finger=finger, **new)).run()
+                archive, line = self.sensor(t)
+                self.assertEqual((archive, line.count('piano-fingerprint=1')), (assembly.own_files.fingerprint_archive(finger), 1))
 
     def test_at_each_cut_of_an_update_what_the_menu_starts_is_whole(self):
         reference = self.installed('android-macos')

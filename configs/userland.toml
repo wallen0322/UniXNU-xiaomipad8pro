@@ -1067,6 +1067,12 @@ dest = "/usr/local/libexec/piano-update/install-pack.sh"
 mode = "0644"
 
 [[unit.file]]
+source = "tooling/fingerprint/install.sh"
+build = "copy"
+dest = "/usr/local/libexec/piano-update/fingerprint-install.sh"
+mode = "0644"
+
+[[unit.file]]
 source = "tooling/update/updater.py"
 build = "copy"
 dest = "/usr/local/libexec/piano-update/updater.py"

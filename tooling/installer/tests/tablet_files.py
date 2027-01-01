@@ -398,8 +398,9 @@ MODULES = b'Usb.efi', b'Panel.xml'   # of the UEFI, fetched for it
 class Release:
     """The parts of a release and of Apple's macOS that the fake assembly makes everything from."""
 
-    def __init__(self, t, version='0.2.0', macos='27.3 (26C1)', system=SYSTEM, records=RECORDS, cover=b'cover image'):
+    def __init__(self, t, version='0.2.0', macos='27.3 (26C1)', system=SYSTEM, records=RECORDS, cover=b'cover image', finger=()):
         self.t, self.version, self.macos, self.system, self.records, self.cover = t, version, macos, system, records, cover
+        self.finger = dict(finger)   # what this tablet's Android has for the fingerprint sensor
         self.recipes, self.menus = [], []
 
     def boot_tree(self, release, record, before=(), system=None, its_seed=None):
@@ -436,6 +437,7 @@ class Release:
         with mock.patch.multiple(assembly, collection=collection, driver_files=self.driver_files,
                                  programs=lambda *a: (files, [dict(self.records[0], path='/p', cdhash='22' * 20)])), \
                 mock.patch.multiple(assembly.stock_firmware, stock=stock, installed_set=lambda reader: dict(short_name='os3')), \
+                mock.patch.object(assembly.own_files, 'fingerprint', lambda reader: self.finger), \
                 mock.patch.multiple(assembly.macos_release, release=lambda: self.macos), \
                 mock.patch.multiple(assembly.trust_gate, make_trust=lambda records, base: json.dumps(records).encode()):
             return assembly.boot_tree(release, output, work, record, its_seed or seed, self.records, APPLE if system else b'apple', fetched, before, system)

@@ -81,6 +81,18 @@ class OwnFiles(unittest.TestCase):
             tar.addfile(entry, io.BytesIO(record))
         return path
 
+    def test_the_archive_for_a_volume_that_stays(self):
+        self.sensor()
+        files = own_files.fingerprint(self.reader)
+        data = own_files.fingerprint_archive(files)
+        self.assertEqual(data, own_files.fingerprint_archive(files))
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            self.assertEqual({m.name: tar.extractfile(m).read() for m in tar if m.name != 'SHA256SUMS'}, files)
+            self.assertTrue(all((m.uid, m.gid, m.mode, m.isreg()) == (0, 0, 0o600, True) for m in tar))
+            # The list as tooling/fingerprint/install.sh makes its own, to compare.
+            self.assertEqual(tar.extractfile('SHA256SUMS').read().decode(), ''.join(
+                f'{hashlib.sha256(files[name]).hexdigest()}  {name}\n' for name in own_files._module('g', 'tooling/fingerprint/goodix_files.py').FILES))
+
     def test_the_fingerprint_folder_of_the_new_volume(self):
         self.sensor()
         files = own_files.fingerprint(self.reader)

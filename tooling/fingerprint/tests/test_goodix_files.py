@@ -111,7 +111,17 @@ piano="$PWD/system"
 daemon="$PWD/piano-fpd.sh"
 cli="$PWD/piano-fp-cli.sh"
 id() { if [[ $# == 1 ]]; then echo 0; else echo 501; fi; }
-dscl() { printf 'UniqueID: 501\nGeneratedUID: 12345678-1234-1234-1234-123456789ABC\n'; }
+dscl() {
+    if [[ $2 == -list ]]; then printf '_mbsetupuser 248\nnobody -2\nroot 0\n'; cat "$PWD/accounts"; return; fi
+    printf 'UniqueID: 501\nGeneratedUID: 12345678-1234-1234-1234-123456789ABC\n'
+}
+# The power goes before step $CUT of those that change the disk.
+steps=0
+step() { steps=$((steps + 1)); [[ $steps != "${CUT:-}" ]] || kill -9 $$; }
+mkdir() { step; command mkdir "$@"; }
+mv() { step; command mv "$@"; }
+head() { step; command head "$@"; }
+rm() { step; command rm "$@"; }
 ls() { echo 'fixture without ACL'; }
 stat() {
     local file=$3 permission=600 length=0
@@ -124,7 +134,7 @@ if ! command -v shasum >/dev/null; then shasum() { sha256sum; }; fi
 '''
 
 
-class Install(Workspace):
+class Prepared(Workspace):
     def setUp(self):
         super().setUp()
         self.assertEqual(self.take().returncode, 0)
@@ -139,6 +149,8 @@ class Install(Workspace):
         self.script = self.root / 'install.sh'
         self.script.write_bytes((script[:start] + FAKE + script[stop:]).encode())
 
+
+class Install(Prepared):
     def run_install(self, ok):
         bash = os.environ.get('TEST_BASH') or shutil.which('bash')
         self.assertTrue(bash, 'Bash required for the simulated tablet install')
@@ -179,6 +191,150 @@ class Install(Workspace):
         (self.dst / 'models/palm.bin').write_bytes(bytes(298120))
         self.run_install(False)
         self.assertFalse(self.base.exists())
+
+
+class Missing(Prepared):
+    """install.sh --missing, as piano-update runs it at a start of macOS."""
+    OWNER = b'501 12345678-1234-1234-1234-123456789ABC\n'
+
+    def setUp(self):
+        super().setUp()
+        self.accounts('owner 501')
+
+    def accounts(self, *lines):
+        (self.root / 'accounts').write_text(''.join(line + '\n' for line in lines))
+
+    def place(self, cut=None):
+        bash = os.environ.get('TEST_BASH') or shutil.which('bash')
+        result = subprocess.run([bash, './install.sh', '--missing', self.dst.name], cwd=self.root, text=True, capture_output=True,
+                                timeout=60, env={**os.environ, 'CUT': str(cut or '')})
+        return result.returncode, result.stdout + result.stderr
+
+    def look(self, folder=None):
+        """{path: (bytes, mode, time of the last change)} of the sensor's folder."""
+        folder = folder or self.base
+        return {p.relative_to(folder).as_posix(): (p.read_bytes() if p.is_file() else None, p.stat().st_mode, p.stat().st_mtime_ns)
+                for p in folder.rglob('*')} if folder.exists() else None
+
+    def whole(self):
+        return all((self.base / name).is_file() and (self.base / name).read_bytes() == (self.dst / name).read_bytes() for name in assets.FILES)
+
+    def enrolled(self, owner=b'501 12345678-1234-1234-1234-123456789ABC\n'):
+        """A tablet whose fingers are enrolled: what belongs to its user, and what the sensor's program wrote."""
+        self.assertEqual(self.place()[0], 0)
+        theirs = {'owner': owner, 'metadata.v1': b'fingers', 'qtee-storage/data/vendor_de/0/fpdata/gf_calibration.so': b'calibration',
+                  'qtee-storage/persist/data/template': b'template'}
+        for name, data in theirs.items():
+            (self.base / name).write_bytes(data)
+        return theirs
+
+    def test_an_update_from_before_the_sensor(self):
+        code, said = self.place()
+        self.assertEqual((code, self.whole()), (0, True), said)
+        self.assertEqual((self.base / 'owner').read_bytes(), self.OWNER)
+        for path in (self.base, *self.base.rglob('*')):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700 if path.is_dir() else 0o600, path)
+        self.assertTrue((self.base / 'qtee-storage/data/vendor_de/0/fpdata').is_dir())
+        self.assertTrue((self.base / 'qtee-storage/persist/data').is_dir())
+        before = self.look()
+        self.assertEqual((self.place()[0], self.look()), (0, before))
+
+    def test_a_whole_set_stays_as_it_is(self):
+        for owner in (self.OWNER, b'502 another account\n'):
+            with self.subTest(owner):
+                self.enrolled(owner)
+                before = self.look()
+                self.assertEqual((self.place()[0], self.look()), (0, before))
+                shutil.copytree(self.dst, self.root / 'kept')
+                model = self.dst / 'models/palm.bin'            # an Android with other files
+                model.write_bytes(model.read_bytes()[::-1])
+                self.sums()
+                self.assertEqual((self.place()[0], self.look()), (0, before))
+                shutil.rmtree(self.dst)
+                (self.root / 'kept').rename(self.dst)
+                shutil.rmtree(self.base)
+
+    def sums(self):
+        (self.dst / 'SHA256SUMS').write_text(''.join(
+            f'{hashlib.sha256((self.dst / name).read_bytes()).hexdigest()}  {name}\n' for name in assets.FILES))
+
+    def test_an_incomplete_set_gets_what_it_lacks(self):
+        for gone in (['models/palm.bin'], ['firmware/gfpia.mdt', 'models/cap-s.bin'], list(assets.FILES)):
+            with self.subTest(gone):
+                theirs = self.enrolled()
+                for name in gone:
+                    (self.base / name).unlink()
+                if len(gone) == len(assets.FILES):
+                    shutil.rmtree(self.base / 'models')
+                before = self.look()
+                self.assertEqual((self.place()[0], self.whole()), (0, True))
+                after = self.look()
+                self.assertEqual({name: after[name] for name in theirs}, {name: before[name] for name in theirs})
+                self.assertEqual({name: after[name] for name in before if before[name][0] is not None},
+                                 {name: seen for name, seen in before.items() if seen[0] is not None})
+                shutil.rmtree(self.base)
+
+    def test_no_set_is_made_of_two_android_versions(self):
+        self.enrolled()
+        (self.base / 'models/palm.bin').unlink()
+        (self.base / 'firmware/gfpia.mdt').write_bytes(b'of another version')
+        before = self.look()
+        code, said = self.place()
+        self.assertEqual((code, self.look()), (1, before))
+        self.assertIn('existing firmware or model differs: firmware/gfpia.mdt', said)
+
+    def test_a_damaged_package_changes_nothing(self):
+        self.enrolled()
+        (self.base / 'models/palm.bin').unlink()
+        before = self.look()
+        whole = (self.dst / 'models/palm.bin').read_bytes()
+        for other in (b'x' + whole[1:], whole[:-1], None):
+            (self.dst / 'models/palm.bin').unlink()
+            if other is not None:
+                (self.dst / 'models/palm.bin').write_bytes(other)
+                (self.dst / 'models/palm.bin').chmod(0o600)
+            for there in (before, None):
+                self.assertEqual((self.place()[0], self.look()), (1, there))
+                shutil.move(self.base, self.root / 'aside') if there else shutil.move(self.root / 'aside', self.base)
+            (self.dst / 'models/palm.bin').touch(0o600)
+
+    def test_the_sensor_is_given_to_nobody_on_a_guess(self):
+        self.accounts('one 501', 'two 502')
+        code, said = self.place()
+        self.assertEqual((code, self.whole(), (self.base / 'owner').exists()), (1, True, False))
+        self.assertIn('no account is recorded', said)
+        before = self.look()
+        self.assertEqual((self.place()[0], self.look()), (1, before))
+        (self.base / 'metadata.v1').write_bytes(b'fingers')     # of whom?
+        self.accounts('one 501')
+        self.assertEqual((self.place()[0], (self.base / 'owner').exists()), (1, False))
+        (self.base / 'metadata.v1').unlink()
+        self.assertEqual((self.place()[0], (self.base / 'owner').read_bytes()), (0, self.OWNER))
+
+    def test_after_a_cut_at_any_step_the_next_start_goes_on(self):
+        for begin in ('nothing', 'incomplete'):
+            cut = 0
+            while True:
+                cut += 1
+                theirs = {}
+                if begin == 'incomplete':
+                    theirs = self.enrolled()
+                    shutil.rmtree(self.base / 'models')
+                    (self.base / 'firmware/gfpia.mdt').unlink()
+                code, _ = self.place(cut)
+                for name in assets.FILES:       # whole or not there
+                    if (self.base / name).exists():
+                        self.assertEqual((self.base / name).read_bytes(), (self.dst / name).read_bytes(), (begin, cut, name))
+                if begin == 'nothing' and self.base.exists():
+                    self.assertTrue(self.whole() and (self.base / 'owner').read_bytes() == self.OWNER, cut)
+                self.assertEqual((self.place()[0], self.whole()), (0, True), (begin, cut))
+                self.assertEqual({name: (self.base / name).read_bytes() for name in theirs}, theirs)
+                self.assertFalse((self.base.parent / '.fingerprint-install').exists())
+                shutil.rmtree(self.base)
+                if code == 0:
+                    break
+                self.assertEqual(code, -9)
+            self.assertGreater(cut, 15)
 
 
 if __name__ == '__main__':

@@ -2,17 +2,20 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """piano-update.sh on macOS's own tools (plutil, openssl, curl, shasum), with stand-ins for what touches the machine; then the whole
 round between it, the server and the updater: update, confirm, fail, fall back."""
+import io
 import json
 import os
 import plistlib
+import shutil
 import socket
 import subprocess
+import tarfile
 import tempfile
 import threading
 import time
 import unittest
 from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
+from importlib.util import module_from_spec, spec_from_file_location, spec_from_loader
 from pathlib import Path
 
 import fixture
@@ -288,6 +291,47 @@ class Round(unittest.TestCase):
         self.assertIn('did not take the numbers of this tablet\'s panel: refused', said)
         pen.unlink()                                                             # the unit is off
         self.assertEqual(self.tool('boot')[0], 0)
+
+    def test_the_fingerprint_sensors_files_come_from_the_efi_partition(self):
+        """With the sensor's own installer (tooling/fingerprint/tests/test_goodix_files.py), which the userland unit brings."""
+        spec = spec_from_file_location('goodix', HERE.parents[1] / 'fingerprint/tests/test_goodix_files.py')
+        spec.loader.exec_module(goodix := module_from_spec(spec))
+        package = goodix.Missing('place')
+        package.setUp()
+        self.addCleanup(package.doCleanups)
+        here = self.mac / 'usr/local/libexec/piano-update/fingerprint-install.sh'
+        folder, archive = self.mac / 'private/var/piano/fingerprint', self.mac / 'Volumes/ESP/EFI/UniXNU/Update/fingerprint.tar'
+        here.parent.mkdir(parents=True)
+        here.write_text(package.script.read_text().replace('"$PWD/system"', f"'{folder.parent}'").replace('$PWD', str(package.root)))
+        archive.parent.mkdir(parents=True)
+        names = ('SHA256SUMS', *goodix.assets.FILES)
+
+        def leave(damaged=False):
+            with tarfile.open(archive, 'w') as tar:
+                for name in names:
+                    data = (package.dst / name).read_bytes()
+                    entry = tarfile.TarInfo(name)
+                    entry.mode, entry.size = 0o600, len(data)
+                    tar.addfile(entry, io.BytesIO(data[::-1] if damaged and name == names[-1] else data))
+
+        def placed():
+            return folder.exists() and all((folder / name).read_bytes() == (package.dst / name).read_bytes() for name in names[1:])
+        self.assertEqual(self.tool('boot')[0], 0)
+        self.assertFalse(folder.exists())                        # no archive, nothing to do
+        for command in (['boot'], ['housekeeping', '--delayed']):  # a start, and after a live update from a version without this step
+            leave(damaged=True)
+            (self.root / 'guard').write_text('82')
+            rc, said = self.tool(*command)
+            self.assertEqual((rc, folder.exists(), archive.exists()), (0, False, True), said)
+            self.assertIn('incomplete or altered package (tried again at the next start)', said)
+            if command == ['boot']:
+                self.assertEqual((self.root / 'guard').read_text().strip(), '0')     # the start went on
+            leave()
+            rc, said = self.tool(*command)
+            self.assertEqual((rc, placed(), archive.exists()), (0, True, False), said)
+            self.assertEqual((folder / 'owner').read_bytes(), package.OWNER)
+            self.assertFalse([p.name for p in folder.parent.iterdir() if p.name.startswith('.fingerprint')])
+            shutil.rmtree(folder)
 
     def test_early_boot_apply_skips_second_restart_unless_metal_bundle_changed(self):
         pgrep = self.root / 'bin/pgrep'

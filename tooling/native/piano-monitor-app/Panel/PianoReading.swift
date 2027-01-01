@@ -85,8 +85,9 @@ struct PianoReading: Equatable {
         case .automatic(let ma, let configured):
           let setting = t("set to \(amps(configured))", "设定 \(amps(configured))")
           add(&power, t("Automatic current limit", "自动限流"), "\(amps(ma)) · \(setting)")
-        case .pump(let ma, let powerLimited):
-          add(&power, t("Input ceiling", "输入上限"), powerLimited ? "67 W · \(amps(ma))" : amps(ma))
+        case .pump(let ma, let heat):
+          if heat { add(&power, reason, t("Temperature protection", "温度保护")) }
+          add(&power, t("Input ceiling", "输入上限"), amps(ma))
         }
       }
     }

@@ -46,7 +46,7 @@ struct BatteryState {
   enum InputLimit {
     case paused, chargeTarget, thermal, connector, usbPort
     case automatic(ma: Int, configuredMa: Int)
-    case pump(ma: Int, powerLimited: Bool)
+    case pump(ma: Int, heat: Bool)
   }
 
   var voltageMv: Double?
@@ -126,15 +126,38 @@ struct BatteryState {
     return nil
   }
 
+  // The driver publishes the temperatures that cut the pump's battery current, not the cut. These are its rows: the skin's for a lit
+  // display (ChargePolicy.h piano_skin_level, ChargePumpSession.c piano_cp_wired_limit), then the packs' (piano_cp_ibat_target).
+  private static let skinRows: [(deciC: Int32, ma: Int)] =
+    [(440, 2000), (420, 3600), (410, 5000), (400, 5500), (390, 6200), (370, 9000), (350, 10500)]
+
+  private static func pumpHeatLimit(_ charge: [String: Any]) -> Int {
+    func deciC(_ key: String, valid: String) -> Int32? {
+      guard (charge[valid] as? NSNumber)?.intValue == 1 else { return nil }
+      return (charge[key] as? NSNumber)?.int32Value   // below zero it is published as a uint32
+    }
+    var ma = Int.max
+    if let skin = deciC("VirtualSkinDeciC", valid: "VirtualSkinValid"), let row = skinRows.first(where: { skin >= $0.deciC }) {
+      ma = row.ma
+    }
+    for i in 0...1 {
+      guard let pack = deciC("Pack\(i)TempDC", valid: "Pack\(i)Valid") else { continue }
+      if pack < 130 || pack >= 480 { ma = min(ma, 4520) } else if pack < 180 { ma = min(ma, 7232) }
+    }
+    return ma
+  }
+
   private mutating func readCharge(_ charge: [String: Any]?) {
     // The parent and battery are sampled separately. Ignore a path transition or an invalid bus.
     guard let charge, let chargePath, chargePath.rawValue == (charge["ChargePathName"] as? String),
           let valid = (charge["InputValid"] as? NSNumber)?.intValue, valid & 1 != 0,
           let bus = (charge["VBUS"] as? NSNumber)?.intValue, (4000...21000).contains(bus),
           (charge["ChargePathPump"] as? NSNumber)?.intValue == (chargePath == .pump ? 1 : 0) else { return }
-    // Older drivers retain the last adapter's verification after unplug.
+    // Older drivers retain the last adapter's verification after unplug. A charger that did not answer the discovery does not
+    // speak MiPPS: the exchange ends there as failed, but nothing is wrong with the charger.
     if [ChargePath.pd, .pd9, .pps9, .pump].contains(chargePath),
-       let verified = (charge["MiPPSCurrentVerified"] as? NSNumber)?.intValue, verified == 0 || verified == 1 {
+       let verified = (charge["MiPPSCurrentVerified"] as? NSNumber)?.intValue,
+       verified == 1 || verified == 0 && (charge["MiPPSDiscovered"] as? NSNumber)?.intValue == 1 {
       miPPSVerified = verified == 1
     }
     guard inputLimit == nil, chargePath != .negotiating else { return }
@@ -142,11 +165,14 @@ struct BatteryState {
       guard let ma = (charge[key] as? NSNumber)?.intValue, (1...6000).contains(ma) else { return nil }
       return ma
     }
-    // PumpInputVote is the combined input ceiling. The buck's AICL describes only one path here.
+    // PumpInputVote is the source's ceiling, without the heat. The buck's AICL describes only one path here.
     if chargePath == .pump {
       guard let ma = current("PumpInputVoteMA"), let vote = charge["PumpInputVote"] as? String,
             !vote.isEmpty, vote != "none" else { return }
-      inputLimit = .pump(ma: ma, powerLimited: vote == "67 W")
+      // The pump halves the voltage, so the battery gets twice the input current. The heat limits only what comes near its row:
+      // a battery that takes less is held by the source, its own voltage or the load.
+      let heatMa = Self.pumpHeatLimit(charge)
+      inputLimit = .pump(ma: ma, heat: heatMa < 2 * ma && (instantMa ?? 0) >= 0.85 * Double(heatMa))
       return
     }
     // ChargePolicy.h: the ICL readback and the firmware's present limit have separate validity bits.

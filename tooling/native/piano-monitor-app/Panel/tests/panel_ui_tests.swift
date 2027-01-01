@@ -773,6 +773,9 @@ struct PanelUITests {
     policy["MiPPSResultVerified"] = 1
     check(powerRows()["小米快充协商"] == nil, "never report the previous connection's MiPPS result")
     policy["MiPPSCurrentVerified"] = 0
+    policy["MiPPSDiscovered"] = 0
+    check(powerRows()["小米快充协商"] == nil, "a plain PD charger has no MiPPS to fail")
+    policy["MiPPSDiscovered"] = 1
     check(powerRows()["小米快充协商"] == "未通过验证", "current MiPPS exchange failed")
     policy["MiPPSCurrentVerified"] = 1
     policy["InputValid"] = icl | aicl
@@ -800,20 +803,48 @@ struct PanelUITests {
     source["ChargerData"] = nil
     source["IsCharging"] = true
     source["PianoChargePathName"] = "PPS pump"
-    source["PowerTelemetryData"] = ["SystemPowerIn": 45600, "SystemVoltageIn": 11400, "SystemCurrentIn": 4000]
+    source["PowerTelemetryData"] = ["SystemPowerIn": 54520, "SystemVoltageIn": 9400, "SystemCurrentIn": 5800]
     check(powerRows()["自动限流"] == nil, "ignore the previous path between two registry reads")
     check(powerRows()["小米快充协商"] == nil, "drop old MiPPS verdict on a path transition")
     policy["ChargePathName"] = "PPS pump"
     policy["ChargePathPump"] = 1
-    policy["VBUS"] = 11400
-    policy["PumpInputVote"] = "67 W"
-    policy["PumpInputVoteMA"] = 5877
-    rows = powerRows()
-    check(rows["充电模式"] == "PPS 充电泵" && rows["充电器输入"] == "45.6 W", "measured pump input")
-    check(rows["输入上限"] == "67 W · 5.88 A" && rows["自动限流"] == nil, "pump ceiling excludes the buck limit")
-    policy["PumpInputVote"] = "source offer"
-    policy["PumpInputVoteMA"] = 5000
-    check(powerRows()["输入上限"] == "5.00 A", "do not advertise a 67 W limit for a source vote")
+    policy["VBUS"] = 9400
+    // PianoPower.cpp publishVotes, with the pump's request at most 11 V and the source's budget at most 6 A.
+    for (vote, ma, text) in [("standard source", 4100, "4.10 A"), ("verified, read again due", 5000, "5.00 A"),
+                             ("source offer", 5000, "5.00 A"), ("verified source", 6000, "6.00 A")] {
+      policy["PumpInputVote"] = vote
+      policy["PumpInputVoteMA"] = ma
+      rows = powerRows()
+      check(rows["输入上限"] == text && rows["自动限流"] == nil, "\(vote): \(rows["输入上限"] ?? "-"), without the buck's limit")
+    }
+    check(rows["充电模式"] == "PPS 充电泵" && rows["充电器输入"] == "54.5 W", "measured pump input")
+    check(rows["充电限制"] == nil, "no temperature, no thermal limit")
+    // The skin's and the packs' rows cut the battery's current below twice the source's ceiling.
+    func heat(_ skin: Int, _ packs: [Int], _ ma: Int = 6000, battery: Int = 11000) -> Bool {
+      source["InstantAmperage"] = battery
+      policy["VirtualSkinValid"] = 1
+      policy["VirtualSkinDeciC"] = UInt32(bitPattern: Int32(skin))
+      for (i, dc) in packs.enumerated() {
+        policy["Pack\(i)Valid"] = 1
+        policy["Pack\(i)TempDC"] = UInt32(bitPattern: Int32(dc))
+      }
+      policy["PumpInputVote"] = ma == 6000 ? "verified source" : "standard source"
+      policy["PumpInputVoteMA"] = ma
+      let rows = powerRows()
+      check(rows["输入上限"] != nil, "the ceiling stays beside the thermal limit")
+      return rows["充电限制"] == "温度保护"
+    }
+    check(!heat(349, [300, 310]) && !heat(-20, [300, 310]), "a cool tablet")
+    check(heat(350, [300, 310]) && heat(440, [300, 310]), "the skin limits a verified source")
+    check(!heat(389, [300, 310], 4100) && heat(390, [300, 310], 4100), "4.1 A are limited later")
+    check(heat(410, [300, 310], battery: 4300) && !heat(410, [300, 310], battery: 4200) && !heat(440, [300, 310], battery: -500),
+          "a battery that takes less is not held by the heat")
+    check(!heat(300, [180, 479]) && heat(300, [179, 300]) && heat(300, [300, 480]) && heat(300, [300, -10]), "a cold or hot pack")
+    policy["VirtualSkinDeciC"] = 440
+    policy["VirtualSkinValid"] = 0
+    policy["Pack0Valid"] = 0
+    policy["Pack1Valid"] = 0
+    check(powerRows()["充电限制"] == nil, "a reading that is not valid")
     source["AppleRawExternalConnected"] = false
     check(powerRows().isEmpty, "disconnect hides prior readings even if the parent is stale")
     r = now { $0.sample.battery = BatteryState(external: false) }

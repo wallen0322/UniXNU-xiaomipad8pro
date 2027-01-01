@@ -331,6 +331,10 @@ class EngineGraph(unittest.TestCase):
                         '-Wall', '-Wextra', '-Werror', '-DPIANO_MIC_PROBE_DRY', '-I', str(HERE), str(HERE / 'piano-mic-probe.m'),
                         '-framework', 'Foundation', '-framework', 'AVFoundation', '-framework', 'CoreAudio', '-o', str(exe)],
                        check=True, timeout=300)
+        # Preparing the input node alone makes macOS ask for the microphone, and the probe hangs until somebody answers.
+        tcc = subprocess.run([str(exe), '--tcc'], capture_output=True, text=True, timeout=60).stdout
+        if 'authorized=1' not in tcc.split():
+            self.skipTest('the microphone is not granted to this terminal: preparing the graph would prompt for it')
         for extra in ([], ['--dual']):
             with self.subTest(extra=extra):
                 p = subprocess.run([str(exe), '--loopback', '4', *extra], capture_output=True, text=True, timeout=60)

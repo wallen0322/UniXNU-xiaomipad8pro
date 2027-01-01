@@ -29,11 +29,13 @@ struct PianoReading: Equatable {
     let p = samples.power, b = s.battery
     percent = p.valid.boolValue ? Int(p.percent) : b.pct.map { Int($0) }
     let online = p.valid.boolValue ? p.online.boolValue : b.external ?? false
+    let discharging = (b.packWatts ?? 0) < -0.5
     let charging = p.valid.boolValue ? p.charging.boolValue : b.charging ?? false
     if percent != nil {
-      if !online { supply = .battery }
+      // A weak adapter can still supply power while macOS reports the battery as the active source.
+      if !online { supply = discharging && (b.inputMw ?? 0) > 0 ? .helping : .battery }
       else if charging { supply = .charging }
-      else if (b.packWatts ?? 0) < -0.5 { supply = .helping }      // the charger gives less than the tablet needs
+      else if discharging { supply = .helping }
       else if p.fullyCharged.boolValue || percent == 100 { supply = .full }
       else { supply = .resting }
     }
@@ -51,7 +53,43 @@ struct PianoReading: Equatable {
     func ghz(_ mhz: Double) -> String { String(format: "%.2f GHz", mhz / 1000) }
     func add(_ lines: inout [Line], _ title: String, _ value: String?) { if let value { lines.append(Line(title: title, value: value)) } }
 
-    if online { add(&power, t("From the charger", "充电器输入"), b.inputMw.map { watts($0 / 1000) }) }
+    if online || b.inputMw != nil {
+      add(&power, t("From the charger", "充电器输入"), b.inputMw.map { watts($0 / 1000) })
+      // A PD/PPS-capable adapter may be using a different mode right now.
+      if let path = b.chargePath {
+        let mode: String
+        switch path {
+        case .pump: mode = t("PPS charge pump", "PPS 充电泵")
+        case .negotiating: mode = t("Negotiating 9 V", "正在协商 9 V")
+        default: mode = path.rawValue
+        }
+        add(&power, t("Charging mode", "充电模式"), mode)
+        if let verified = b.miPPSVerified {
+          add(&power, t("MiPPS negotiation", "小米快充协商"),
+              verified ? t("Verified", "验证通过") : t("Not verified", "未通过验证"))
+        }
+      } else {
+        add(&power, t("Adapter type", "充电器类型"), b.path)
+      }
+      add(&power, t("Input voltage", "输入电压"), b.vbusMv.map { String(format: "%.2f V", $0 / 1000) })
+      add(&power, t("Input current", "输入电流"), b.ibusMa.map { String(format: "%.2f A", $0 / 1000) })
+      if let limit = b.inputLimit {
+        func amps(_ ma: Int) -> String { String(format: "%.2f A", Double(ma) / 1000) }
+        let reason = t("Charging limit", "充电限制")
+        switch limit {
+        case .chargeTarget: add(&power, reason, t("Charge target reached", "已达到充电上限"))
+        case .paused: add(&power, reason, t("Paused", "已暂停充电"))
+        case .thermal: add(&power, reason, t("Temperature protection", "温度保护"))
+        case .connector: add(&power, reason, t("Connector temperature", "接口温度保护"))
+        case .usbPort: add(&power, reason, t("USB port", "USB 端口限流"))
+        case .automatic(let ma, let configured):
+          let setting = t("set to \(amps(configured))", "设定 \(amps(configured))")
+          add(&power, t("Automatic current limit", "自动限流"), "\(amps(ma)) · \(setting)")
+        case .pump(let ma, let powerLimited):
+          add(&power, t("Input ceiling", "输入上限"), powerLimited ? "67 W · \(amps(ma))" : amps(ma))
+        }
+      }
+    }
     add(&power, t("Whole tablet uses", "整机用电"), b.sysWatts.map(watts))
     add(&power, t("Into the battery", "充入电池"), b.packWatts.flatMap { $0 >= 0.05 ? watts($0) : nil })
     add(&power, t("Out of the battery", "电池放电"), b.packWatts.flatMap { $0 <= -0.05 ? watts(-$0) : nil })

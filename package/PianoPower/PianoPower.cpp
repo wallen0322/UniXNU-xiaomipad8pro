@@ -1578,6 +1578,14 @@ void PianoPower::publishCharge(uint64_t now, const piano_board_temps *board)
   n("PDUnmappedRDO", gRdoUnmappedLast); n("PDUnmappedClass", gRdoUnmappedClass); n("PDUnmappedMs", gRdoUnmappedMs);
   n("PDUnmappedChanges", gRdoUnmappedCount);
   n("MiPPSState", gMipps.state); n("MiPPSError", uint32_t(gMipps.error)); n("MiPPSVerified", gMipps.verified);
+  // Only publish a verdict for this attachment. Historical result fields
+  // survive disconnects. A pending or stale exchange has no verdict.
+  if (fPolicyOn && s.attached && !p.own_bus && !fHandover.active() && !fShutdownSeen) {
+    if (ChargeLink::pdAuthenticated(fMca, mippsExchangeCurrent()))
+      n("MiPPSCurrentVerified", 1);
+    else if (mippsFailedCurrent())
+      n("MiPPSCurrentVerified", 0);
+  }
   n("MiPPSDiscovered", gMipps.discovered); n("MiPPSLastCmd", gMipps.last_cmd); n("MiPPSActive", gMippsActive);
   n("MiPPSAttachSeq", gMippsAttachSeq); n("MiPPSTriedSeq", gMippsTriedSeq);
   n("MiPPSAttempts", gMippsAttempts); n("MiPPSExhausted", uint32_t(gMippsExhausted));

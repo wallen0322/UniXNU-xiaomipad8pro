@@ -654,6 +654,84 @@ struct PanelUITests {
     check(r.supply == .charging && r.supplyText == "正在充电，约 1 小时 15 分钟充满", r.supplyText)
     r = now { $0.power.charging = false; $0.power.online = false; $0.power.timeToEmptyMin = 245 }
     check(r.supply == .battery && r.supplyText == "正在用电池，约剩 4 小时 5 分钟", r.supplyText)
+    // The adapter is rated for 67 W. Show the measured input even when macOS reports battery power.
+    r = now {
+      $0.sample.battery = BatteryState.fromPowerSource([
+        "TelemetryValid": true, "AppleRawExternalConnected": true, "ExternalConnected": false,
+        "PowerTelemetryData": ["SystemPowerIn": 7500, "SystemVoltageIn": 5000, "SystemCurrentIn": 1500, "BatteryPower": -2200],
+        "AdapterDetails": ["Description": "PD", "Watts": 67],
+      ])
+    }
+    let values = Dictionary(uniqueKeysWithValues: r.power.map { ($0.title, $0.value) })
+    check(r.supply == .helping && values["充电器输入"] == "7.5 W" && values["电池放电"] == "2.2 W", r.supplyText)
+    check(values["充电器类型"] == "PD" && values["输入电压"] == "5.00 V" && values["输入电流"] == "1.50 A", "measured input")
+    check(values["输入上限"] == nil, "an adapter rating is not an active limit")
+
+    var source: [String: Any] = [
+      "TelemetryValid": true, "AppleRawExternalConnected": true, "IsCharging": true,
+      "PowerTelemetryData": ["SystemPowerIn": 7770, "SystemVoltageIn": 4726, "SystemCurrentIn": 1644],
+      "PianoChargePathName": "PD 5 V", "AdapterDetails": ["Description": "PD PPS", "Watts": 67],
+    ]
+    let bus = 1, icl = 1 << 2, aicl = 1 << 15
+    var policy: [String: Any] = [
+      "ChargePathName": "PD 5 V", "ChargePathPump": 0, "InputValid": bus | icl | aicl,
+      "VBUS": 4726, "ICLReadback": 3000, "AICL": 1650, "SafetyHeld": 1,
+    ]
+    func powerRows() -> [String: String] {
+      let view = now { $0.sample.battery = BatteryState.fromPowerSource(source, charge: policy) }
+      return Dictionary(uniqueKeysWithValues: view.power.map { ($0.title, $0.value) })
+    }
+    var rows = powerRows()
+    check(rows["充电模式"] == "PD 5 V" && rows["充电器输入"] == "7.8 W", "active protocol and measured input")
+    check(rows["自动限流"] == "1.65 A · 设定 3.00 A" && rows["充电限制"] == nil, "AICL and configured limit")
+    policy["MiPPSResultVerified"] = 1
+    check(powerRows()["小米快充协商"] == nil, "never report the previous connection's MiPPS result")
+    policy["MiPPSCurrentVerified"] = 0
+    check(powerRows()["小米快充协商"] == "未通过验证", "current MiPPS exchange failed")
+    policy["MiPPSCurrentVerified"] = 1
+    policy["InputValid"] = icl | aicl
+    check(powerRows()["小米快充协商"] == nil, "no live bus")
+    policy["InputValid"] = bus | icl | aicl
+    check(powerRows()["小米快充协商"] == "验证通过", "verified PD adapter at 5 V")
+    for mask in [bus | icl, bus | aicl, icl | aicl] {
+      policy["InputValid"] = mask
+      check(powerRows()["自动限流"] == nil, "a stale bus or limit is ignored")
+    }
+    policy["InputValid"] = bus | icl | aicl
+    for value in [0, 3000, 0xffff_ffff] {
+      policy["AICL"] = value
+      check(powerRows()["自动限流"] == nil, "invalid or unreduced limit")
+    }
+    policy["AICL"] = 1650
+    source["ChargerData"] = ["SlowChargingReason": 1]
+    rows = powerRows()
+    check(rows["充电限制"] == "接口温度保护" && rows["自动限流"] == nil, "thermal reason takes priority")
+    source["IsCharging"] = false
+    for (code, text) in [(2, "温度保护"), (8, "已暂停充电"), (1 << 24, "已达到充电上限")] {
+      source["ChargerData"] = ["NotChargingReason": code]
+      check(powerRows()["充电限制"] == text, "charging stopped for \(text)")
+    }
+    source["ChargerData"] = nil
+    source["IsCharging"] = true
+    source["PianoChargePathName"] = "PPS pump"
+    source["PowerTelemetryData"] = ["SystemPowerIn": 45600, "SystemVoltageIn": 11400, "SystemCurrentIn": 4000]
+    check(powerRows()["自动限流"] == nil, "ignore the previous path between two registry reads")
+    check(powerRows()["小米快充协商"] == nil, "drop old MiPPS verdict on a path transition")
+    policy["ChargePathName"] = "PPS pump"
+    policy["ChargePathPump"] = 1
+    policy["VBUS"] = 11400
+    policy["PumpInputVote"] = "67 W"
+    policy["PumpInputVoteMA"] = 5877
+    rows = powerRows()
+    check(rows["充电模式"] == "PPS 充电泵" && rows["充电器输入"] == "45.6 W", "measured pump input")
+    check(rows["输入上限"] == "67 W · 5.88 A" && rows["自动限流"] == nil, "pump ceiling excludes the buck limit")
+    policy["PumpInputVote"] = "source offer"
+    policy["PumpInputVoteMA"] = 5000
+    check(powerRows()["输入上限"] == "5.00 A", "do not advertise a 67 W limit for a source vote")
+    source["AppleRawExternalConnected"] = false
+    check(powerRows().isEmpty, "disconnect hides prior readings even if the parent is stale")
+    r = now { $0.sample.battery = BatteryState(external: false) }
+    check(r.supply == .battery && r.power.isEmpty, "unplugging clears the input readings")
     r = now { $0.sample.skinMC = 44100 }
     check(r.heat == .warm && r.heatSentence!.contains("如果再热一些"), "warm")
     r = now { $0.sample.clusters[1].limitMhz = 2400 }

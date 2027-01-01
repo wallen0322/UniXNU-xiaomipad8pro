@@ -9,7 +9,7 @@
  *   sysctl machdep.piano_gpu_state      GPU MHz/lvl/cap/why + deci-C temperatures
  *   sysctl machdep.piano_policy         human status text, shown as-is
  *   ioreg  AppleSmartBattery: BatteryData, ChargerData, AdapterDetails, PowerTelemetryData;
- *          its parent's PianoLastCharge
+ *          its parent's PianoCharge and PianoLastCharge
  */
 import Foundation
 import AppKit
@@ -37,6 +37,18 @@ struct GpuState {
 }
 
 struct BatteryState {
+  // ChargePolicy.c and PianoPower.cpp supply the active path, including transitions.
+  enum ChargePath: String {
+    case usb = "USB 5 V", pd = "PD 5 V", pd9 = "PD 9 V", pps9 = "PPS 9 V", qc9 = "QC 9 V"
+    case negotiating = "asking 9 V", pump = "PPS pump"
+  }
+
+  enum InputLimit {
+    case paused, chargeTarget, thermal, connector, usbPort
+    case automatic(ma: Int, configuredMa: Int)
+    case pump(ma: Int, powerLimited: Bool)
+  }
+
   var voltageMv: Double?
   var instantMa: Double?        // negative = discharging
   var pct: Double?
@@ -48,6 +60,9 @@ struct BatteryState {
   var external: Bool?
   var charging: Bool?
   var path: String?
+  var chargePath: ChargePath?
+  var miPPSVerified: Bool?
+  var inputLimit: InputLimit?
   var lastCharge: String?
   var loadMw: Double?
   var limitPct: Int?
@@ -56,7 +71,7 @@ struct BatteryState {
   var cycles: Int?
   var healthPct: Double?
 
-  static func fromPowerSource(_ d: [String: Any]) -> BatteryState {
+  static func fromPowerSource(_ d: [String: Any], charge: [String: Any]? = nil) -> BatteryState {
     guard d["TelemetryValid"] as? Bool == true,
           let power = d["PowerTelemetryData"] as? [String: NSNumber] else { return BatteryState() }
     let data = d["BatteryData"] as? [String: Any]
@@ -76,6 +91,9 @@ struct BatteryState {
       b.ibusMa = power["SystemCurrentIn"]?.doubleValue
       b.vbusMv = power["SystemVoltageIn"]?.doubleValue
       b.path = (d["AdapterDetails"] as? [String: Any])?["Description"] as? String
+      b.chargePath = (d["PianoChargePathName"] as? String).flatMap(ChargePath.init(rawValue:))
+      b.inputLimit = b.reportedLimit(charger)
+      b.readCharge(charge)
     }
     if d["PianoChargeLimitEnabled"] as? Bool == true { b.limitPct = (d["PianoChargeStop"] as? NSNumber)?.intValue }
     b.held = ((charger?["NotChargingReason"] as? NSNumber)?.intValue ?? 0) & (1 << 24) != 0
@@ -87,6 +105,54 @@ struct BatteryState {
       b.healthPct = min(100, nominal * 100 / design)
     }
     return b
+  }
+
+  private func reportedLimit(_ charger: [String: Any]?) -> InputLimit? {
+    // ChargerData.h publishes a single reason for the current battery sample.
+    if charging == false {
+      switch (charger?["NotChargingReason"] as? NSNumber)?.intValue ?? 0 {
+      case 0x01000000: return .chargeTarget
+      case 0x8: return .paused
+      case 0x2: return .thermal
+      default: break
+      }
+    } else if charging == true {
+      switch (charger?["SlowChargingReason"] as? NSNumber)?.intValue ?? 0 {
+      case 1: return .connector
+      case 2: return .usbPort
+      default: break
+      }
+    }
+    return nil
+  }
+
+  private mutating func readCharge(_ charge: [String: Any]?) {
+    // The parent and battery are sampled separately. Ignore a path transition or an invalid bus.
+    guard let charge, let chargePath, chargePath.rawValue == (charge["ChargePathName"] as? String),
+          let valid = (charge["InputValid"] as? NSNumber)?.intValue, valid & 1 != 0,
+          let bus = (charge["VBUS"] as? NSNumber)?.intValue, (4000...21000).contains(bus),
+          (charge["ChargePathPump"] as? NSNumber)?.intValue == (chargePath == .pump ? 1 : 0) else { return }
+    // Older drivers retain the last adapter's verification after unplug.
+    if [ChargePath.pd, .pd9, .pps9, .pump].contains(chargePath),
+       let verified = (charge["MiPPSCurrentVerified"] as? NSNumber)?.intValue, verified == 0 || verified == 1 {
+      miPPSVerified = verified == 1
+    }
+    guard inputLimit == nil, chargePath != .negotiating else { return }
+    func current(_ key: String) -> Int? {
+      guard let ma = (charge[key] as? NSNumber)?.intValue, (1...6000).contains(ma) else { return nil }
+      return ma
+    }
+    // PumpInputVote is the combined input ceiling. The buck's AICL describes only one path here.
+    if chargePath == .pump {
+      guard let ma = current("PumpInputVoteMA"), let vote = charge["PumpInputVote"] as? String,
+            !vote.isEmpty, vote != "none" else { return }
+      inputLimit = .pump(ma: ma, powerLimited: vote == "67 W")
+      return
+    }
+    // ChargePolicy.h: the ICL readback and the firmware's present limit have separate validity bits.
+    guard valid & (1 << 2) != 0, valid & (1 << 15) != 0,
+          let icl = current("ICLReadback"), let aicl = current("AICL"), aicl < icl else { return }
+    inputLimit = .automatic(ma: aicl, configuredMa: icl)
   }
 
   var details: String {
@@ -338,11 +404,14 @@ enum MonitorRead {
     if batt == 0 { return b }
     defer { IOObjectRelease(batt) }
     guard let d = dict(batt) else { return b }
-    b = BatteryState.fromPowerSource(d)
     var parent: io_registry_entry_t = 0
-    guard IORegistryEntryGetParentEntry(batt, kIOServicePlane, &parent) == kIOReturnSuccess else { return b }
-    defer { IOObjectRelease(parent) }
-    if let last = dict(parent)?["PianoLastCharge"] as? [String: Any] { b.lastCharge = MonitorParse.lastCharge(last) }
+    var props: [String: Any]?
+    if IORegistryEntryGetParentEntry(batt, kIOServicePlane, &parent) == kIOReturnSuccess {
+      props = dict(parent)
+      IOObjectRelease(parent)
+    }
+    b = BatteryState.fromPowerSource(d, charge: props?["PianoCharge"] as? [String: Any])
+    if let last = props?["PianoLastCharge"] as? [String: Any] { b.lastCharge = MonitorParse.lastCharge(last) }
     return b
   }
 

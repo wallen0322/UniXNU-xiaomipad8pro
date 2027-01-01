@@ -65,10 +65,10 @@ class Payload(unittest.TestCase):
         sums = [f'{hashlib.sha256((self.root / name).read_bytes()).hexdigest()}  {name}\n' for name in names]
         (self.root / build.prebuilt.SUMS_NAME).write_text(''.join(sums))
         with self.assertRaisesRegex(ValueError, 'the release is 0.0.1'):
-            build.released(self.root, self.root / 'work')
+            build.released(self.root, '1.0', self.root / 'work')
         (self.root / names[1]).write_bytes(b'cut')
         with self.assertRaisesRegex(ValueError, names[1]):
-            build.released(self.root, self.root / 'work')
+            build.released(self.root, '1.0', self.root / 'work')
         self.assertFalse((self.root / 'work').exists())
 
 

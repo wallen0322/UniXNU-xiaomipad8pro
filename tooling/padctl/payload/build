@@ -98,15 +98,14 @@ def logged(command, log, **options):
 
 # ---- the release and its source ----------------------------------------------------------------------------------------------------
 
-def released(source, work):
-    """The released archives, checked against their sums and unpacked into WORK/release."""
+def released(source, expected, work):
+    """The released archives of version EXPECTED, checked against their sums and unpacked into WORK/release."""
     sums = dict(reversed(line.split('  ', 1)) for line in (source / prebuilt.SUMS_NAME).read_text().splitlines())
     for name in (prebuilt.MANIFEST_NAME, *prebuilt.ARCHIVE_NAMES.values()):
         if sha(source / name) != sums.get(name):
             raise ValueError(f'{source / name}: not the file {prebuilt.SUMS_NAME} lists')
-    version, own = json.loads((source / prebuilt.MANIFEST_NAME).read_text())['version'], (REPO / 'VERSION').read_text().strip()
-    if version != own:
-        raise ValueError(f'the release is {version}, this source {own}')
+    if (version := json.loads((source / prebuilt.MANIFEST_NAME).read_text())['version']) != expected:
+        raise ValueError(f'the release is {version}, and --base the source of {expected}')
     output = fresh(work / 'release')
     prebuilt.unpack(source, output)
     return output
@@ -434,7 +433,7 @@ def main():
     research, revision = Path(os.environ['UNIXNU_RESEARCH']).resolve(), git('rev-parse', 'HEAD')
     work.mkdir(parents=True, exist_ok=True)
 
-    release, base_tree = released(source, work), source_of(args.base, work)
+    release, base_tree = released(source, git('show', f'{args.base}:VERSION'), work), source_of(args.base, work)
     environment = kext_inputs(base_tree, research, work, args.jobs)
     collection = apple_collection(work)
     output = work / 'output'

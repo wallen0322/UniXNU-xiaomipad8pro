@@ -9,7 +9,7 @@ import tomllib
 from pathlib import PurePosixPath
 
 SCHEMA_VERSION = 1
-MULTI_TIMEOUT = 3            # seconds to reach a volume key before the default starts, with more than one system
+TIMEOUT = 3                  # seconds to reach a volume key before the default starts; macOS alone needs them too, for the way back in Tools
 MENU = 'EFI/UniXNU/unixnu.toml'
 PAYLOADS = 'EFI/UniXNU/Payloads'
 KERNEL, SEED = 'kernel.macho', 'scratch-data.img'
@@ -34,7 +34,7 @@ def generate(systems):
     entries = [dict(id='android', title='HyperOS', type='action', action='android')] if 'android' in systems else []
     entries += [dict(id=name, title=title, type='action', action=action) for name, title, action in ACTIONS]
     return (f'# Written by the installer on the tablet (tooling/installer).\nversion = {SCHEMA_VERSION}\n[boot]\n'
-            f'timeout = {MULTI_TIMEOUT if len(systems) > 1 else 0}\ndefault = "{MACOS}"\n[kits]\nautoload = false\n' +
+            f'timeout = {TIMEOUT}\ndefault = "{MACOS}"\n[kits]\nautoload = false\n' +
             ''.join(map(entry_text, entries)))
 
 

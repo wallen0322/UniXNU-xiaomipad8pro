@@ -685,6 +685,23 @@ class Transactions(Case):
             self.app(t2, 'restore-android').run()
         self.assertEqual((t2.log, t2.parts, t2.boot('boot_a')), ([], before2, before_boot))
 
+    def test_macos_alone_goes_back_to_the_tablet_as_it_was(self):
+        place = lambda t: {n: (p['number'], p['first'], p['last'], p['kind']) for n, p in t.parts.items()}  # noqa: E731
+        stock = self.tablet()
+        t = self.installed('macos')
+        self.assertNotEqual(t.boot('boot_a'), stock.boot('boot_a'))
+        self.assertNotEqual(place(t), place(stock))
+        self.assertIn('timeout = 3\n', (t.data('esp') / tablet.MENU).read_text())   # else its menu, with Tools, never shows
+        app = self.app(t, 'restore-android')
+        app.connect()
+        self.assertIn('restore-android', app.modes())   # the resident installer's screen has it without Android or a computer
+        app.cleanup()
+        t.log.clear()
+        self.app(t, 'restore-android').run()
+        self.assertEqual({name: t.boot(name) for name in t.triplet}, {name: stock.boot(name) for name in t.triplet})
+        self.assertEqual(place(t), place(stock))
+        self.assertIn(('erase', 'userdata'), t.log)
+
     def test_owned_tmpfs_work_dir_and_update_downloads_are_cleaned_up(self):
         t = self.installed('android-macos')
         release = Release(t, **NEW)

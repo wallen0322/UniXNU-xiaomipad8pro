@@ -106,11 +106,12 @@ func install(c *config.Config, o options) error {
 
 // ours writes the released installer with this repository's changes to a temporary file.
 func ours(c *config.Config, released *image.Image) (string, error) {
+	const code = "opt/piano/src/tooling/installer/"
 	var files []image.File
 	for _, f := range []struct {
 		from, to string
 		mode     uint32
-	}{{"init", "init", 0o755}, {"boot_slot.py", "opt/piano/src/tooling/installer/boot_slot.py", 0o644}} {
+	}{{"init", "init", 0o755}, {"boot_slot.py", code + "boot_slot.py", 0o644}, {"menu_config.py", code + "menu_config.py", 0o644}} {
 		data, err := os.ReadFile(filepath.Join(c.Install.Source, f.from))
 		if err != nil {
 			return "", fmt.Errorf("没找到安装器的源文件：%w", err)

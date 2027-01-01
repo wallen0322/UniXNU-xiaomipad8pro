@@ -12,7 +12,9 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOWorkLoop.h>
+#include <IOKit/network/IONetworkMedium.h>
 #include <libkern/c++/OSData.h>
+#include <libkern/c++/OSDictionary.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
 #include <sys/errno.h>
@@ -195,6 +197,18 @@ bool PianoAwdlController::start(IOService *provider)
   if (!loop || !getWorkQueue() || !getIO80211CommandGate()) {
     IO80211Controller::stop(provider);
     return startFailed("missing-controller-resources");
+  }
+
+  // The family answers SIOCGIFMEDIA from this dictionary: the one medium awdl0 is registered with.
+  OSDictionary *media = OSDictionary::withCapacity(1);
+  IONetworkMedium *medium = IONetworkMedium::medium(IOMediumType(piano_awdl::kMediaWifiAuto), 0);
+  const bool mediumPublished = media && medium && IONetworkMedium::addMedium(media, medium) &&
+                               publishMediumDictionary(media) && setSelectedMedium(medium);
+  OSSafeReleaseNULL(media);
+  OSSafeReleaseNULL(medium);
+  if (!mediumPublished) {
+    IO80211Controller::stop(provider);
+    return startFailed("medium-unavailable");
   }
 
   auto *infra = new PianoAwdlInfra;

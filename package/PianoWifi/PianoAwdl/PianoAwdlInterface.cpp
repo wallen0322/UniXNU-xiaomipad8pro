@@ -202,6 +202,7 @@ IOReturn PianoAwdlInterface::activate(IOService *controller, IOWorkLoop *loop, c
   }
 
   setProperty("IOBuiltin", true);
+  setProperty("HiddenInterface", true);  // configd makes no network service of it
 
   loop_ = loop;
   loop_->retain();

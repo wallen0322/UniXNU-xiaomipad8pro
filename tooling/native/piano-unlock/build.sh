@@ -17,6 +17,7 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SRC_DIR/../../.." && pwd)"
+FP_DIR="$REPO_ROOT/tooling/fingerprint"
 OUT_ARG="$REPO_ROOT/out/piano-unlock"
 FORCE_BUILD=0
 
@@ -44,6 +45,8 @@ INPUT_STAMP="$(
       "$SRC_DIR/PianoUnlockCore.h" \
       "$SRC_DIR/PianoUnlockPage.h" \
       "$SRC_DIR/PianoUnlockSystem.h" \
+      "$SRC_DIR/PianoFingerprint.h" \
+      "$FP_DIR/piano_ipc.h" "$FP_DIR/piano_ipc.c" "$FP_DIR/piano_ipc_policy.c" \
       "$REPO_ROOT/tooling/native/piano-osk/OskPolicy.h" \
       "$SRC_DIR/piano-unlockd.mm" \
       "$SRC_DIR/piano-unlock-ctl.mm" \
@@ -109,8 +112,12 @@ xcrun --sdk macosx clang++ "${CXX_FLAGS[@]}" \
   -o "$OUT_DIR/piano-unlock-ctl"
 
 # 2. Build piano-unlockd (arm64e)
+for src in piano_ipc piano_ipc_policy; do
+  xcrun --sdk macosx clang -arch arm64e -isysroot "$SDK" -mmacosx-version-min=26.0 -O2 -Wall -Wextra -Werror \
+    -c "$FP_DIR/$src.c" -o "$WORK/$src.o"
+done
 xcrun --sdk macosx clang++ "${CXX_FLAGS[@]}" \
-  "$SRC_DIR/piano-unlockd.mm" \
+  "$SRC_DIR/piano-unlockd.mm" "$WORK/piano_ipc.o" "$WORK/piano_ipc_policy.o" \
   -lbsm \
   -framework Foundation \
   -framework OpenDirectory \

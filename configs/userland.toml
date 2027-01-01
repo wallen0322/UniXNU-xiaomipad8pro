@@ -1389,6 +1389,29 @@ dest = "/usr/local/bin/piano-safari-drag"
 mode = "0755"
 
 [[unit]]
+name = "piano-fingerprint"
+about = "Goodix fingerprint broker and enrollment CLI. All authentication paths require separate opt-in. No firmware, private data or live policy changes."
+default_on = true
+
+[[unit.file]]
+build = "script"
+command = ["bash", "tooling/fingerprint/build.sh", "out/piano-fingerprint"]
+output = "out/piano-fingerprint/piano-fpd"
+inputs = ["tooling/fingerprint/build.sh", "tooling/fingerprint/*.c", "tooling/fingerprint/*.h",
+          "package/PianoFingerprint/PianoFingerprintAbi.h", "tooling/native/piano-sleepd/SleepPolicy.h"]
+dest = "/usr/local/libexec/piano-fpd"
+mode = "0755"
+
+[[unit.file]]
+build = "script"
+command = ["bash", "tooling/fingerprint/build.sh", "out/piano-fingerprint"]
+output = "out/piano-fingerprint/piano-fp-cli"
+inputs = ["tooling/fingerprint/build.sh", "tooling/fingerprint/*.c", "tooling/fingerprint/*.h",
+          "package/PianoFingerprint/PianoFingerprintAbi.h", "tooling/native/piano-sleepd/SleepPolicy.h"]
+dest = "/usr/local/bin/piano-fp-cli"
+mode = "0755"
+
+[[unit]]
 name = "piano-unlock"
 about = "opt-in Liquid Glass large-button 4/6-digit PIN and 3x3 pattern gesture lock screen for Xiaomi Pad 8 Pro (W-403): arm64e AuthorizationPlugin (PianoUnlock.bundle), root vault & piano-osk coordination service (piano-unlockd), management CLI and Aqua Lock Screen password grace-period watcher (piano-unlock-ctl), 1-second emergency AuthorizationDB recovery script (piano-unlock-restore-authdb), and face unlock beside PIN and pattern (W-441: camera helper piano-facecam, networks YuNet and SFace in face.model); zero disruption until enrolled"
 default_on = true
@@ -1410,7 +1433,8 @@ mode = "0755"
 build = "script"
 command = ["bash", "tooling/native/piano-unlock/build.sh", "out/piano-unlock"]
 output = "out/piano-unlock/piano-unlockd"
-inputs = ["tooling/native/piano-unlock/build.sh", "tooling/native/piano-unlock/*.h", "tooling/native/piano-unlock/*.mm",
+inputs = ["tooling/fingerprint/piano_ipc.h", "tooling/fingerprint/piano_ipc.c", "tooling/fingerprint/piano_ipc_policy.c",
+          "tooling/native/piano-unlock/build.sh", "tooling/native/piano-unlock/*.h", "tooling/native/piano-unlock/*.mm",
           "tooling/native/piano-osk/OskPolicy.h",
           "tooling/native/piano-unlock/Plugin/*.h", "tooling/native/piano-unlock/Plugin/*.mm",
           "tooling/native/piano-unlock/Plugin/*.swift", "tooling/native/piano-unlock/Plugin/Info.plist",

@@ -23,6 +23,8 @@
 extern "C" OSStatus AuthorizationPluginCreate(const AuthorizationCallbacks *, AuthorizationPluginRef *, const AuthorizationPluginInterface **);
 
 static int gViews, gModals, gAllowed, gDeactivated, gKeysAsked;
+static int gDenied;
+static bool gContextFailure;
 static std::string gUser, gPassword, gStatus;
 static void (^gVerifyPin)(NSString *, PianoUnlockVerifyCallback);
 static void (^gVerifyNative)(NSString *, NSString *, PianoUnlockVerifyCallback);
@@ -42,9 +44,10 @@ NSView *PianoCreateUnlockRootView(NSString *status, void (^pin)(NSString *, Pian
 }
 
 static std::vector<int32_t> gFace;   // what the pill was told
-static void (^gLook)(void);
-NSView *PianoCreateFaceHud(void (^look)(void)) {
+static void (^gLook)(void), (^gScan)(void);
+NSView *PianoCreateFaceHud(void (^look)(void), void (^scan)(void)) {
     gLook = look;
+    gScan = scan;
     return [[NSView alloc] init];
 }
 void PianoSetFaceHud(NSView *, int32_t state) { gFace.push_back(state); }
@@ -131,9 +134,11 @@ static bool pump(double seconds, bool (^until)(void)) {
 
 static OSStatus setResult(AuthorizationEngineRef, AuthorizationResult r) {
     if (r == kAuthorizationResultAllow) ++gAllowed;
+    if (r == kAuthorizationResultDeny) ++gDenied;
     return noErr;
 }
 static OSStatus setContext(AuthorizationEngineRef, AuthorizationString key, AuthorizationContextFlags, const AuthorizationValue *v) {
+    if (gContextFailure && !strcmp(key, kAuthorizationEnvironmentPassword)) return errAuthorizationDenied;
     const std::string value(static_cast<const char *>(v->data), v->length ? v->length - 1 : 0);
     if (strcmp(key, kAuthorizationEnvironmentUsername) == 0) gUser = value;
     if (strcmp(key, kAuthorizationEnvironmentPassword) == 0) gPassword = value;
@@ -325,6 +330,7 @@ int main() {
         CHECK(pump(5, ^{ return gDeactivated == 2 && gFaceConnection.load() < 0; }), "deactivated: the connection ends");
         // A match without a password, or a refusal, is no login.
         for (const char *odd : {"{\"ok\":true,\"event\":\"match\",\"username\":\"alice\"}\n", "{\"ok\":false,\"event\":\"match\",\"username\":\"alice\",\"password\":\"x\"}\n",
+                                "{\"ok\":true,\"event\":\"finger_match\",\"username\":\"alice\",\"password\":\"unsolicited\"}\n",
                                 "{\"ok\":false,\"event\":\"error\",\"error\":\"unauthorized\"}\n", "not json\n"}) {
             (void)invoke();
             CHECK(pump(5, ^{ return gFaceConnection.load() >= 0; }), "wait");
@@ -332,6 +338,26 @@ int main() {
             say(odd);
             CHECK(pump(2, ^{ return gFace == std::vector<int32_t>({0}); }) && gAllowed == before + 1, odd);
         }
+        (void)invoke();
+        CHECK(pump(5, ^{ return gFaceConnection.load() >= 0; }), "wait for fingerprint");
+        gFace.clear();
+        say("{\"ok\":true,\"event\":\"both_ready\"}\n");
+        CHECK(pump(2, ^{ return gFace == std::vector<int32_t>({5}); }), "both choices");
+        gScan();
+        CHECK(pump(2, ^{ return gFaceLooks == 2; }), "a scan needs a tap");
+        say("{\"ok\":true,\"event\":\"finger_reading\"}\n{\"ok\":true,\"event\":\"both_retry\"}\n");
+        CHECK(pump(2, ^{ return gFace == std::vector<int32_t>({5, 6, 8}); }) && gAllowed == before + 1, "manual login remains available");
+        say("{\"ok\":true,\"event\":\"finger_wake\"}\n");
+        CHECK(pump(2, ^{ return gFaceLooks == 3; }), "wake requests one scan without a tap");
+        say("{\"ok\":true,\"event\":\"finger_reading\"}\n{\"ok\":true,\"event\":\"finger_match\",\"username\":\"alice\",\"password\":\"typed\"}\n");
+        CHECK(pump(2, ^{ return gAllowed == before + 2; }) && gUser == "alice" && gPassword == "typed", "verified scan submits to the system");
+        CHECK(pump(2, ^{ return gFaceConnection.load() < 0; }), "no second use");
+        (void)invoke();
+        CHECK(pump(5, ^{ return gFaceConnection.load() >= 0; }), "new wait");
+        gContextFailure = true;
+        say("{\"ok\":true,\"event\":\"match\",\"username\":\"alice\",\"password\":\"typed\"}\n");
+        CHECK(pump(2, ^{ return gDenied == 1; }) && gAllowed == before + 2, "a failed context write cannot proceed");
+        gContextFailure = false;
         gFaceService = false;
         const int faces = gAllowed;
 

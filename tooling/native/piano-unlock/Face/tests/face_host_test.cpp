@@ -252,6 +252,7 @@ struct Client {
     ~Client() { hangUp(); server.join(); }
     void hangUp() { if (fd >= 0) close(fd); fd = -1; }
     void tap() { (void)!write(fd, "look\n", 5); }
+    void finger() { (void)!write(fd, "finger\n", 7); }
     bool fill(double seconds) {
         struct pollfd p = {fd, POLLIN, 0};
         if (poll(&p, 1, int(seconds * 1000)) <= 0) return false;
@@ -294,6 +295,173 @@ static std::string enrollRequest(const std::string &password) {
 }
 static const std::string kWait = "{\"cmd\":\"face_wait\"}\n";
 static void wake(FaceService &s) { s.displayWent(false), s.displayWent(true); }
+
+static void fingerprint() {
+    gVerified = 0;
+    gLockedOut = gNoDirectory = false;
+    set(gStored, ""), set(gVault, "owner"), set(gConsole, "owner");
+    const std::string request = "{\"cmd\":\"face_wait\",\"fingerprint\":true}\n";
+    std::atomic<bool> enabled{false}, locked{true}, matched{false}, hold{false}, started{false};
+    std::atomic<bool> idle{false};
+    std::atomic<int> scans{0};
+    auto h = hooks();
+    h.fingerprintOwner = [&](const std::string &user) { return enabled && user == "owner" ? 501u : 0u; };
+    h.fingerprintLocked = [&](uint32_t uid) { return locked && uid == 501; };
+    h.fingerprintVerify = [&](uint32_t uid, const std::function<bool()> &live) {
+        ++scans;
+        started = true;
+        while (hold && live()) usleep(1000);
+        if (idle) return FingerScan::Idle;
+        return uid == 501 && matched ? FingerScan::Match : FingerScan::Wrong;   // even a stale positive must be refused
+    };
+    FaceService s(h);
+    { Client c(s, kMonitor, request); CHECK(c.next() == "error"); }
+    s.secretAccepted("owner", gPassword, true);   // opt-in was off
+    enabled = true;
+    { Client c(s, kWindow, request); CHECK(c.next() == "off"); }
+    s.secretAccepted("owner", gPassword);         // root's ctl cannot arm it
+    { Client c(s, kWindow, request); CHECK(c.next() == "off"); }
+    s.secretAccepted("owner", gPassword, true);
+    { Client c(s, kWindow, kWait); CHECK(c.next() == "off"); }   // old UI
+    locked = false;
+    { Client c(s, kWindow, request); CHECK(c.next() == "off"); }
+    locked = true;
+    set(gConsole, "guest");
+    { Client c(s, kWindow, request); CHECK(c.next() == "off"); }
+    set(gConsole, "owner");
+    {
+        Client c(s, kWindow, request);
+        CHECK(c.next() == "finger_ready" && !scans);
+        c.finger();
+        CHECK(c.next() == "finger_reading" && c.next() == "finger_retry" && scans == 1 && !gVerified);
+        matched = true;
+        gNoDirectory = true;
+        c.finger();
+        CHECK(c.next() == "finger_reading" && c.next() == "finger_retry" && gVerified == 1);
+        gNoDirectory = false;
+        c.finger();
+        CHECK(c.next() == "finger_reading" && c.next() == "finger_match");
+        CHECK(c.field("username") == "owner" && c.field("password") == gPassword && gVerified == 2);
+    }
+    {
+        Client c(s, kWindow, request);
+        CHECK(c.next() == "finger_ready");
+        hold = true;
+        started = false;
+        c.finger();
+        CHECK(c.next() == "finger_reading" && until(1, [&] { return started.load(); }));
+        s.willSleep();
+        CHECK(c.next() == "finger_ready" && gVerified == 2);
+        hold = false;
+        gLockedOut = true;
+        c.finger();
+        CHECK(c.next() == "off" && scans == 4);
+        gLockedOut = false;
+    }
+    {
+        Client c(s, kWindow, request);
+        CHECK(c.next() == "finger_ready");
+        enabled = false;
+        c.finger();
+        CHECK(c.next() == "finger_reading" && c.next() == "off" && gVerified == 2);
+    }
+    enabled = true;
+    { Client c(s, kWindow, request); CHECK(c.next() == "off"); }
+    s.secretAccepted("owner", gPassword, true);
+    {
+        Client c(s, kWindow, request);
+        CHECK(c.next() == "finger_ready");
+        set(gConsole, "");
+        s.consoleIs("");
+        CHECK(c.next() == "off");
+        set(gConsole, "owner");
+        s.consoleIs("owner");
+    }
+    { Client c(s, kWindow, request); CHECK(c.next() == "off"); }
+    s.secretAccepted("owner", gPassword, true);
+    {
+        Client c(s, kWindow, request);
+        CHECK(c.next() == "finger_ready");
+        gHold = true;
+        gAsked = false;
+        c.finger();
+        CHECK(c.next() == "finger_reading" && until(1, [] { return gAsked.load(); }));
+        enabled = false;   // opt-out while OpenDirectory was busy
+        gHold = false;
+        CHECK(c.next() == "off");
+    }
+    enabled = true;
+    s.secretAccepted("owner", gPassword, true);
+    matched = false;
+    {
+        Client c(s, kWindow, request);
+        CHECK(c.next() == "finger_ready");
+        for (uint32_t i = 1; i <= kPauseFailures; ++i) {
+            c.finger();
+            CHECK(c.next() == "finger_reading" && c.next() == (i == kPauseFailures ? "off" : "finger_retry"));
+        }
+    }
+    { Client c(s, kWindow, request); CHECK(c.next() == "off"); }
+    // Exactly one hands-free request per locked wake. Letting the panel
+    // time out repeatedly does not consume the wrong-finger budget.
+    const std::string automatic = "{\"cmd\":\"face_wait\",\"fingerprint\":true,\"fingerprintWake\":true}\n";
+    s.secretAccepted("owner", gPassword, true);
+    idle = true;
+    {
+        Client c(s, kWindow, automatic);
+        CHECK(c.next() == "finger_ready");    // locking alone never auto-scans
+        for (unsigned i = 0; i <= kPauseFailures; ++i) {
+            wake(s);
+            CHECK(c.next() == "finger_wake");
+            c.finger();
+            CHECK(c.next() == "finger_reading" && c.next() == "finger_ready");
+        }
+    }
+    locked = false;
+    wake(s);     // waking before the screen locks does not arm a deferred scan
+    locked = true;
+    { Client c(s, kWindow, automatic); CHECK(c.next() == "finger_ready"); }
+    idle = false;
+    matched = true;
+    wake(s);     // login window arrives just after the display
+    {
+        Client c(s, kWindow, automatic);
+        CHECK(c.next() == "finger_wake");
+        c.finger();
+        CHECK(c.next() == "finger_reading" && c.next() == "finger_match");
+    }
+    { Client c(s, kWindow, automatic); CHECK(c.next() == "finger_ready"); }
+    // Face with no enabled fingerprint still works.
+    set(gStored, serializeTemplates({"owner", {along(0)}}));
+    scene("me");
+    FaceService both(h);
+    both.secretAccepted("owner", gPassword, true);
+    {
+        Client c(both, kWindow, request);
+        CHECK(c.next() == "both_ready");
+        const int before = scans;
+        set(gConsole, "");
+        both.consoleIs("");
+        CHECK(c.next() == "ready");
+        c.finger();   // an old tap does not start a scan or disconnect the other provider
+        CHECK(c.next() == "ready" && scans == before);
+        c.tap();
+        CHECK(c.next() == "looking" && c.next() == "match" && c.field("username") == "owner");
+    }
+    set(gConsole, "owner");
+    both.consoleIs("owner");
+    { Client c(both, kWindow, request); CHECK(c.next() == "ready"); }
+    both.secretAccepted("owner", gPassword, true);   // a new manual unlock restores the fingerprint option
+    {
+        Client c(both, kWindow, request);
+        CHECK(c.next() == "both_ready");
+        both.consoleIs("guest");
+        CHECK(c.next() == "off");
+    }
+    enabled = false;
+    both.secretAccepted("owner", gPassword, true);
+    { Client c(both, kWindow, request); CHECK(c.next() == "ready"); }
+}
 
 static void service() {
     FaceService s(hooks());
@@ -649,7 +817,7 @@ int main(int argc, char **argv) {
     const bool list = !strcmp(argv[1], "list");   // their names, to run them side by side in folders of their own
     signal(SIGPIPE, SIG_IGN);
     const struct { const char *name; void (*run)(); } cases[] = {
-        {"matching", matching}, {"limits", limits}, {"callers", callers}, {"storage", storage}, {"service", service},
+        {"matching", matching}, {"limits", limits}, {"callers", callers}, {"storage", storage}, {"service", service}, {"fingerprint", fingerprint},
         {"otherLogin", otherLogin}, {"otherLoginOfVault", otherLoginOfVault}, {"otherConsole", otherConsole}, {"otherOwner", otherOwner},
         {"otherPin", otherPin}, {"noPin", noPin}, {"otherPassword", otherPassword}, {"unannounced", unannounced}, {"duringCheck", duringCheck},
         {"staleSleep", staleSleep}, {"staleDisplay", staleDisplay}, {"staleOther", staleOther}, {"staleVault", staleVault}, {"staleLockout", staleLockout},

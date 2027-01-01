@@ -337,21 +337,22 @@ static void completeUnlock(PianoUnlockMechCtx *m,
     }
 
     reportUiAlive();
-    pageSays("{\"cmd\":\"set_osk_visible\",\"visible\":false,\"accepted\":true}");
 
     AuthorizationValue uv = { username.size() + 1, const_cast<char *>(username.c_str()) };
     AuthorizationValue pv = { password.size() + 1, const_cast<char *>(password.c_str()) };
     OSStatus rcU = m->plugin->callbacks->SetContextValue(
         m->engine, kAuthorizationEnvironmentUsername, kAuthorizationContextFlagExtractable, &uv);
-    OSStatus rcP = m->plugin->callbacks->SetContextValue(
-        m->engine, kAuthorizationEnvironmentPassword, kAuthorizationContextFlagExtractable, &pv);
+    OSStatus rcP = rcU == noErr ? m->plugin->callbacks->SetContextValue(
+        m->engine, kAuthorizationEnvironmentPassword, kAuthorizationContextFlagExtractable, &pv) : rcU;
 
     // Wipe decrypted password from heap immediately before returning control to authd
     secureZeroString(password);
 
-    pluginLog("Unlock completed via provider=%s user=%s setUserRc=%d setPassRc=%d",
+    pluginLog("Submitting credentials via provider=%s user=%s setUserRc=%d setPassRc=%d",
               providerTag, username.c_str(), (int)rcU, (int)rcP);
-    m->plugin->callbacks->SetResult(m->engine, kAuthorizationResultAllow);
+    const bool submitted = rcU == noErr && rcP == noErr;
+    if (submitted) pageSays("{\"cmd\":\"set_osk_visible\",\"visible\":false,\"accepted\":true}");
+    m->plugin->callbacks->SetResult(m->engine, submitted ? kAuthorizationResultAllow : kAuthorizationResultDeny);
 }
 
 // The prompt of last resort, without SwiftUI: an account, a password, a button. Main thread only.
@@ -703,17 +704,21 @@ static OSStatus pianoMechInvoke(AuthorizationMechanismRef inMechanism) {
             w.contentView.frame = NSMakeRect(0, 0, f.size.width, f.size.height);
         }];
 
-        // Face unlock, beside the PIN and the pattern: the service looks, and answers with the credentials.
+        // The service owns both biometric checks. Manual entry remains available during either one.
         __block std::weak_ptr<PianoFaceWait> looker;
         NSView *hud = PianoCreateFaceHud(^{
             if (auto face = looker.lock()) face->look();
+        }, ^{
+            if (auto wait = looker.lock()) wait->finger();
         });
         hud.frame = NSMakeRect(round((scrFrame.size.width - hud.frame.size.width) / 2),
                                scrFrame.size.height - hud.frame.size.height - 12, hud.frame.size.width, hud.frame.size.height);
         hud.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin;
         [content addSubview:hud];
         m->face = PianoFaceWait::start(^(int32_t state) { PianoSetFaceHud(hud, state); },
-                                       ^(const std::string &user, std::string &password) { completeUnlock(m, user, password, "face"); });
+                                       ^(const std::string &user, std::string &password, bool finger) {
+                                           completeUnlock(m, user, password, finger ? "fingerprint" : "face");
+                                       });
         looker = m->face;
 
         [NSApp activateIgnoringOtherApps:YES];

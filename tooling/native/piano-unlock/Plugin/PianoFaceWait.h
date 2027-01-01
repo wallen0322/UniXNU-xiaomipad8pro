@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Copyright (c) 2026, UniXNU contributors. All rights reserved.
 //
-// Face unlock as the login window sees it: one connection to piano-unlockd (Face/FaceService.h has the protocol), open while the PIN or
+// Biometrics as the login window sees them: one connection to piano-unlockd (Face/FaceService.h has the protocol), open while the PIN or
 // pattern is on the screen. It carries no picture and decides nothing. If there is no service, or an older one, nothing happens.
 
 #pragma once
@@ -19,12 +19,13 @@
 #include "PianoUnlockClient.h"
 
 // PianoFaceHud.swift's states
-enum : int32_t { kPianoFaceOff = 0, kPianoFaceReady = 1, kPianoFaceLooking = 2, kPianoFaceMatched = 3 };
+enum : int32_t { kPianoFaceOff = 0, kPianoFaceReady, kPianoFaceLooking, kPianoFaceMatched,
+                 kPianoFingerReady, kPianoBothReady, kPianoFingerReading, kPianoFingerRetry, kPianoBothRetry };
 
 class PianoFaceWait : public std::enable_shared_from_this<PianoFaceWait> {
 public:
     using OnState = void (^)(int32_t state);
-    using OnMatch = void (^)(const std::string &username, std::string &password);   // it wipes the password
+    using OnMatch = void (^)(const std::string &username, std::string &password, bool finger);   // it wipes the password
 
     // Both blocks are called on the main queue, and not after stop().
     static std::shared_ptr<PianoFaceWait> start(OnState onState, OnMatch onMatch) {
@@ -43,7 +44,14 @@ public:
         if (fd_ >= 0) (void)write(fd_, "look\n", 5);
     }
 
-    // The service turns the camera off when the connection ends.
+    void finger() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (fd_ < 0 || !canScan_.exchange(false)) return;
+        requested_ = true;
+        if (write(fd_, "finger\n", 7) != 7) (void)shutdown(fd_, SHUT_RDWR);
+    }
+
+    // The service turns the camera off or cancels the scan when the connection ends.
     void stop() {
         std::lock_guard<std::mutex> lock(mutex_);
         stopped_ = true;
@@ -68,7 +76,7 @@ private:
             std::lock_guard<std::mutex> lock(mutex_);
             if (!stopped_) fd_ = fd;
         }
-        const char ask[] = "{\"cmd\":\"face_wait\"}\n";
+        const char ask[] = "{\"cmd\":\"face_wait\",\"fingerprint\":true,\"fingerprintWake\":true}\n";
         bool open = fd_ == fd && write(fd, ask, sizeof(ask) - 1) == ssize_t(sizeof(ask) - 1);
         std::string text;
         text.reserve(piano_unlock_client::kMaxReply);   // it never grows past this, so no copy of a password stays behind
@@ -106,22 +114,43 @@ private:
     bool take(const std::string &line) {
         using namespace piano_unlock;
         std::string event;
-        if (!json_detail::findJsonString(line, "event", event)) return false;   // an older service: "unknown_cmd"
-        if (event == "ready" || event == "looking" || event == "off") {
-            tell(event == "ready" ? kPianoFaceReady : event == "looking" ? kPianoFaceLooking : kPianoFaceOff);
+        bool ok = false;
+        if (!json_detail::findJsonString(line, "event", event) || !json_detail::findJsonBool(line, "ok", ok) || !ok) return false;
+        if (event == "finger_wake") {
+            if (requested_ || stopped_) return false;
+            reading_ = false;
+            canScan_ = true;
+            finger();
             return true;
         }
-        if (event != "match") return false;
-        bool ok = false;
+        if (event == "finger_reading") {
+            if (!requested_.exchange(false) || reading_) return false;
+            reading_ = true;
+            tell(kPianoFingerReading);
+            return true;
+        }
+        const bool finger = event == "finger_match";
+        if (!finger && event != "match") {
+            requested_ = reading_ = false;
+            const int32_t state = event == "off" ? kPianoFaceOff : event == "ready" ? kPianoFaceReady :
+                                  event == "looking" ? kPianoFaceLooking : event == "finger_ready" ? kPianoFingerReady :
+                                  event == "both_ready" ? kPianoBothReady : event == "finger_retry" ? kPianoFingerRetry :
+                                  event == "both_retry" ? kPianoBothRetry : -1;
+            if (state < 0) return false;
+            canScan_ = state >= kPianoFingerReady;
+            tell(state);
+            return true;
+        }
+        if (finger != reading_) return false;
         std::string user;
         std::shared_ptr<std::string> password(new std::string, [](std::string *s) { secureZeroString(*s); delete s; });
-        if (!json_detail::findJsonBool(line, "ok", ok) || !ok || !json_detail::findJsonString(line, "username", user) || user.empty() ||
-            !json_detail::findJsonString(line, "password", *password) || password->empty()) return false;
+        if (!json_detail::findJsonString(line, "username", user) || user.empty() || user.find('\0') != std::string::npos ||
+            !json_detail::findJsonString(line, "password", *password) || password->empty() || password->find('\0') != std::string::npos) return false;
         matched_ = true;
         tell(kPianoFaceMatched);
         auto self = shared_from_this();
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!self->stopped_) self->onMatch_(user, *password);
+            if (!self->stopped_) self->onMatch_(user, *password, finger);
         });
         return false;
     }
@@ -129,6 +158,8 @@ private:
     std::mutex mutex_;
     int fd_ = -1;
     std::atomic<bool> stopped_{false};
+    std::atomic<bool> canScan_{false}, requested_{false};
+    bool reading_ = false;   // only after our request (wake or tap) and the service's scanning event
     bool matched_ = false;   // the thread's own
     OnState onState_ = nil;
     OnMatch onMatch_ = nil;

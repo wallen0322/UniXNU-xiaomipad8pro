@@ -27,6 +27,25 @@ A third way beside the PIN and the pattern, for the login window that `PianoUnlo
 
 Limits (`FaceCore.h`): 4 s, 10 faces, 120 pictures a check; two matching pictures in a row; cosine 0.45 (measured below).
 
+## Optional fingerprint check on the same lock screen
+
+The existing Piano unlock screen must already be in use. Enroll a finger and enable lock-screen use in the fingerprint service.
+The first manual PIN, pattern or password accepted for that console account arms the existing locked page if
+`FP_LOCK_CHECK` confirms the opt-in and the account has its own PIN or pattern vault. This can take a manual unlock after
+cold login, when the console has an owner. Face enrollment is optional. No additional password file or keychain entry is created.
+
+When an already locked session wakes, the plug-in requests one scan automatically. Touch the sensor while the prompt
+is visible. If both methods are enabled, fingerprint has priority for that wake. Locking with the screen on leaves the
+fingerprint icon available for a manual scan. The PIN pad and password remain usable. Only a fresh
+`FP_LOCK_VERIFY` result from the root fingerprint service can authorize that scan. The account, lock state, session,
+opt-in and system password are checked again before the plug-in submits credentials for macOS authentication.
+The scan expires after eight seconds. Five non-matches pause fingerprint use until a manual unlock. Idle timeouts do
+not use this budget. Losing the login
+window, changing accounts, going to sleep or turning off the display invalidates the pending scan.
+
+The lock-screen integration does not activate PAM or administrative rights. Separate optional
+[fingerprint authorization](../../../../docs/fingerprint-authorization.md) adapters work independently of face unlock.
+
 ## What it cannot do
 
 It is an ordinary camera: a photo can pass. A blink cannot be seen (YuNet gives five points, none on the lids). Parallax within half a

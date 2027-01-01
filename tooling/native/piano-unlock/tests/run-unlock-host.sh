@@ -34,6 +34,10 @@ xcrun --sdk macosx clang++ \
   -o "$TMP/unlock_host_test"
 "$TMP/unlock_host_test"
 
+xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror \
+  "$TESTS_DIR/fingerprint_reply_test.cpp" -o "$TMP/fingerprint_reply_test"
+"$TMP/fingerprint_reply_test"
+
 # 2b. The lock screen's own view, in a window outside every display (12 s, beside the rest)
 {
   xcrun swiftc -parse-as-library -target arm64e-apple-macos26.0 -sdk "$SDK" \
@@ -287,6 +291,7 @@ done
 for runtime_file in \
   "$UNLOCK_DIR/PianoUnlockClient.h" \
   "$UNLOCK_DIR/PianoUnlockCore.h" \
+  "$UNLOCK_DIR/PianoFingerprint.h" \
   "$UNLOCK_DIR/PianoUnlockPage.h" \
   "$UNLOCK_DIR/PianoUnlockSystem.h" \
   "$UNLOCK_DIR/piano-unlockd.mm" \

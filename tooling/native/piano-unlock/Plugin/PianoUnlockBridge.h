@@ -41,7 +41,7 @@ NSView *PianoCreateUnlockRootView(
 ) NS_RETURNS_RETAINED;
 
 // Face unlock's pill (PianoFaceHud.swift), retained like the view above; STATE is one of PianoFaceWait.h's. Main thread only.
-NSView *PianoCreateFaceHud(void (^onLook)(void)) NS_RETURNS_RETAINED;
+NSView *PianoCreateFaceHud(void (^onLook)(void), void (^onFinger)(void)) NS_RETURNS_RETAINED;
 void PianoSetFaceHud(NSView *hud, int32_t state);
 
 #ifdef __cplusplus

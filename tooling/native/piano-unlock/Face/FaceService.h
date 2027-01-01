@@ -8,7 +8,9 @@
 //        {"event":"off"}                     no face unlock now (none enrolled, paused, or no password in memory); the service closes
 //        {"event":"ready"} / "looking"       the camera is off / on
 //        {"event":"match","ok":true,"username":..,"password":..}
-//      A line sent by the plug-in asks for another look.
+//      "look\n" asks for another look. A plug-in that also sets "fingerprint":true may ask "finger\n" for a fresh
+//      lock-screen scan. finger_ready/both_ready, finger_reading, finger_retry/both_retry and finger_match are its events.
+//      No incoming command supplies an identity, a finger ID, a match or a password for these checks.
 //   {"cmd":"face_enroll","password":..}      Piano Monitor, the console's user, and that user's Mac password:
 //        {"event":"preview","bytes":N,"width":..,"height":..,"look":..,"x":..,"y":..,"w":..,"h":..} and N bytes of RGB
 //        {"event":"kept","count":N} / "another" / "done" / "error" with "error":..
@@ -41,6 +43,7 @@
 #include <thread>
 
 #include "FaceCore.h"
+#include "../PianoFingerprint.h"
 
 namespace piano_face {
 
@@ -84,6 +87,7 @@ private:
 };
 
 enum class PasswordIs { Right, Wrong, Unknown };
+using piano_fingerprint::FingerScan;
 
 // Whose vault it is, and what its PIN and pattern slots are now. The seal only says "another one".
 struct VaultState {
@@ -102,6 +106,10 @@ struct Hooks {
     std::function<bool(VaultState &now)> vault;                           // false without a PIN or pattern
     std::function<std::string()> consoleUser;                             // who sits at the console now; "" for the login window
     std::function<void()> changed;                                        // the status is another one
+    // Optional piano-fpd integration. Only the privileged service makes these calls.
+    std::function<uint32_t(const std::string &)> fingerprintOwner;         // opt-in and enrolled; 0 on any error
+    std::function<bool(uint32_t)> fingerprintLocked;                     // console UID and locked keybag
+    std::function<FingerScan(uint32_t, const std::function<bool()> &)> fingerprintVerify;
 };
 
 struct Caller {
@@ -125,7 +133,10 @@ public:
         std::string cmd;
         if (!findJsonString(request, "cmd", cmd)) return false;
         if (cmd == "face_wait") {
-            if (mayAsk(Ask::Wait, caller.may, caller.consoleUser, false)) wait(fd);
+            bool finger = false, automatic = false;
+            (void)findJsonBool(request, "fingerprint", finger);
+            (void)findJsonBool(request, "fingerprintWake", automatic);
+            if (mayAsk(Ask::Wait, caller.may, caller.consoleUser, false)) wait(fd, finger, automatic);
             else refuse(fd, "unauthorized");
         } else if (cmd == "face_enroll") {
             std::string password;
@@ -143,25 +154,43 @@ public:
     }
 
     // A PIN, a pattern or the Mac password was right, whoever asked. It never waits for the camera helper.
-    void secretAccepted(const std::string &user, const std::string &password) {
+    void secretAccepted(const std::string &user, const std::string &password, bool fromLoginWindow = false) {
+        // A manual login wins over a pending scan. Stop it before checking
+        // enrollment so the broker can return its sensor to the next session.
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            scanPolicy_.pendingWake = false;
+            if (scanning_) ++session_;
+        }
+        // Never retain a second copy. Without a face or an explicit, enrolled lock-screen opt-in there is no cache.
+        const uint32_t uid = fromLoginWindow && hooks_.fingerprintOwner && hooks_.fingerprintLocked && hooks_.fingerprintVerify
+                           ? hooks_.fingerprintOwner(user) : 0;
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!policy_.enrolled) return;
         VaultState now;
-        if (user != templates_.username || !hooks_.vault(now) || now.user != user || !password_.set(password)) return endSecret();
+        if ((!policy_.enrolled && !uid) || (policy_.enrolled && user != templates_.username) ||
+            !hooks_.vault(now) || now.user != user || !password_.set(password)) return endSecret();
         ++session_;
+        fingerUid_ = uid;
+        scanPolicy_ = {};
         vault_ = std::move(now);
         policy_.secretAccepted();
     }
 
-    // Somebody logged in, or sits at the console now: another one than the face's ends its secret, and a recording ends with its user.
-    // "": nobody, the login window.
+    // A different user ends both checks. The login window ("") can keep the original face-only session,
+    // but a fingerprint needs an identified console owner and must be armed again by a manual login.
     void consoleIs(const std::string &user) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!recording_.empty() && user != recording_) {
             userLeft_ = true;
             interrupt();
         }
-        if (!user.empty() && user != templates_.username) endSecret();
+        if (!policy_.armed || user == vault_.user) return;
+        if (!user.empty()) return endSecret();
+        if (fingerUid_) {
+            const bool offered = fingerWindow_;
+            dropFinger();
+            if (offered && policy_.enrolled) ready();
+        }
     }
 
     // The vault was written. (Whatever else changes it is noticed at the next use.)
@@ -182,12 +211,17 @@ public:
         if (on == policy_.displayOn) return;
         ++session_;
         policy_.displayWent(on, nowMs());
+        // Only a real panel wake of an already locked, identified session.
+        // No automatic scan on a fresh manual lock or an unlocked wake.
+        scanPolicy_.pendingWake = on && fingerUid_ && policy_.armed && hooks_.fingerprintLocked(fingerUid_) &&
+                                  hooks_.consoleUser() == vault_.user && !hooks_.lockedOut();
         if (!on) cancel(lock);
         else if (waiter_ >= 0) maybeLook(false);
     }
 
     void willSleep() {
         std::unique_lock<std::mutex> lock(mutex_);
+        scanPolicy_.pendingWake = false;
         ++session_;
         cancel(lock);
     }
@@ -231,6 +265,9 @@ private:
         ++session_;
         const bool had = policy_.armed;
         policy_.armed = false, policy_.matchedAt = 0;
+        scanPolicy_.pendingWake = false;
+        fingerUid_ = 0;
+        fingerWindow_ = false;
         password_.wipe();
         vault_ = {};
         if (checking_) interrupt();
@@ -358,18 +395,31 @@ private:
     }
 
     // ---- the login window -----------------------------------------------------------------------------------------------------------
-    void wait(int fd) {
+    void wait(int fd, bool finger, bool automatic) {
         struct timeval never = {0, 0}, second = {1, 0};   // the plug-in reads at once or is gone
         (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &never, sizeof(never));
         (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &second, sizeof(second));
         {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (!armed() || !policy_.ready()) {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (finger && fingerUid_ && policy_.armed) {
+                // The switch or the last enrolled finger may have been removed since the last manual unlock.
+                const uint64_t session = session_;
+                const std::string user = vault_.user;
+                lock.unlock();
+                const uint32_t owner = hooks_.fingerprintOwner(user);
+                lock.lock();
+                if (session != session_) return (void)event(fd, "off");
+                if (owner != fingerUid_) dropFinger();
+            }
+            const bool useFinger = finger && fingerUid_ && hooks_.consoleUser() == vault_.user;
+            if (!armed() || (!policy_.ready() && !useFinger)) {
                 (void)event(fd, "off");
                 return;
             }
             if (waiter_ >= 0) (void)shutdown(waiter_, SHUT_RDWR);   // authd started the mechanism again: the new one counts
             waiter_ = fd;
+            fingerWindow_ = useFinger;
+            fingerAutomatic_ = useFinger && automatic;
             ++session_;   // what the camera saw for the last one is not for this one
             if (checking_) {
                 again_ = !cancelled_;   // check() starts the next one and says so
@@ -379,29 +429,105 @@ private:
             }
         }
         char buf[64];
+        std::string input;
         for (ssize_t n; (n = read(fd, buf, sizeof(buf))) != 0;) {
             if (n < 0 && errno == EINTR) continue;
-            if (n < 0) break;
-            std::lock_guard<std::mutex> lock(mutex_);
+            if (n < 0 || input.size() + size_t(n) > sizeof(buf)) break;
+            input.append(buf, size_t(n));
+            if (input.find('\n') == std::string::npos) continue;
+            std::unique_lock<std::mutex> lock(mutex_);
             if (waiter_ != fd) break;
-            if (memchr(buf, '\n', size_t(n)) && !busy_) maybeLook(true);
+            // A tap can already be in flight as the fingerprint button disappears. Keep the face channel open.
+            if (input == "finger\n" && finger) scanFinger(lock);
+            else if (input == "look\n") maybeLook(true);
+            else break;
+            input.clear();
         }
         std::unique_lock<std::mutex> lock(mutex_);
         if (waiter_ != fd) return;
         waiter_ = -1;
+        fingerWindow_ = false;
         ++session_;
         again_ = false;
         if (checking_) cancel(lock);   // the login window is gone: nobody needs the camera
+    }
+
+    void dropFinger() {
+        scanPolicy_.pendingWake = false;
+        fingerUid_ = 0;
+        fingerWindow_ = false;
+        if (!policy_.enrolled) endSecret();
+    }
+
+    bool fingerReady() const {
+        return fingerWindow_ && fingerUid_ && policy_.armed && policy_.displayOn && !policy_.paused() &&
+               hooks_.fingerprintLocked(fingerUid_) && hooks_.consoleUser() == vault_.user && !hooks_.lockedOut();
+    }
+
+    void ready(bool retry = false) {
+        if (waiter_ < 0 || busy_ || scanning_ == session_) return;
+        const bool face = policy_.ready();
+        const char *name = face ? "ready" : "off";
+        if (fingerReady()) name = face ? (retry ? "both_retry" : "both_ready") : (retry ? "finger_retry" : "finger_ready");
+        (void)event(waiter_, name);
+    }
+
+    // Runs on this login window's socket thread. Never hold mutex_ while waiting for the sensor or OpenDirectory.
+    // A replacement window, disconnection, sleep, manual login or any change of owner invalidates the in-flight result.
+    void scanFinger(std::unique_lock<std::mutex> &lock) {
+        if (busy_ || !armed() || !fingerReady()) return ready();
+        const uint64_t session = ++session_;
+        const uint32_t uid = fingerUid_;
+        const std::string user = vault_.user;
+        if (!event(waiter_, "finger_reading")) return;
+        scanning_ = session;
+        lock.unlock();
+        const auto live = [this, session] {
+            std::lock_guard<std::mutex> guard(mutex_);
+            return fingerLive(session);
+        };
+        const uint64_t started = nowMs();
+        const FingerScan scan = hooks_.fingerprintVerify(uid, live);
+        // A match is checked for opt-out in release(), after OpenDirectory.
+        const bool enabled = scan == FingerScan::Match || (live() && hooks_.fingerprintOwner(user) == uid);
+        lock.lock();
+        if (scanning_ == session) scanning_ = 0;
+        if (session_ != session || !fingerLive(session)) {
+            if (scanPolicy_.pendingWake && waiter_ >= 0) return maybeLook(false);
+            return ready();
+        }
+        if (!enabled || scan != FingerScan::Match || nowMs() - started >= kMatchHoldMs) {
+            if (!enabled || scanPolicy_.shouldPause(scan, kPauseFailures)) {
+                dropFinger();
+                if (!policy_.enrolled) return;
+            }
+            return ready(scan != FingerScan::Idle);
+        }
+        lock.unlock();
+        release(session, started, uid);
+        lock.lock();
+    }
+
+    bool fingerLive(uint64_t session) const {
+        if (session_ != session || waiter_ < 0 || !fingerReady()) return false;
+        char byte;
+        return recv(waiter_, &byte, 1, MSG_DONTWAIT | MSG_PEEK) < 0 && errno == EAGAIN;
     }
 
     // mutex_ held, nothing running. A tap, or the display that just went on; locking alone does not start it, or it would unlock again.
     void maybeLook(bool asked) {
         const bool had = policy_.armed;
         if (!armed() && had) return;   // it has said "off"
-        if (busy_ || !policy_.mayStart(hooks_.lockedOut()) || !(asked || policy_.wakePending(nowMs()))) {
-            if (!busy_) (void)event(waiter_, policy_.ready() ? "ready" : "off");
+        // Consume one wake, never a retry. The plug-in sends its usual
+        // request so we never block the IOKit notification thread here.
+        if (!asked && scanPolicy_.pendingWake && scanning_) return;  // let the old socket finish cancelling first
+        if (!asked && !busy_ && scanPolicy_.pendingWake &&
+            scanPolicy_.takeWake(fingerAutomatic_, policy_.wakePending(nowMs()), fingerReady())) {
+            policy_.started();
+            (void)event(waiter_, "finger_wake");
             return;
         }
+        if (busy_ || scanning_ == session_ || !policy_.mayStart(hooks_.lockedOut()) || !(asked || policy_.wakePending(nowMs()))) return ready();
         policy_.started();
         busy_ = checking_ = true;
         try {
@@ -448,32 +574,35 @@ private:
             const bool again = again_;
             again_ = false;
             if (again && waiter_ >= 0) maybeLook(true);
-            else if (verdict != Verdict::Match && waiter_ >= 0) (void)event(waiter_, policy_.ready() ? "ready" : "off");
+            else if (verdict != Verdict::Match) ready();
         }
         if (verdict == Verdict::Match) release(session);
     }
 
     // Everything that must be true for the password to go out. Before OpenDirectory is asked, and again after it: it takes its time.
-    bool mayRelease(uint64_t session) { return session == session_ && waiter_ >= 0 && policy_.displayOn && !hooks_.lockedOut() && armed() && policy_.ready(); }
+    bool mayRelease(uint64_t session, bool finger) {
+        return session == session_ && waiter_ >= 0 && policy_.displayOn && !hooks_.lockedOut() && armed() &&
+               (finger ? fingerLive(session) : policy_.ready());
+    }
 
-    void release(uint64_t session) {
+    void release(uint64_t session, uint64_t fingerStarted = 0, uint32_t uid = 0) {
+        const bool finger = uid != 0;
         std::string user, password;
         uint64_t matched;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            matched = policy_.matchedAt;
-            if (!mayRelease(session) || !policy_.takeMatch(nowMs())) {
-                if (waiter_ >= 0 && !busy_) (void)event(waiter_, policy_.ready() ? "ready" : "off");
-                return;
-            }
-            user = templates_.username, password = password_.copy();
+            matched = finger ? fingerStarted : policy_.matchedAt;
+            if (!mayRelease(session, finger) || (!finger && !policy_.takeMatch(nowMs()))) return ready();
+            user = vault_.user, password = password_.copy();
         }
         const PasswordIs is = hooks_.verify(user, password);   // not under the lock
+        const bool enabled = !finger || (nowMs() - matched < kMatchHoldMs && hooks_.fingerprintOwner(user) == uid);
         std::string line;
-        if (is == PasswordIs::Right) {
+        if (is == PasswordIs::Right && enabled) {
             std::string escaped = piano_unlock::json_detail::escape(password);
             line.reserve(escaped.size() + 6 * user.size() + 96);
-            line += "{\"ok\":true,\"event\":\"match\",\"username\":\"" + piano_unlock::json_detail::escape(user) + "\",\"password\":\"";
+            line += finger ? "{\"ok\":true,\"event\":\"finger_match\"" : "{\"ok\":true,\"event\":\"match\"";
+            line += ",\"username\":\"" + piano_unlock::json_detail::escape(user) + "\",\"password\":\"";
             line += escaped;
             line += "\"}\n";
             piano_unlock::secureZeroString(escaped);
@@ -481,8 +610,13 @@ private:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (is == PasswordIs::Wrong && password_.is(password)) endSecret();   // not a newer one that came meanwhile
-            else if (is == PasswordIs::Right && mayRelease(session) && nowMs() - matched < kMatchHoldMs) (void)send(waiter_, line.data(), line.size());
-            else if (waiter_ >= 0 && !busy_) (void)event(waiter_, policy_.ready() ? "ready" : "off");
+            else if (!enabled && session_ == session) {
+                dropFinger();
+                if (policy_.enrolled) ready();
+            } else if (is == PasswordIs::Right && enabled && mayRelease(session, finger) && nowMs() - matched < kMatchHoldMs) {
+                if (finger) scanPolicy_ = {};
+                (void)send(waiter_, line.data(), line.size());
+            } else ready(finger);
         }
         piano_unlock::secureZeroString(password);
         piano_unlock::secureZeroString(line);
@@ -567,8 +701,13 @@ private:
     Policy policy_;
     Templates templates_;
     Embedding centre_{};
-    LockedSecret password_;        // of templates_.username, while policy_.armed
+    LockedSecret password_;        // of vault_.user, while policy_.armed
     VaultState vault_;             // the vault it came with
+    uint32_t fingerUid_ = 0;
+    piano_fingerprint::ScanPolicy scanPolicy_;
+    bool fingerWindow_ = false;
+    bool fingerAutomatic_ = false;
+    uint64_t scanning_ = 0;         // session with a finger scan in progress, or zero
     uint64_t session_ = 0;
     int waiter_ = -1;              // the login window's connection; its own thread closes it
     pid_t helper_ = -1;            // to be killed; -1 from then on

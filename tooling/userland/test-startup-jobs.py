@@ -75,6 +75,7 @@ NEW = {   # tasks no earlier layout had
     'com.unixnu.piano-wallpaper-sync',
     'com.unixnu.piano-touchkeyboard-loginwindow',
     'com.unixnu.piano-touchkeyboard',
+    'com.unixnu.piano-fpd',
     'com.unixnu.piano-unlockd',
     'com.unixnu.piano-unlock-session',
 }

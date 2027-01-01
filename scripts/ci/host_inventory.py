@@ -29,6 +29,7 @@ package('PianoDpu', 'dpu_dp_scanout dpu_dp_smmu dpu_flip_ring dpu_initial_mode d
         'dpu_idle dpu_mode_switch dpu_panel dpu_slice_interactions dpu_snapshot')
 package('PianoCdsp', 'cdsp_plan rpmh')
 package('PianoFingerprint', 'fingerprint')
+NATIVE['tooling/native/piano-unlock/tests/fingerprint_reply_test.cpp'] = 'PianoFingerprint'
 package('PianoIR', 'enc', 'c')
 package('PianoIR', 'ir gpi setpower')
 package('PianoPolicy', 'sched')
@@ -60,6 +61,7 @@ NATIVE['userland/piano-thermald/tests/daemon_host.m'] = 'thermald-objc'
 SHELL = {}
 SHELL['tooling/camera/extension/tests/run-host.sh'] = None
 SHELL['package/PianoFastrpc/tests/run-fastrpc-host.sh'] = None
+SHELL['package/PianoFingerprint/tests/run-userland.sh'] = None
 SHELL['tooling/native/fastrpc/tests/sanitize.sh'] = None
 PYTHON = set()
 
@@ -94,6 +96,8 @@ members('tooling/persist/test-nvram-path-b.py', 'firmware/nvram/test', 'efi.c pa
 SUITES['package/PianoCamera/tests/camera_af_host.cpp'] = (
     'package/PianoCamera/tests/run-camera-host.sh', 'package/PianoCamera/tests/*_host.cpp')
 SUITES['package/PianoDp/tests/dp_sm8750_host.cpp'] = ('package/PianoDp/tests/run-dp-host.sh', 'run dp_sm8750_host')
+members('package/PianoFingerprint/tests/run-userland.sh', 'package/PianoFingerprint/tests',
+        'test_gfpia_protocol.cpp test_ipc_policy.cpp test_fp_client.c')
 fastrpc = 'package/PianoFastrpc/tests/run-fastrpc-host.sh'
 members(fastrpc, 'package/PianoFastrpc/tests', 'fastrpc_host.cpp')
 SUITES['package/PianoFastrpc/tests/process_host.cpp'] = (fastrpc, 'process-suite.sh')

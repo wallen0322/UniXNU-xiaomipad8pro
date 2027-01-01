@@ -88,6 +88,7 @@ with seconds between starts where fixed. Desktop one-shots run once per Aqua ses
 | data-concurrent | S load | concurrent I/O on the Data volume |
 | desktop-ux | S once | the desktop services this tablet uses |
 | first-login | S while its queue has entries, adaptive | per account: Piano Monitor's login item |
+| fpd | S failure 30 | [Side-button fingerprint service](drivers/fingerprint.md). Exits cleanly if the driver is disabled. |
 | iconcache-sync | S once | empties the icon cache after a Metal driver change |
 | keepawake | S failure adaptive | the maintenance keep-awake switch |
 | keyboard-type | S once | ANSI keyboard type, so no setup window |

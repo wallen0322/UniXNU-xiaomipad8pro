@@ -14,6 +14,7 @@
 
 #include <bsm/libbsm.h>
 #include <libproc.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -33,6 +34,7 @@
 #include "PianoUnlockCore.h"
 #include "PianoUnlockPage.h"
 #include "PianoUnlockSystem.h"
+#include "PianoFingerprint.h"
 #include "Face/FaceWatch.h"
 
 using namespace piano_unlock;
@@ -74,6 +76,47 @@ std::string accountName(uid_t uid) {
     return getpwuid_r(uid, &pw, names, sizeof(names), &found) == 0 && found ? pw.pw_name : "";
 }
 
+// fp_connect checks the root peer and piano-fpd's installed path. One request, one result and EOF.
+// Poll in short intervals: a screen going dark or the plug-in going away cancels the scan by closing the socket.
+bool fingerprintRequest(FpAction action, uint32_t uid, const std::function<bool()> &live = {},
+                        piano_face::FingerScan *scan = nullptr) {
+    if (geteuid() != 0 || uid < kFirstPersonUid || uid == UINT32_MAX ||
+        (action != FP_LOCK_CHECK && (action != FP_LOCK_VERIFY || !live || !live()))) return false;
+    const uint64_t deadline = piano_face::nowMs() + (action == FP_LOCK_CHECK ? 400 : piano_fingerprint::kVerifyMs);
+    const int fd = fp_connect();
+    if (fd < 0) return false;
+    struct Close { int fd; ~Close() { close(fd); } } socket{fd};
+    FpRequest request{};
+    request.version = FP_VERSION;
+    request.action = action;
+    request.uid = uid;
+    if (piano_face::nowMs() >= deadline || (live && !live()) || !fp_write_packet(fd, &request, sizeof(request), 200)) return false;
+    FpReply reply{};
+    size_t received = 0;
+    while (!live || live()) {
+        const uint64_t now = piano_face::nowMs();
+        if (now >= deadline) break;
+        pollfd p{fd, POLLIN, 0};
+        const int available = poll(&p, 1, int(std::min<uint64_t>(100, deadline - now)));
+        if (available < 0 && errno == EINTR) continue;
+        if (available < 0 || (p.revents & (POLLERR | POLLNVAL))) break;
+        if (!available) continue;
+        char extra;
+        const bool full = received == sizeof(reply);
+        const ssize_t n = recv(fd, full ? &extra : reinterpret_cast<char *>(&reply) + received,
+                               full ? 1 : sizeof(reply) - received, MSG_DONTWAIT);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        if (n == 0) {
+            if (!full || piano_face::nowMs() >= deadline) return false;
+            if (scan) *scan = piano_fingerprint::scanResult(request, reply);
+            return piano_fingerprint::validReply(request, reply);
+        }
+        if (n < 0 || full) break;
+        received += size_t(n);
+    }
+    return false;
+}
+
 piano_face::Hooks faceHooks() {
     using piano_face::PasswordIs;
     piano_face::Hooks h;
@@ -97,6 +140,21 @@ piano_face::Hooks faceHooks() {
         return stat("/dev/console", &st) == 0 && st.st_uid >= kFirstPersonUid ? accountName(st.st_uid) : "";
     };
     h.changed = [] { (void)notify_post(kChangedNotifyName); };
+    h.fingerprintOwner = [](const std::string &user) -> uint32_t {
+        struct passwd pw = {}, *found = nullptr;
+        char names[4096];
+        if (getpwnam_r(user.c_str(), &pw, names, sizeof(names), &found) || !found || user != pw.pw_name) return 0;
+        return fingerprintRequest(FP_LOCK_CHECK, pw.pw_uid) ? pw.pw_uid : 0;
+    };
+    h.fingerprintLocked = [](uint32_t uid) {
+        struct stat st = {};
+        return stat("/dev/console", &st) == 0 && st.st_uid == uid && readKeybagLockState() == KeybagLockState::Locked;
+    };
+    h.fingerprintVerify = [](uint32_t uid, const std::function<bool()> &live) {
+        auto scan = piano_face::FingerScan::Unavailable;
+        (void)fingerprintRequest(FP_LOCK_VERIFY, uid, live, &scan);
+        return scan;
+    };
     return h;
 }
 
@@ -513,7 +571,7 @@ std::string handleRequest(const std::string &req, const PeerInfo &peer) {
 
         // Someone is in now: a cold-boot login that was not used by this moment must not open a later lock.
         (void)markBootAutoLoginDone();
-        gFace->secretAccepted(env.username, plainPass);
+        gFace->secretAccepted(env.username, plainPass, peer.may.lockScreen);
         // The password goes to the verified SecurityAgentHelper alone; root's ctl only learns that the secret is right.
         return credentialJson(env.username, plainPass, peer.may.lockScreen);
     }
@@ -529,7 +587,7 @@ std::string handleRequest(const std::string &req, const PeerInfo &peer) {
             return errJson("bad_request");
         }
         const PasswordCheck verdict = checkMacOSPassword(user, pass);
-        if (verdict == PasswordCheck::Match) gFace->secretAccepted(user, pass);
+        if (verdict == PasswordCheck::Match) gFace->secretAccepted(user, pass, peer.may.lockScreen);
         secureZeroString(pass);
         if (verdict == PasswordCheck::Unavailable) return errJson("verify_unavailable");
         if (verdict == PasswordCheck::Match) {

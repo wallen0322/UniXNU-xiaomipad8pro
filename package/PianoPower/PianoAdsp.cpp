@@ -73,6 +73,7 @@ extern "C" {
 #include "Sm8750Scm.h"
 #include <PianoScmBridge.h>
 #include "PianoAdsp.h"
+#include "PianoMca.h"   // the charger property ids of the image (piano_power_charger_firmware)
 #include "AdspHealth.h"
 }
 

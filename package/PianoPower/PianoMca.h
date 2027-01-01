@@ -232,6 +232,12 @@ int piano_mca_watch_receive(PianoMcaOfferWatch *w, const uint8_t *data, uint32_t
 /* Before the DSP starts: takes the ids of the image with this image/adsp.mdt (its size and SHA-256) and returns the set's id. NULL: a
  * build nobody has read; then no id from 0x2100b on goes out (those moved once already) and MiPPS has to stay off. */
 const char *piano_mca_firmware(uint32_t mdt_bytes, const uint8_t mdt_sha[32]);
+/* SHA-256 and size of image/NAME.mdt on the firmware partition (the signed headers: they name the build;
+ * PianoAdspFirmware.c). 0 on success. */
+int piano_fw_mdt_digest(const char *name, uint32_t *bytes, uint8_t sha[32]);
+/* The digest of the image about to start (NULL: none to be had), on the DSP thread before the DSP runs: which charger property ids
+ * it speaks (PianoPower.cpp). */
+void piano_power_charger_firmware(uint32_t mdt_bytes, const uint8_t *mdt_sha);
 void piano_mca_init(PianoMca *m, unsigned policy, int hv_allowed);
 /* The channel came up (a started firmware is on its own defaults: everything is set again) or went down. */
 void piano_mca_link(PianoMca *m, int up);

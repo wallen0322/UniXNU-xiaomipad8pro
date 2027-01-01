@@ -16,6 +16,7 @@
 #include <IOKit/IOLib.h>
 #include "ChargeMipps.h"   // piano_mipps_sha256
 #include "FatVolume.h"
+#include "PianoMca.h"      // piano_fw_mdt_digest
 #include "QcomMdt.h"
 #include "PianoAdsp.h"
 

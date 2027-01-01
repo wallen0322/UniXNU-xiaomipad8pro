@@ -85,11 +85,6 @@ int piano_qrtr_link_up(void);
 int piano_fw_open(const char *path, void **handle, uint64_t *size);
 int piano_fw_read(void *handle, uint64_t offset, void *to, size_t length);
 void piano_fw_close(void *handle);
-/* SHA-256 and size of image/NAME.mdt on the firmware partition (the signed headers: they name the build). 0 on success. */
-int piano_fw_mdt_digest(const char *name, uint32_t *bytes, uint8_t sha[32]);
-/* The digest of the image about to start (NULL: none to be had), on the DSP thread before the DSP runs: which charger property ids
- * it speaks (PianoPower.cpp). */
-void piano_power_charger_firmware(uint32_t mdt_bytes, const uint8_t *mdt_sha);
 
 #ifdef __cplusplus
 }

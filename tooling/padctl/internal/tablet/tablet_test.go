@@ -3,10 +3,12 @@
 package tablet
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // standIn makes an adb and a fastboot that act on a folder: the files adb and fastboot list devices, vars/ holds fastboot's variables.
@@ -19,15 +21,19 @@ echo "adb $*" >>log
 case "$*" in
   devices) echo 'List of devices attached'; cat adb-devices 2>/dev/null || : ;;
   *'reboot fastboot') : >adb-devices; printf 'AAA\tfastboot\n' >fb-devices; echo yes >vars/is-userspace ;;
+  *'reboot bootloader') : >adb-devices; [ -f unseen ] || printf 'AAA\tfastboot\n' >fb-devices; echo no >vars/is-userspace ;;
   *'getprop ro.product.device') printf 'piano\r\n' ;;
+  *'settings get global boot_count') cat boots ;;
 esac
 `, "fastboot": `#!/bin/sh
 echo "fastboot $*" >>log
 for v; do :; done
 case "$*" in
   devices) cat fb-devices 2>/dev/null || : ;;
+  *' getvar all') printf '(bootloader) product:piano\n(bootloader) serialno:AAA\n(bootloader) partition-size:boot_b:0x6000000\nall: Done!!\n' >&2 ;;
   *' getvar '*) [ -f "vars/$v" ] && echo "$v: $(cat "vars/$v")" >&2 || { echo "getvar:$v FAILED (remote: 'unknown')" >&2; exit 1; } ;;
-  *' set_active '*) [ -f stuck ] || echo "$v" >vars/current-slot ;;
+  *' set_active '*) echo "$v" >vars/current-slot ;;
+  *' reboot bootloader') echo no >vars/is-userspace; [ ! -f unseen ] || : >fb-devices ;;
   *' flash '*) [ ! -f full ] || { echo "FAILED (remote: 'no space')" >&2; exit 1; } ;;
 esac
 `} {
@@ -37,7 +43,7 @@ esac
 		}
 	}
 	os.Mkdir(filepath.Join(home, "vars"), 0o755)
-	return Programs{filepath.Join(home, "adb"), filepath.Join(home, "fastboot")}, home
+	return Programs{filepath.Join(home, "adb"), filepath.Join(home, "fastboot"), 10 * time.Millisecond}, home
 }
 
 func put(t *testing.T, home, name, text string) {
@@ -87,7 +93,7 @@ func TestFind(t *testing.T) {
 			}
 		})
 	}
-	if _, err := (Programs{"/none/adb", "/none/fastboot"}).Find(""); err == nil || !strings.Contains(err.Error(), "brew install") {
+	if _, err := (Programs{ADB: "/none/adb", Fastboot: "/none/fastboot"}).Find(""); err == nil || !strings.Contains(err.Error(), "brew install") {
 		t.Error(err)
 	}
 }
@@ -105,27 +111,52 @@ func TestActions(t *testing.T) {
 	if v, err := pad.Property("ro.product.device"); v != "piano" || err != nil {
 		t.Fatalf("%q %v", v, err)
 	}
+	for said, want := range map[string]int{"41\n": 41, "null\n": 0, "-1\n": 0, "": 0} {
+		put(t, home, "boots", said)
+		if n, err := pad.Boots(); n != want || err != nil {
+			t.Errorf("%q: %d %v", said, n, err)
+		}
+	}
+	if err := pad.Flash("/x.img"); err == nil {
+		t.Error("written outside fastbootd")
+	}
 	if err := pad.EnterFastbootd(); err != nil || pad.Mode != Fastbootd {
 		t.Fatal(pad.Mode, err)
 	}
-	if err := pad.Flash("boot_a", "/x.img"); err != nil {
+	all, err := pad.Everything()
+	if err != nil || strings.Contains(all, "AAA") || !strings.Contains(all, "partition-size:boot_b:0x6000000") {
+		t.Errorf("%q %v", all, err)
+	}
+	if err := pad.Flash("/x.img"); err != nil {
 		t.Fatal(err)
 	}
 	if err := pad.Activate("a"); err != nil {
 		t.Fatal(err)
 	}
+	for _, slot := range []string{"", "c", "all", "_b"} {
+		if err := pad.Activate(slot); err == nil {
+			t.Errorf("slot %q", slot)
+		}
+	}
 	put(t, home, "full", "")
-	if err := pad.Flash("boot_a", "/x.img"); err == nil || !strings.Contains(err.Error(), "no space") {
+	if err := pad.Flash("/x.img"); err == nil || !strings.Contains(err.Error(), "no space") {
 		t.Error("a failed write:", err)
 	}
-	put(t, home, "stuck", "")
-	if err := pad.Activate("b"); err == nil || !strings.Contains(err.Error(), `"a"`) {
-		t.Error("a switch the tablet did not make:", err)
+	if err := pad.EnterBootloader(); err != nil || pad.Mode != Bootloader {
+		t.Fatal(pad.Mode, err)
+	}
+	put(t, home, "unseen", "") // as on a Mac that does not see it
+	pad.Mode = Fastbootd
+	if err := pad.EnterBootloader(); !errors.Is(err, ErrUnseen) {
+		t.Error(err)
 	}
 	log, _ := os.ReadFile(filepath.Join(home, "log"))
-	for _, want := range []string{"adb -s AAA reboot fastboot", "fastboot -s AAA flash boot_a /x.img", "fastboot -s AAA set_active a"} {
+	for _, want := range []string{"adb -s AAA reboot fastboot", "fastboot -s AAA flash boot_b /x.img", "fastboot -s AAA set_active a", "fastboot -s AAA reboot bootloader"} {
 		if !strings.Contains(string(log), want+"\n") {
 			t.Error("missing:", want)
 		}
+	}
+	if n := strings.Count(string(log), "set_active"); n != 1 {
+		t.Error("slots that do not exist were sent:", n)
 	}
 }

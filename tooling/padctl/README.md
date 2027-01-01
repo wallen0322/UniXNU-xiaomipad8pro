@@ -6,10 +6,10 @@
 | --- | --- | --- |
 | `padctl build` | 把自己的界面、驱动和程序做成安装包 | 不写 |
 | `padctl status` | 看平板现在的状态、能不能安装 | 不写 |
-| `padctl install` | 启动安装器，备份，传安装文件 | 写空着的 `boot_b` 和启动槽位 |
+| `padctl install` | 启动安装器，备份，传安装文件 | 两个槽都能证明可以启动时，写空着的 `boot_b` 和启动槽位；否则从内存启动，不写 |
 | `padctl push` | 安装器已经在运行时，重新备份和传文件 | 不写分区 |
 | `padctl fastboot` | 让平板进 fastbootd，从安卓或从安装器 | 从安装器进时写 `misc` 里的启动请求 |
-| `padctl back` | 离开 fastboot，正常启动 | 需要时改启动槽位 |
+| `padctl back` | 离开 fastboot，正常启动 | 只在安装停在换槽半路时，把启动槽位换回 A |
 | `padctl update check` / `get` | 看你的仓库有没有新版本 / 下载并校验 | 不写，也不安装 |
 | `padctl key new` | 生成你的更新签名密钥，已有时拒绝覆盖 | 不写 |
 | `padctl package sign` / `verify` / `export` / `release` | 签名、校验、导出更新包 | 不写 |
@@ -30,13 +30,47 @@
 
 ## 安装的过程
 
-1. 安卓要在 A 槽，并且 B 槽的固件能在它之后启动。安卓在 B 槽时，先运行一次 `padctl status` 记下版本，再在平板的系统更新里装一次更新；没有更新时，重装当前版本的完整包。
-2. `padctl install` 核对 `private/bundle/`，再让平板重启进 fastbootd。
-3. 输入“安装”后，安装器写进 `boot_b` 并从那里启动。安卓所在的 A 槽不写。
-4. 安装器一启动就把启动槽位改回 A（`tooling/installer/boot_slot.py home`），之后重启会回到安卓。它没启动起来时，引导程序试几次后退回 A 槽。
-5. 分区表和 A 槽的启动镜像备份到 `private/backup/`，再传安装文件。清空数据要在平板屏幕上确认。
+安装器有两条启动路线，`padctl install` 自己选：
 
-从另一个槽启动，也会启动那个槽的固件。固件的防回滚号比用过的低时，平板会再也开不了机。小米官方包里 3.0.3.0、3.0.9.0、4.0.5.0 和 4.0.6.0（国行）的号都是 1，可以互相接着启动。其他版本没有查过，和安卓不同版本时 `install` 会拒绝；查过后加进 [slots.go](slots.go) 的 `rollback`。
+- **从 B 槽启动**：在 fastbootd 里把安装器写进空着的 `boot_b`，再切到 B 槽。切槽会连 B 槽的 XBL、ABL（官方 FASTBOOT 就在里面）和 TZ 一起换上，B 槽的固件要是坏的，平板就进不了官方 FASTBOOT。所以只有下面的条件全部满足才走这条。
+- **从内存启动**：用官方 FASTBOOT 的 `fastboot boot`，不写平板，不换槽。上一条的条件差一个，就自动改走这条。这台电脑读不到官方 FASTBOOT 时，会告诉你在 Windows 上运行哪一条命令。
+
+切到 B 槽要满足的条件，平板没回答也算不满足，`--yes` 跳不过：
+
+| 看什么 | 要是什么 | 从哪里知道 |
+| --- | --- | --- |
+| 机型、解锁、槽位数 | `piano`、已解锁、2 个 | 平板现在的回答 |
+| 当前槽位 | A | 平板现在的回答 |
+| A 和 B 的启动标记 | 都正常启动过，都没有标成不能启动 | 平板现在的回答 |
+| 系统更新 | `none`，没有在合并或等重启 | 平板现在的回答 |
+| `boot_b` | 是真正的分区，大小和镜像相同 | 平板现在的回答 |
+| B 槽里是哪一版固件 | 这台 Mac 见过它从 B 槽启动，紧接着的下一次启动就是现在 A 槽里的系统 | `private/backup/slots.json` 里的版本和启动次数 |
+| 两版固件的防回滚号 | 相同 | 从小米官方完整包里读出来的，见 [slots.go](slots.go) 的 `rollback` |
+
+装过系统更新的平板一般走内存路线：安卓更新完会把旧的槽标成不能启动，更新写到一半时也是这样标，从外面分不出来。
+
+过程：
+
+1. 核对 `private/bundle/`，检查平板，输入“安装”确认。
+2. 走 B 槽时，先把平板的全部回答和槽位状态写进 `private/backup/<时间>/`，再写 `boot_b`；写之前、切槽之前各重新核对一遍，变了就停。每一步都先记进 `install.json` 再做。
+3. 安装器启动后先确认下次启动回 A 槽：从 `boot_b` 启动时，它把 B 标成不能启动，由引导程序自己换回 A（`tooling/installer/boot_slot.py home`）。做不到就不让安装，也不让从界面重启。
+4. 电脑通过 USB 问安装器：是不是刚才那台平板、下次启动是不是 A、`boot_b` 读回来的校验值对不对。有一项不对就什么都不传。
+5. 备份所有分区表和启动镜像，读回来校验，再传安装文件。每次备份都是新文件夹，不覆盖旧的。清空数据要在平板屏幕上确认。
+
+原来的 `boot_b`：从内存启动时会备份。从 B 槽启动时备份不了，因为小米的 fastbootd 不让读分区（`Fetch is not allowed on user build`）；它是 B 槽旧安卓的启动镜像，小米同版本的官方完整包里有同样的一份。
+
+停在半路时：
+
+| 停在哪里 | 平板会怎样 | 怎么办 |
+| --- | --- | --- |
+| 写 `boot_b` 时断开或断电 | 还是从 A 槽进安卓 | 重来 |
+| 切槽时断开 | 可能只换了一半 | 别重启，插好线运行 `padctl back` |
+| 切槽成功，安装器没启动 | 引导程序试几次后退回 A 槽。卡住不动时长按电源键 | 停在 FASTBOOT 就运行 `padctl back` |
+| 安装器启动了，标记 B 槽失败 | 安装器拒绝安装，屏幕上写原因 | 运行 `padctl back`，或看屏幕上的说明 |
+
+`padctl back` 只认这台 Mac 上这台平板的安装记录。没有记录、机型不对或标记看不清时，它不换槽。
+
+小米官方包里 3.0.3.0、3.0.9.0、4.0.5.0 和 4.0.6.0（国行）的防回滚号都是 1，可以互相接着启动。别的版本没有查过，不会切槽；从官方包里读过才能加进表里。这个工具只写 `boot_b`，不碰 XBL、ABL、TZ 和 devcfg，也不会锁回 Bootloader。
 
 ## 回到从前
 
@@ -44,20 +78,21 @@
 
 ## 进 fastboot
 
-平板有两种 fastboot。官方 FASTBOOT（电源 + 音量下）能用 `fastboot boot` 从内存启动安装器，有的 Mac 读不出它的 USB。fastbootd 在安卓的 recovery 里，没有 `fastboot boot`，但能写分区和换槽位，`padctl` 用的是它。
+平板有两种 fastboot。官方 FASTBOOT（电源 + 音量下）能用 `fastboot boot` 从内存启动安装器，有的 Mac 读不出它的 USB。fastbootd 在安卓的 recovery 里，没有 `fastboot boot`，但能写分区和换槽位。
 
 只装 macOS 也能进 fastbootd，因为安装不动 recovery，`boot_a` 里也留着安卓的内核：
 
 1. 开机时的启动菜单里进“工具”，打开常驻的安装器。
 2. 点屏幕下方的“fastboot”，或连上 Mac 运行 `padctl fastboot`。
-3. 在 fastbootd 里运行 `padctl install`，会从 `boot_b` 重新启动安装器。没有安卓可问，所以按 `private/backup/slots.json` 里的记录核对两个槽位。
+3. 在 fastbootd 里运行 `padctl install`。没有安卓可问，所以按 `private/backup/slots.json` 里的记录核对，还要和平板报出的系统版本对得上；对不上就改从内存启动。
 
 常驻的安装器开着时，`padctl push` 不经过 fastboot 就能用。启动菜单也进不去时，只剩官方 FASTBOOT，需要一台读得出它的电脑。
 
 ## 还没有做
 
 - 你的仓库里还没有发布，所以平板上“检查新版本”现在什么都找不到。更新后退回上一版也还没有。
-- 安装过程还没有在真机上跑过。从安卓进 fastbootd 再回安卓在真机上试过，从安装器进还没有。做好的安装包在虚拟机里用它自己的内核启动过：改回启动槽位、认出自己、用触摸走到联网这一步。
+- 安装过程还没有在真机上跑过。从安卓进 fastbootd 再回安卓在真机上试过，从安装器进还没有。做好的安装包在虚拟机里用它自己的内核启动过：标记启动槽位、认出自己、用触摸走到联网这一步。
+- 切槽和引导程序自己换回 A 槽，是照小米的引导程序和 fastbootd 的机器码写的，用模拟平板测过，真机上还没有。切槽要写好几个分区表和启动 LUN，不是一步完成的，断在中间只能靠 `padctl back` 补完。
 
 ## 维护
 
@@ -65,5 +100,5 @@
 - 更新包的格式见 [MANIFEST.md](../pipeline/MANIFEST.md)，和平板上的更新程序相同。测试会把两边的判断逐项对照，少数更严格的地方在测试里标明。签名时间记在 `signed` 里，比手里旧的包会被拒绝。
 - 在线更新：把 `padctl package release` 导出的文件传到 GitHub Release，在 `padctl.toml` 的 `[release]` 填仓库名。
 - 编译：在这个目录运行 `go build -o padctl .`。依赖已放在 `vendor/`，不用联网。
-- 测试：`bash tooling/padctl/tests/test-padctl.sh`。设 `PIANO_UI_FONT` 为 NotoSansCJKsc-Regular.otf 的路径，界面的测试才会跑。
+- 测试：`bash tooling/padctl/tests/test-padctl.sh`。其中 [faults_test.go](faults_test.go) 让模拟平板在每一步出错，并核对发给它的每一条命令。设 `PIANO_UI_FONT` 为 NotoSansCJKsc-Regular.otf 的路径，界面的测试才会跑。
 - 看界面：`go run ./screen --headless --font 字体`，从标准输入读安装器的消息，`{"shot":"x.png"}` 存成图片。

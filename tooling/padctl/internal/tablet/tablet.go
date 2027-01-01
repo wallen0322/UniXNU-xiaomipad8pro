@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,7 +21,12 @@ const (
 	patience  = 15 * time.Second
 	flashTime = 5 * time.Minute
 	startTime = 2 * time.Minute // from Android into fastbootd: 24 s measured
+	// From Android into the bootloader's fastboot. It is there within half a minute, or this computer does not see it.
+	seenTime = 45 * time.Second
 )
+
+// Installer is the one partition this program writes: the boot partition of the slot Android and macOS do not start from.
+const Installer = "boot_b"
 
 // Mode is what runs on the tablet.
 type Mode int
@@ -37,7 +43,17 @@ func (m Mode) String() string {
 }
 
 // Programs are the names of adb and fastboot: a test has its own.
-type Programs struct{ ADB, Fastboot string }
+type Programs struct {
+	ADB, Fastboot string
+	Patience      time.Duration // how long a tablet may take into the bootloader's fastboot, if not seenTime
+}
+
+func (p Programs) seen() time.Duration {
+	if p.Patience > 0 {
+		return p.Patience
+	}
+	return seenTime
+}
 
 // Tablet is the one found, in the mode it was in then.
 type Tablet struct {
@@ -118,10 +134,29 @@ func (t *Tablet) Get(variable string) (string, error) {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "", fmt.Errorf("平板 %v 没有回答：重新插线再试", patience)
 	}
+	if err != nil && !strings.Contains(out, "(remote") { // the tablet itself has not said no
+		return "", failed("问平板 "+variable, out, err)
+	}
 	return "", nil // it does not know the variable
 }
 
-// Key names this tablet in a file on the computer without giving its serial number away.
+// Everything is what fastboot answers to "all", without the lines that have the serial number in them.
+func (t *Tablet) Everything() (string, error) {
+	out, err := run(patience, t.programs.Fastboot, "-s", t.serial, "getvar", "all")
+	if err != nil {
+		return "", failed("读平板的全部信息", out, err)
+	}
+	var kept strings.Builder
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, t.serial) && !strings.Contains(strings.ToLower(line), "serial") {
+			kept.WriteString(line + "\n")
+		}
+	}
+	return kept.String(), nil
+}
+
+// Key names this tablet in a file on the computer without giving its serial number away. The installer on the tablet makes the same one
+// (tooling/installer/boot_slot.py state).
 func (t *Tablet) Key() string {
 	sum := sha256.Sum256([]byte(t.serial))
 	return hex.EncodeToString(sum[:6])
@@ -134,6 +169,40 @@ func (t *Tablet) Property(name string) (string, error) {
 		return "", fmt.Errorf("读不到安卓的 %s：%w", name, err)
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// Boots is how often Android has started since its data was last erased, 0 when it does not say.
+func (t *Tablet) Boots() (int, error) {
+	out, err := run(patience, t.programs.ADB, "-s", t.serial, "shell", "settings", "get", "global", "boot_count")
+	if err != nil {
+		return 0, fmt.Errorf("读不到安卓的启动次数：%w", err)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil || n < 0 {
+		return 0, nil
+	}
+	return n, nil
+}
+
+// ErrUnseen is a tablet that went into the bootloader's fastboot and that this computer does not see there.
+var ErrUnseen = errors.New("这台电脑读不到平板的官方 FASTBOOT")
+
+// EnterBootloader restarts Android, or fastbootd, into the bootloader's own fastboot and waits until the same tablet answers there.
+func (t *Tablet) EnterBootloader() error {
+	program := t.programs.ADB
+	if t.Mode == Fastbootd {
+		program = t.programs.Fastboot
+	}
+	if out, err := run(patience, program, "-s", t.serial, "reboot", "bootloader"); err != nil {
+		return failed("重启进官方 FASTBOOT", out, err)
+	}
+	for end := time.Now().Add(t.programs.seen()); time.Now().Before(end); time.Sleep(time.Second) {
+		if now, err := t.programs.Find(t.serial); err == nil && now.Mode == Bootloader {
+			*t = *now
+			return nil
+		}
+	}
+	return ErrUnseen
 }
 
 // EnterFastbootd restarts Android, or the bootloader's own fastboot, into fastbootd and waits until the same tablet answers there.
@@ -163,11 +232,14 @@ func (p Programs) WaitFastbootd(serial string) (*Tablet, error) {
 	return nil, fmt.Errorf("平板 %v 内没进 fastbootd：看一下屏幕，重新插线再试", startTime)
 }
 
-// Flash writes the image at PATH to PARTITION.
-func (t *Tablet) Flash(partition, path string) error {
-	out, err := run(flashTime, t.programs.Fastboot, "-s", t.serial, "flash", partition, path)
+// Flash writes the installer image at PATH to its partition, the only one this program can name to fastboot. Only fastbootd is asked to.
+func (t *Tablet) Flash(path string) error {
+	if t.Mode != Fastbootd {
+		return fmt.Errorf("平板在%s里，不写 %s", t.Mode, Installer)
+	}
+	out, err := run(flashTime, t.programs.Fastboot, "-s", t.serial, "flash", Installer, path)
 	if err != nil {
-		return failed("写 "+partition, out, err)
+		return failed("写 "+Installer, out, err)
 	}
 	return nil
 }
@@ -181,17 +253,14 @@ func (t *Tablet) Boot(path string) error {
 	return nil
 }
 
-// Activate makes SLOT the one the tablet starts from, and asks it whether that is so.
+// Activate asks the tablet to start from SLOT. That it took the command is no proof: what it says afterwards about the current slot is only
+// what it was told (AOSP fastbootd keeps it in a variable), so the caller reads the slots' marks.
 func (t *Tablet) Activate(slot string) error {
+	if slot != "a" && slot != "b" {
+		return fmt.Errorf("没有 %q 这个槽位", slot)
+	}
 	if out, err := run(patience, t.programs.Fastboot, "-s", t.serial, "set_active", slot); err != nil {
 		return failed("切换到 "+slot+" 槽", out, err)
-	}
-	now, err := t.Get("current-slot")
-	if err != nil {
-		return err
-	}
-	if strings.TrimPrefix(strings.ToLower(now), "_") != slot {
-		return fmt.Errorf("切换到 %s 槽后，平板说现在是 %q", slot, now)
 	}
 	return nil
 }

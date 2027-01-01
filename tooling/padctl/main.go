@@ -8,10 +8,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"padctl/internal/config"
+	"padctl/internal/fastboot"
 	"padctl/internal/link"
 	"padctl/internal/pack"
 	"padctl/internal/tablet"
@@ -27,7 +27,7 @@ const usage = `padctl：你自己的平板 macOS 安装和更新工具
   padctl install                      启动安装器，备份原系统的启动部分，传安装文件
   padctl push                         安装器已经在运行时，重新备份和传文件
   padctl fastboot                     让平板进 fastbootd，只装了 macOS 也可以
-  padctl back                         离开 fastboot，正常启动
+  padctl back                         离开 fastboot，正常启动；安装停在半路时把槽位换回来
 
 更新
   padctl update check                 看你的仓库有没有新版本
@@ -181,33 +181,47 @@ func status(c *config.Config, o options) error {
 		return err
 	}
 	fmt.Println("平板在：" + t.Mode.String())
-	if t.Mode == tablet.Fastbootd {
-		if err := recorded(c, t); err != nil {
-			return err
-		}
-	}
 	if t.Mode != tablet.Android {
-		if err := inspect(t, c); err != nil {
-			return err
+		var why error
+		if t.Mode == tablet.Fastbootd {
+			_, why = recorded(c, t)
 		}
-		fmt.Println("可以安装。这次只读取了状态，没有写入")
-		return nil
-	}
-	for _, p := range []struct{ name, property string }{
-		{"机型", "ro.product.device"}, {"系统", "ro.build.version.incremental"}, {"槽位", "ro.boot.slot_suffix"}} {
-		value, err := t.Property(p.property)
+		_, all, err := inspect(c, t)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%s：%s\n", p.name, strings.TrimPrefix(value, "_"))
+		if err := unfinished(c, t); err != nil {
+			return err
+		}
+		if !fastboot.ReadyFromMemory(all) {
+			return errNotReady
+		}
+		if t.Mode == tablet.Bootloader || why != nil || !fastboot.Ready(all) {
+			if why != nil {
+				fmt.Printf("不从 %s 槽启动：%v\n", config.Target, why)
+			}
+			fmt.Println("可以安装，安装器会从内存启动。这次只读取了状态，没有写入")
+			return nil
+		}
+		fmt.Printf("可以安装，安装器会写进 %s。这次只读取了状态，没有写入\n", tablet.Installer)
+		return nil
 	}
 	if err := checkAndroid(t, c.Tablet.Product); err != nil {
 		return err
 	}
-	if err := checkSlots(c, t); err != nil {
+	slot, seen, err := look(c, t)
+	if err != nil {
 		return err
 	}
-	fmt.Println("可以运行 padctl install，它会先重启进 fastbootd 再检查一遍")
+	fmt.Printf("系统：%s\n槽位：%s\n", seen[slot].System, slot)
+	if slot != config.Home {
+		return fmt.Errorf("%s。这次已记下当前版本", fastboot.Move(config.Home))
+	}
+	if _, why := seen.basis(config.Home); why != nil {
+		fmt.Printf("不能从 %s 槽启动安装器：%v\n可以运行 padctl install，它会从内存启动安装器，不写平板\n", config.Target, why)
+		return nil
+	}
+	fmt.Println("可以运行 padctl install，它会先重启进 fastbootd，再检查两个槽位")
 	return nil
 }
 

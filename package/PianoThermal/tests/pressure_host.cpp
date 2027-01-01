@@ -89,19 +89,19 @@ void ramps()
   COUNT(pressureProperties["thermal-warning-level"] == 0);
   sweep(3, 450);
   events({2100, 3008, 4100, 0});
-  sweep(0, 450, 41999);
+  sweep(0, 450, 47999);
   events({});
-  sweep(0, 450, 42000);
-  events({2071, 3008, 4100, 1});
-  sweep(0, 450, 45000);
-  events({2021, 3008, 4100, 2});
-  sweep(0, 450, 44000);
+  sweep(0, 450, 48000);
+  events({2024, 3008, 4100, 2});
+  sweep(0, 450, 46000);
   events({});
-  sweep(0, 450, 43999);
-  events({2039, 3008, 4100, 1});
-  sweep(0, 450, 41000);
-  events({2071, 3008, 4100});
-  sweep(0, 450, 40999);
+  sweep(0, 450, 45999);
+  events({2100, 3008, 4100, 0});
+  sweep(0, 450, 51000);
+  events({2011, 3008, 4100, 2});
+  sweep(0, 450, 48999);
+  events({2024, 3008, 4100});
+  sweep(0, 450, 45999);
   events({2100, 3008, 4100, 0});
   w.unreadable = true;
   sweep(0, 450);
@@ -185,7 +185,7 @@ void modes()
     COUNT(gT->profile_ == (low ? 1u : flags == 2 ? 3u : 2u));
     for (unsigned d = 0; d < 2; ++d) {
       const auto &ds = gT->sched_.domains[d];
-      const auto want = guarded ? (d ? 1017600u : 748800u) : low ? (d ? 2246400u : 2400000u) : kMhz[d].back();
+      const auto want = guarded ? (d ? 1017600u : 1152000u) : low ? (d ? 2246400u : 2400000u) : kMhz[d].back();
       COUNT(kMhz[d][ds.policy.ceiling] == want);
       COUNT(kMhz[d][schedTarget(gT->sched_, gT->sched_.domains[d], ds.policy, w.now)] == want);
     }
@@ -193,8 +193,8 @@ void modes()
   };
   for (unsigned flags : {2, 3, 1, 0, 1, 2}) change(flags, false);
   // Removing the paired Energy Mode votes cannot undo an independent cap.
-  sweep(0, 440, 45000);
-  events({2021, 3008, 4100, 2});
+  sweep(0, 440, 48000);
+  events({2024, 3008, 4100, 2});
   COUNT(slots.set(pianogpu::kCeilingThermal, 160000, nullptr));
   change(1, true);
   change(2, true);

@@ -1001,8 +1001,8 @@ void testSustain()
 // policy does not consider handheld use) the guard reaches table 2 only through root's machdep.piano_gpu_skin_profile=1 (overrideMode 1
 // here); the automatic profile is the docked envelope (testDockedEnvelope). The whole chain with PianoThermal's one skin switch: the ADC
 // snapshot -> fillSkinTemps (version 2, skin_policy) -> the qualification thread's selectTable -> the guard -> DCVS -> the vote.
-//   - the rows are exactly the specified ones, and PianoThermal's CPU curve (Envelope.h kEnvelope0/1) is unchanged at 42 / 43 / 44 /
-//     44.5 / 45 / 47 C: the two kexts no longer share rungs;
+//   - the rows are exactly the specified ones, and PianoThermal's CPU curve (Envelope.h kEnvelope0/1) has rungs of its
+//     own, 48 and 51 C (the stock game scene, 2027-01-02): the two kexts share none;
 //   - over a 0.1 C sweep up and down (30..60 C, hysteresis state by hysteresis state) the handheld cap is never above the docked
 //     envelope's rung at the same skin, and never below the old handheld rows except for the specified 54 C -> 342 MHz rung (in hand
 //     from 54 C until the skin falls under 52 C, where the old floor was 607: counted and printed);
@@ -1011,21 +1011,8 @@ void testSustain()
 //   - the battery lane stays under the skin rows: the pack ladder's rungs and the Low Power ceiling cap the vote whatever the skin row.
 constexpr A830R3bThermal::SkinBand kOldHandheld[] = {{42000, 41000, 13}, {43000, 42000, 12}, {44000, 43000, 10}, {44500, 43500, 9},
                                                      {45000, 44000, 9}, {47000, 45000, 7}};   // table 2 until 2026-12-08
-constexpr int32_t kCpuTriggers[] = {42000, 43000, 44000, 44500, 45000, 47000}, kCpuClears[] = {41000, 42000, 43000, 43500, 44000, 45000};
-
-// PianoThermal's CPU curve, cluster by cluster: the same triggers and clear points as before.
-template <size_t N>
-constexpr bool cpuRowsMatch(const pianothermal::perf::Step (&rows)[N])
-{
-  for (size_t i = 0; i < N; ++i)
-    if (rows[i].trigMilli != kCpuTriggers[i] || rows[i].clrMilli != kCpuClears[i]) return false;
-  return true;
-}
-static_assert(std::size(kCpuTriggers) == 6 && std::size(kCpuClears) == 6 && pianothermal::perf::kEnvelopeSteps == 6);
-static_assert(cpuRowsMatch(pianothermal::perf::kEnvelope0) && cpuRowsMatch(pianothermal::perf::kEnvelope1));
-static_assert(pianothermal::perf::kEnvelope0[pianothermal::perf::kEnvelopeCeiling].khz == 748800 &&
-              pianothermal::perf::kEnvelope1[pianothermal::perf::kEnvelopeCeiling].khz == 1017600 &&   // the 45 C rung
-              pianothermal::perf::kEnvelope0[5].khz == 384000 && pianothermal::perf::kEnvelope1[5].khz == 1017600);  // the 47 C rung
+static_assert(pianothermal::perf::kEnvelopeSteps == 2 && pianothermal::perf::kEnvelope0[0].trigMilli == 48000 &&
+              pianothermal::perf::kEnvelope1[0].trigMilli == 48000 && pianothermal::perf::kEnvelope0[1].trigMilli == 51000);
 // The GPU's rows: the handheld envelope (table 2) and, unchanged, the docked envelope (table 3).
 static_assert(A830R3bThermal::EnvelopeBands == 5 && A830R3bThermal::Envelope[0].on == 44000 && A830R3bThermal::Envelope[1].on == 46000 &&
               A830R3bThermal::Envelope[2].on == 48000 && A830R3bThermal::Envelope[3].on == 51000 && A830R3bThermal::Envelope[4].on == 54000 &&
@@ -1080,7 +1067,7 @@ void testEnvelope()
 
   // 1. policy 1 with root's override 1 (handheld): the handheld envelope row by row over the sweep; never above the docked envelope's
   //    rung at the same skin (the docked rows are walked on the same readings, hysteresis state by hysteresis state), never below the old
-  //    handheld rows apart from the specified 54 C -> 342 rung. PianoThermal's CPU curve on the same readings keeps the old rungs.
+  //    handheld rows apart from the specified 54 C -> 342 rung. PianoThermal's CPU curve on the same readings keeps rungs of its own.
   boot(1100, 1);
   Sensors sensors;
   sensors.policy = 1;
@@ -1110,7 +1097,7 @@ void testEnvelope()
     const uint8_t oldLevel = oldIndex ? kOldHandheld[oldIndex - 1].level : 14;
     cpu0.update(0, true, m);
     cpu1.update(1, true, m);
-    CHECK(cpu0.step() + 1 == oldIndex && cpu1.step() == cpu0.step());   // the CPU curve is the old rungs, on the same readings
+    CHECK(cpu1.step() == cpu0.step() && (m < 48000 || cpu0.step() >= 0) && (m >= 46000 || cpu0.step() < 0));   // the CPU curve's own rungs
     CHECK(cap == row && t.activeBand() == t.envBand);
     expectThermalVote(cap);
     CHECK((cap == 14 && t.cause == A830R3bThermal::CauseNone) || t.cause == A830R3bThermal::CauseSkinBand);

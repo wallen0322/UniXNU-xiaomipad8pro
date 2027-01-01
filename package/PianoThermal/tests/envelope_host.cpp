@@ -32,88 +32,72 @@ static uint32_t orTop(unsigned cluster, uint32_t khz) { return khz ? khz : kTop[
     const Step *t = envelopeTable(c);
     for (unsigned i = 0; i < kEnvelopeSteps; ++i) {
       CHECK(t[i].clrMilli < t[i].trigMilli);
-      CHECK(t[i].trigMilli < kTouchLimitMilli);
       if (i) {
         CHECK(t[i].trigMilli > t[i - 1].trigMilli);
         CHECK(t[i].khz <= t[i - 1].khz);
         CHECK(t[i].clrMilli >= t[i - 1].clrMilli);
       }
     }
-    // the ceiling: the stock daily scene's own last caps; the emergency rung the slowest levels
-    CHECK(t[kEnvelopeCeiling].khz == (c ? 1017600u : 748800u));
+    // the ceiling: the stock game scene's row (thermal-tgame.conf, 2027-01-02); the emergency rung the slowest levels
+    CHECK(t[kEnvelopeCeiling].khz == (c ? 1017600u : 1152000u));
     CHECK(t[kEnvelopeSteps - 1].khz == (c ? 1017600u : 384000u));
-    CHECK(t[kEnvelopeCeiling].trigMilli == 45000 && t[kEnvelopeCeiling].clrMilli == 44000);
-    CHECK(t[0].trigMilli == 42000);   // nothing below 42 C
+    CHECK(t[kEnvelopeCeiling].trigMilli == 48000 && t[kEnvelopeCeiling].clrMilli == 46000);
+    CHECK(kEnvelopeCeiling == 0 && t[kEnvelopeSteps - 1].trigMilli == 51000);   // nothing below 48 C
   }
-  for (unsigned i = 0; i < kEnvelopeCeiling; ++i) CHECK(kEnvelope1[i].khz >= kEnvelope0[i].khz);
-  CHECK(kEnvelopeCeilingMilli + 3000 == kTouchLimitMilli);   // TS1 48 C - 3 C
   CHECK(kEnvelopeBoostLimitMilli == kEnvelopeCeilingMilli && kEnvelopeBoostClearMilli < kEnvelopeBoostLimitMilli);
 }
 
-// rising from cool: no cap under 42 C, then the rungs; at every 0.1 C from 37 to 44 C both clusters above the stock daily scene
+// rising from cool: no cap under 48 C, then the rungs; at every 0.1 C from 37 to 48 C both clusters above the stock daily scene
 [[gnu::noinline]] static void testRisingAgainstComfort()
 {
   for (unsigned c = 0; c < 2; ++c) {
     EnvelopeCap e;
     SceneCaps s;
-    for (int32_t m = 30000; m <= 50000; m += 100) {
+    for (int32_t m = 30000; m <= 54000; m += 100) {
       const uint32_t env = e.update(c, true, m);
       s.update(c, Skin{true, m, kSkinMask});
       const uint32_t comfort = s.khz(Scene::normal);
-      if (m < 42000) CHECK(env == 0);
-      if (m >= 37000 && m <= 44000) CHECK(orTop(c, env) > orTop(c, comfort));   // higher than today at 37-44 C
-      if (m >= 45000) CHECK(env <= envelopeTable(c)[kEnvelopeCeiling].khz && e.atCeiling());
-      if (m >= 47000) CHECK(env == envelopeTable(c)[kEnvelopeSteps - 1].khz);
+      if (m < 48000) CHECK(env == 0);
+      if (m >= 37000 && m < 48000) CHECK(orTop(c, env) > orTop(c, comfort));
+      if (m >= 48000) CHECK(env <= envelopeTable(c)[kEnvelopeCeiling].khz && e.atCeiling());
+      if (m >= 51000) CHECK(env == envelopeTable(c)[kEnvelopeSteps - 1].khz);
       // never above the nolimits scene's own cap where it has one (51 C)
       if (s.khz(Scene::nolimits)) CHECK(orTop(c, env) <= s.khz(Scene::nolimits));
     }
   }
-  // 42 C 2745.6 / 3072, 44 C 1996.8 / 2246.4 against the stock 1555.2 / 1017.6
-  EnvelopeCap e0, e1;
-  CHECK(e0.update(0, true, 42000) == 2745600 && e1.update(1, true, 42000) == 3072000);
-  CHECK(e0.update(0, true, 44000) == 1996800 && e1.update(1, true, 44000) == 2246400);
-  SceneCaps s;
-  s.update(0, Skin{true, 44000, kSkinMask});
-  CHECK(s.khz(Scene::normal) == 1555200);
-  SceneCaps s1;
-  s1.update(1, Skin{true, 44000, kSkinMask});
-  CHECK(s1.khz(Scene::normal) == 1017600);
 }
 
-// hysteresis: each rung leaves only under its own clear point; the ceiling holds until under 44 C
+// hysteresis: each rung leaves only under its own clear point; the ceiling holds until under 46 C
 [[gnu::noinline]] static void testHysteresis()
 {
   EnvelopeCap e;
-  CHECK(e.update(1, true, 43200) == 2438400 && e.step() == 1);
-  CHECK(e.update(1, true, 42100) == 2438400);              // over 42.0: held
-  CHECK(e.update(1, true, 41900) == 3072000);              // under 42.0: one rung down (41.9 >= 41.0)
-  CHECK(e.update(1, true, 40999) == 0 && e.step() == -1);  // under 41.0: no cap
-  CHECK(e.update(1, true, 45000) == 1017600 && e.atCeiling());
-  CHECK(e.update(1, true, 44100) == 1017600 && e.atCeiling());   // the ceiling held down to 44.0
-  CHECK(e.update(1, true, 43990) == 1689600 && !e.atCeiling());  // under 44.0: the 44.5 rung (left under 43.5)
-  CHECK(e.update(1, true, 43400) == 2246400);
-  CHECK(e.update(0, true, 47000) == 384000 && e.atCeiling());
-  CHECK(e.update(0, true, 45500) == 384000);               // the emergency rung held down to 45.0
-  CHECK(e.update(0, true, 44900) == 748800 && e.atCeiling());   // then the ceiling, held to 44.0
-  // a fault: the ceiling rung (or the emergency one when it holds), hysteresis kept
+  CHECK(e.update(0, true, 47900) == 0 && e.step() == -1);
+  CHECK(e.update(0, true, 48000) == 1152000 && e.atCeiling());
+  CHECK(e.update(0, true, 46000) == 1152000 && e.atCeiling());   // held down to 46.0
+  CHECK(e.update(0, true, 45990) == 0 && e.step() == -1);
+  CHECK(e.update(0, true, 51000) == 384000 && e.atCeiling());
+  CHECK(e.update(0, true, 49000) == 384000);                     // the emergency rung held down to 49.0
+  CHECK(e.update(0, true, 48900) == 1152000 && e.atCeiling());
+  // a fault: its own caps (or the emergency rung when it holds), hysteresis kept
   EnvelopeCap f;
   CHECK(f.update(1, true, 40000) == 0);
   CHECK(f.update(1, false, 0) == 1017600 && f.atCeiling() && f.fault());
   CHECK(f.update(1, true, 40000) == 0 && !f.atCeiling());
-  CHECK(f.update(0, true, 47500) == 384000 && f.update(0, false, 0) == 384000);
+  CHECK(f.update(0, true, 48500) == 1152000 && f.update(0, false, 0) == 748800);
+  CHECK(f.update(0, true, 51500) == 384000 && f.update(0, false, 0) == 384000);
   // the boost latch on the envelope's points
   BoostLatch l;
-  CHECK(!l.update(true, 44900, kEnvelopeBoostLimitMilli, kEnvelopeBoostClearMilli));
+  CHECK(!l.update(true, 47900, kEnvelopeBoostLimitMilli, kEnvelopeBoostClearMilli));
+  CHECK(l.update(true, 48000, kEnvelopeBoostLimitMilli, kEnvelopeBoostClearMilli));
   CHECK(l.update(true, 45000, kEnvelopeBoostLimitMilli, kEnvelopeBoostClearMilli));
-  CHECK(l.update(true, 43000, kEnvelopeBoostLimitMilli, kEnvelopeBoostClearMilli));
-  CHECK(!l.update(true, 42999, kEnvelopeBoostLimitMilli, kEnvelopeBoostClearMilli));
+  CHECK(!l.update(true, 44999, kEnvelopeBoostLimitMilli, kEnvelopeBoostClearMilli));
   // skinLimits: the selected policy's step and latch points
   EnvelopeCap e2;
   SceneCaps sc;
-  e2.update(1, true, 43000);
+  e2.update(1, true, 43000);   // where the daily scene has its step
   sc.update(1, Skin{true, 43000, kSkinMask});
   const SkinLimits a = skinLimits(true, e2, sc, Scene::normal), b = skinLimits(false, e2, sc, Scene::normal);
-  CHECK(a.stepKhz == 2438400 && a.boostLimitMilli == 45000 && a.boostClearMilli == 43000);
+  CHECK(a.stepKhz == 0 && a.boostLimitMilli == 48000 && a.boostClearMilli == 45000);
   CHECK(b.stepKhz == 1401600 && b.boostLimitMilli == 48000 && b.boostClearMilli == 45000);
   const SkinLimits n = skinLimits(false, e2, sc, Scene::nolimits);
   CHECK(n.stepKhz == 0 && n.boostLimitMilli == 51000 && n.boostClearMilli == 49000);
@@ -126,17 +110,11 @@ static uint32_t orTop(unsigned cluster, uint32_t khz) { return khz ? khz : kTop[
     uint32_t khz[2];
     bool atCeiling;
   } rising[] = {
-    {41999, {0, 0}, false},
-    {42000, {2745600, 3072000}, false},
-    {42499, {2745600, 3072000}, false},
-    {42500, {2745600, 3072000}, false},
-    {42999, {2745600, 3072000}, false},
-    {43000, {2400000, 2438400}, false},
-    {44000, {1996800, 2246400}, false},
-    {44500, {1555200, 1689600}, false},
-    {44999, {1555200, 1689600}, false},
-    {45000, {748800, 1017600}, true},
-    {47000, {384000, 1017600}, true},
+    {42000, {0, 0}, false},
+    {47999, {0, 0}, false},
+    {48000, {1152000, 1017600}, true},
+    {50999, {1152000, 1017600}, true},
+    {51000, {384000, 1017600}, true},
   };
   for (unsigned c = 0; c < 2; ++c) {
     EnvelopeCap skin;
@@ -179,8 +157,8 @@ static uint32_t orTop(unsigned cluster, uint32_t khz) { return khz ? khz : kTop[
 
   // A warm enclosure must also engage the rungs when the internal blend is cool.
   in[kSkinBattery] = in[kSkinCharger] = in[kSkinWifi] = in[kSkinMsm] = 30000;
-  constexpr int32_t quiet[] = {40000, 41000, 41500, 42000, 42500, 43000, 43200, 45000};
-  constexpr int steps[] = {0, 1, 1, 2, 3, 4, 4, 5};
+  constexpr int32_t quiet[] = {40000, 43000, 45900, 46000, 47500, 49000};
+  constexpr int steps[] = {-1, -1, -1, 0, 0, 1};
   for (unsigned d = 0; d < 2; ++d) {
     EnvelopeCap cap;
     BoostLatch latch;
@@ -190,8 +168,8 @@ static uint32_t orTop(unsigned cluster, uint32_t khz) { return khz ? khz : kTop[
       const Skin blend = virtualSkin(in, kSkinMask);
       const Skin surface = envelopeSkin(blend, in, kSkinMask);
       CHECK(blend.milliC < 42000 && surface.valid && surface.milliC == quiet[i] + kExteriorSkinBiasMilli);
-      CHECK(cap.update(d, surface.valid, surface.milliC) == envelopeTable(d)[steps[i]].khz && cap.step() == steps[i]);
-      CHECK(latch.update(surface.valid, surface.milliC, kEnvelopeBoostLimitMilli, kEnvelopeBoostClearMilli) == (steps[i] >= 4));
+      CHECK(cap.update(d, surface.valid, surface.milliC) == (steps[i] < 0 ? 0u : envelopeTable(d)[steps[i]].khz) && cap.step() == steps[i]);
+      CHECK(latch.update(surface.valid, surface.milliC, kEnvelopeBoostLimitMilli, kEnvelopeBoostClearMilli) == (steps[i] >= 0));
     }
     CHECK(!cap.update(d, cool.valid, cool.milliC) && cap.step() == -1 && orTop(d, cap.khz()) == kTop[d]);
   }
@@ -222,7 +200,7 @@ static uint32_t orTop(unsigned cluster, uint32_t khz) { return khz ? khz : kTop[
     CHECK(!surface.valid && !(reading->valid & (1u << kSkinQuiet)));
     for (unsigned d = 0; d < 2; ++d) {
       EnvelopeCap cap;
-      CHECK(cap.update(d, surface.valid, surface.milliC) == envelopeTable(d)[kEnvelopeCeiling].khz && cap.fault() && cap.atCeiling());
+      CHECK(cap.update(d, surface.valid, surface.milliC) == kEnvelopeFaultKhz[d] && cap.fault() && cap.atCeiling());
     }
     CHECK(adc::fillSkinTemps(*board, now, reading.get(), 2, 1) && !reading->virtual_valid);
   }
@@ -619,14 +597,13 @@ inline ThermalInput hotEvery(uint64_t ms)   // the junction at its 95 C trip for
     scenario = Scenario{rampSkin, faultMid, nullptr, nullptr};
     result = run(c, scenario);
     CHECK(result.aboveCeiling == 0 && result.aboveLimit == 0);
-    // High Power: the envelope also caps the nolimits scene's free band 45-51 C
+    // High Power: the envelope also caps the nolimits scene's free band 48-51 C; 42.5 C is uncapped with either
     scenario = Scenario{rampSkin, nullptr, nullptr, nullptr};
     scenario.highPower = true;
     scenario.launchEveryMs = 0;
     result = run(c, scenario);
     CHECK(result.aboveCeiling == 0 && result.aboveLimit == 0);
-    CHECK(result.khzAt425 == (c ? 3072000u : 2745600u));
-    // With the stock High Power scene selected, 42.5 C is still in its uncapped band.
+    CHECK(result.khzAt425 == kTop[c]);
     scenario.envelope = false;
     result = run(c, scenario);
     CHECK(result.aboveLimit == 0 && result.khzAt425 == kTop[c]);

@@ -1130,24 +1130,22 @@ stock skin steps of §14/§15 as the limiting skin curve; the silicon rules stay
   skin's cap shows as `env_step0/1` from 0 up with `env_cap0/1` in MHz, and `perfcap_mhz` at or under it; the die trip as `limit_mhz`
   under the top level (3532 / 4320) with `lad_trip=1` and `lad_dn` rising. `ceil_mhz` is the lower of the two.
   History: a 105 °C trip on strong external power in High Power was tried on 2026-12-25 and removed on 2026-12-26: under an all-core load the firmware held cpu0-5 at 2200-3072 MHz of the 3532 requested (181 of 181 checks) and 10 minutes gave 3.6 % less work than at 95 °C (one run each).
-- **Skin touch safety** (`machdep.piano_cpufreq_skin_policy`, root 0/1, boot default `piano-cpufreq-skin-policy`, 1; 0 = the
-  stock comfort scenes exactly as before), on the same virtual skin, in every Energy Mode:
+- **Skin** (`machdep.piano_cpufreq_skin_policy`, root 0/1, boot default `piano-cpufreq-skin-policy`, 1; 0 = the
+  stock comfort scenes exactly as before), on the same virtual skin, in every Energy Mode. Since 2027-01-02 the steps are the CPU rows
+  of the stock **game scene** (`thermal-tgame.conf` of OS4.0.6.0, read from the official package):
 
-  | virtual skin (rising; left 1 C under each trigger) | cpu0-5 | cpu6-7 | stock normal scene there (cpu0-5 / cpu6-7) |
+  | virtual skin (rising) | cpu0-5 | cpu6-7 | before 2027-01-02 |
   |---|---:|---:|---|
-  | under 42 C | no cap (3532.8) | no cap (4320) | 2745.6 down to 1555.2 / 3072 down to 1401.6 (steps from 34-41 C) |
-  | 42 C to below 43 C | 2745.6 | 3072 | 1555.2 / 1401.6 |
-  | 43 C | 2400 | 2438.4 | 1555.2 / 1401.6 |
-  | 44 C | 1996.8 | 1958.4 | 1555.2 / 1017.6 |
-  | 44.5 C | 1555.2 | 1401.6 | 1555.2 / 1017.6 |
-  | **45 C ceiling** (left under 44 C) | 748.8 | 1017.6 | 1363.2 / 1017.6 |
-  | 47 C emergency (left under 45 C) | 384 | 1017.6 | 960-748.8 / 1017.6 |
+  | under 48 C | no cap (3532.8) | no cap (4320) | steps from 42 C: 2745.6 / 3072 down to 748.8 / 1017.6 at 45 C |
+  | **48 C** (left under 46 C) | 1152 | 1017.6 | 384 / 1017.6 from 47 C |
+  | 51 C emergency (left under 49 C) | 384 | 1017.6 | the same |
 
-  The ceiling: IEC 62368-1 Table 38 gives 48 C (TS1) for a surface held in normal use for more than 1 min and less than 8 h, the
-  same for every material (the back is an aluminium unibody); our virtual skin reads 0.5-1.5 C under the stock scale its weights
-  were tuned on, plus the estimate's own error: 48 - 3 = 45 C. Bursts and the launch pin end at the ceiling (latched at 45 C,
-  cleared under 43 C, instead of the stock 48 / 45 C). A skin fault takes the ceiling rung. In High Power the curve also caps the
-  nolimits scene's free band above 42 C (that scene's own cap comes only at 51 C, above the touch limit).
+  The owner's decision of 2027-01-02: a tablet that runs macOS stands on a desk, so no limit is there for the hand; the chip and the
+  battery keep theirs. The steps before it came from IEC 62368-1 TS1 (48 C for a surface held for more than a minute). Bursts and the
+  launch pin end at 48 C (latched, cleared under 45 C, the stock boost limit). The 51 C rung is ours: stock takes cores offline from
+  50 C. The charge current gives way first, from 35 C on ([charging-policy.md](charging-policy.md)). A skin fault keeps 748.8 / 1017.6.
+  Measured the same night with the old steps: 157 s of 3D and eight busy threads took the skin to 37.7 C, so neither table was reached;
+  the die trip at 95 C was the limit.
 - **Battery** (`machdep.piano_cpufreq_battery_guard`, root 0/1, boot default `piano-cpufreq-battery-guard`, 1), on the warmer of
   the ADC battery thermistor and PianoPower's `PianoCharge` `BatteryTempDeciC` (the charging policy's warmest reading: both gauges,
   that thermistor, the firmware's 0x202a; fresh within 10 s): the charge current is not its business

@@ -11,16 +11,14 @@
 //   3. the battery (machdep.piano_cpufreq_battery_guard, root 0/1; boot default piano-cpufreq-battery-guard, 1): BatteryGuard below.
 //      It lowers the CPU and the GPU only; the charge current follows the stock battery rows (charging-policy.md, section 33).
 //
-// The skin curve uses the enclosure-side quiet thermistor plus 2 C (Perf.h envelopeSkin):
-//   below 42 C: no skin cap (the whole table: 3532.8 / 4320 MHz, the silicon rule on top);
-//   42 / 43 / 44 / 44.5 C (each left 1 C under its trigger): cpu0-5 2745.6 / 2400 / 1996.8 / 1555.2, cpu6-7 3072 / 2438.4 / 2246.4 /
-//   1689.6 MHz, the approach;
-//   45 C, the ceiling (left under 44 C): 748.8 / 1017.6 MHz, the stock daily scene's own last caps; bursts and boosts end here
-//   (latched at 45 C, cleared under 43 C, instead of the stock boost limit 48 / 45 C);
-//   47 C, the emergency rung (left under 45 C): 384 / 1017.6 MHz, the slowest levels.
-// Why 45 C (docs/drivers/thermal.md section 16): IEC 62368-1 Table 38 gives 48 C (TS1) for a surface held in
-// normal use for more than 1 min and less than 8 h. The estimate includes the 2 C allowance above quiet; the ceiling keeps a
-// further 3 C below TS1. The emergency rung sits 1 C under TS1. A skin fault takes the ceiling rung.
+// The skin curve uses the enclosure-side quiet thermistor plus 2 C (Perf.h envelopeSkin). Since 2027-01-02 its steps are the CPU rows of
+// the stock game scene (thermal-tgame.conf of OS4.0.6.0, read from the official package), in place of the steps of our own from 42 C:
+// a tablet that runs macOS stands on a desk, and the owner wants no limit for the hand (2027-01-02). The chip (1.) and the battery (3.)
+// keep theirs. The charge current gives way first: stock's wired levels start at 35 C (ChargePolicy.h piano_skin_level).
+//   below 48 C: no skin cap;
+//   48 C (left under 46 C): 1152 / 1017.6 MHz; bursts and boosts end here (latched at 48 C, cleared under 45 C, stock's boost limit);
+//   51 C, the emergency rung (left under 49 C): 384 / 1017.6 MHz, the slowest levels. Ours: stock takes cores offline from 50 C.
+// A skin fault takes 748.8 / 1017.6 MHz, as before, or the emergency rung when that holds.
 #ifndef PIANO_THERMAL_ENVELOPE_H
 #define PIANO_THERMAL_ENVELOPE_H
 #include <sys/errno.h>
@@ -32,23 +30,20 @@ namespace pianothermal::perf {
 enum class SkinPolicy : uint8_t { comfort = 0, envelope = 1 };
 inline const char *skinPolicyName(uint32_t p) { return p == 1 ? "safety envelope" : "stock comfort scenes"; }
 
-constexpr int32_t kTouchLimitMilli = 48000;            // IEC 62368-1 TS1, held in normal use 1 min .. 8 h, every material
 constexpr int32_t kCoolRecoverySkinMilli = 40500;
-constexpr int32_t kEnvelopeCeilingMilli = 45000;       // the hard ceiling on our reading (TS1 - 3 C)
-constexpr int32_t kEnvelopeBoostLimitMilli = 45000, kEnvelopeBoostClearMilli = 43000;
-constexpr Step kEnvelope0[] = {{42000, 41000, 2745600}, {43000, 42000, 2400000}, {44000, 43000, 1996800},
-                               {44500, 43500, 1555200}, {45000, 44000, 748800},  {47000, 45000, 384000}};
-constexpr Step kEnvelope1[] = {{42000, 41000, 3072000}, {43000, 42000, 2438400}, {44000, 43000, 2246400},
-                               {44500, 43500, 1689600}, {45000, 44000, 1017600}, {47000, 45000, 1017600}};
+constexpr int32_t kEnvelopeCeilingMilli = 48000;
+constexpr int32_t kEnvelopeBoostLimitMilli = 48000, kEnvelopeBoostClearMilli = 45000;
+constexpr Step kEnvelope0[] = {{48000, 46000, 1152000}, {51000, 49000, 384000}};
+constexpr Step kEnvelope1[] = {{48000, 46000, 1017600}, {51000, 49000, 1017600}};
+constexpr uint32_t kEnvelopeFaultKhz[2] = {748800, 1017600};
 constexpr unsigned kEnvelopeSteps = sizeof kEnvelope0 / sizeof kEnvelope0[0];
-constexpr unsigned kEnvelopeCeiling = 4;                // kEnvelope0/1[4]: the 45 C rung
+constexpr unsigned kEnvelopeCeiling = 0;                // kEnvelope0/1[0]: the 48 C rung
 static_assert(sizeof kEnvelope1 / sizeof kEnvelope1[0] == kEnvelopeSteps, "both clusters share the rungs");
 static_assert(kEnvelope0[kEnvelopeCeiling].trigMilli == kEnvelopeCeilingMilli, "the ceiling rung");
-static_assert(kEnvelope0[kEnvelopeSteps - 1].trigMilli < kTouchLimitMilli, "the emergency rung under the touch limit");
 inline const Step *envelopeTable(unsigned cluster) { return cluster ? kEnvelope1 : kEnvelope0; }
 
 // One cluster's rung: -1 below the first trigger (no cap), else the rung in force; up as far as the triggers allow, down only under the
-// clear point of the rung in force (Perf.h SkinCap's rule). A fault (no valid skin) takes the ceiling rung, or the emergency rung when
+// clear point of the rung in force (Perf.h SkinCap's rule). A fault (no valid skin) takes kEnvelopeFaultKhz, or the emergency rung when
 // that holds, and keeps the hysteresis.
 class EnvelopeCap {
  public:
@@ -56,7 +51,7 @@ class EnvelopeCap {
   {
     const Step *t = envelopeTable(cluster);
     fault_ = !valid;
-    if (!valid) return khz_ = step_ > int(kEnvelopeCeiling) ? t[step_].khz : t[kEnvelopeCeiling].khz;
+    if (!valid) return khz_ = step_ > int(kEnvelopeCeiling) ? t[step_].khz : kEnvelopeFaultKhz[cluster ? 1 : 0];
     while (step_ + 1 < int(kEnvelopeSteps) && milliC >= t[step_ + 1].trigMilli) ++step_;
     while (step_ >= 0 && milliC < t[step_].clrMilli) --step_;
     return khz_ = step_ < 0 ? 0 : t[step_].khz;

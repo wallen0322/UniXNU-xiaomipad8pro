@@ -19,8 +19,7 @@ import (
 
 // Making the other slot active changes the whole chain at once: its XBL, its ABL with the bootloader's fastboot, its trusted system. The chip
 // refuses firmware with a lower rollback number than it has run, for good. Whether the slot is whole is asked of the tablet (fastboot.Judge).
-// Which firmware is in it, nothing outside the tablet reads: that needs a system seen running there by this computer, and proof that it is
-// what the slot still holds.
+// Which firmware is in it, nothing outside the tablet reads: that is the system this computer has seen running there.
 
 // rollback is the anti-rollback number in the OEM metadata of xbl_config, abl, tz and devcfg, read from Xiaomi's full package of each system.
 // It says which firmware may start after which, and nothing about a slot. A system that is not here is not known to go with any other.
@@ -36,10 +35,9 @@ func goes(other, system string) bool {
 	return other != "" && (other == system || rollback[other] != 0 && rollback[other] == rollback[system])
 }
 
-// sight is an Android this computer has seen running in a slot, and Android's count of its starts at the first and the last time.
+// sight is an Android this computer has seen running in a slot, and Android's count of its starts at the last time, 0 when it is not known.
 type sight struct {
 	System string `json:"system"`
-	First  int    `json:"first_start,omitempty"`
 	Last   int    `json:"last_start,omitempty"`
 }
 
@@ -110,36 +108,30 @@ func look(c *config.Config, t *tablet.Tablet) (string, sights, error) {
 	return slot, mine, nil
 }
 
-// see takes in that SYSTEM runs in SLOT at Android's start number STARTS. It is the same stay as before only when nothing else was seen since.
+// see takes in that SYSTEM runs in SLOT at Android's start number STARTS. Another system there than before was written from the other slot: what
+// is recorded for that one counts on only when it was seen after the system that is gone.
 func (s sights) see(slot, system string, starts int) {
-	was := s[slot]
-	if was.System == system && was.Last > 0 && starts >= was.Last && s[opposite(slot)].Last <= was.First {
-		was.Last = starts
-	} else {
-		was = sight{system, starts, starts}
+	was, other := s[slot], opposite(slot)
+	if was.System != "" && was.System != system && s[other].Last <= was.Last {
+		delete(s, other)
 	}
-	s[slot] = was
+	s[slot] = sight{system, starts}
 }
 
-// basis is which system's firmware each slot holds, or why that is not known.
-//
-// The other slot's system counts when it was seen running in the very start before this one came up: an update went from there to HOME, and
-// HOME has held the same system since. Anything that writes both slots, or another update, changes what runs in HOME or breaks the count. An
-// update that has begun to write to the other slot marks it, which the tablet says itself.
+// basis is which system's firmware each slot holds by what was seen, or why that is not known. Whether the slot starts, and no update has begun
+// to write to it since, the tablet says itself (fastboot.Judge).
 func (s sights) basis(home string) (map[string]string, error) {
 	other := opposite(home)
-	here, there := s[home], s[other]
+	here, there := s[home].System, s[other].System
 	switch {
-	case here.System == "":
+	case here == "":
 		return nil, fmt.Errorf("这台 Mac 没见过平板 %s 槽里的系统", home)
-	case there.System == "":
-		return nil, fmt.Errorf("这台 Mac 没见过平板从 %s 槽启动，不知道里面是哪一版固件", other)
-	case there.Last == 0 || here.First != there.Last+1:
-		return nil, fmt.Errorf("记录里 %s 槽是 %s，但从那以后平板还启动过别的，或记录里没有启动次数，不能当作现在的状态", other, there.System)
-	case !goes(there.System, here.System):
-		return nil, fmt.Errorf("%s 槽的固件（%s）能不能在 %s 之后启动，还没有从小米的官方包里查过", other, there.System, here.System)
+	case there == "":
+		return nil, fmt.Errorf("没有 %s 槽的版本记录，或者记录之后它又更新过，不知道里面是哪一版固件", other)
+	case !goes(there, here):
+		return nil, fmt.Errorf("%s 槽的固件（%s）能不能在 %s 之后启动，还没有从小米的官方包里查过", other, there, here)
 	}
-	return map[string]string{home: here.System, other: there.System}, nil
+	return map[string]string{home: here, other: there}, nil
 }
 
 var release = regexp.MustCompile(`OS\d+(\.\d+)+\.[A-Z]+`)

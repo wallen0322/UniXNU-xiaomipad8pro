@@ -107,7 +107,7 @@ func fromSlot(c *config.Config, o options, t *tablet.Tablet, installer *image.Im
 	if have != installer.Size { // its seal is at the end of the partition
 		return fmt.Errorf("安装镜像 %d 字节，%s 有 %d 字节，不能写", installer.Size, tablet.Installer, have)
 	}
-	lost := fmt.Sprintf("fastbootd 不让读分区，%s 原来的内容备份不了：它是 %s 槽旧安卓（%s）的启动镜像，小米官方的完整包里有同样的一份", tablet.Installer, config.Target, systems[config.Target])
+	lost := fmt.Sprintf("fastbootd 不让读分区，%s 原来的内容备份不了：按这台 Mac 的记录，它是 %s 槽旧安卓（%s）的启动镜像，小米官方的完整包里有同样的一份", tablet.Installer, config.Target, systems[config.Target])
 	fmt.Printf("\n接下来：把安装器写进空着的 %s 并从那里启动。%s 槽不写。\n%s。\n清空数据要在平板屏幕上再确认一次。\n", tablet.Installer, config.Home, lost)
 	if err := confirm(o.yes, "安装"); err != nil {
 		fmt.Println("平板正在重启")

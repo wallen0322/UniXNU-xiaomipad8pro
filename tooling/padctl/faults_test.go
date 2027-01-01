@@ -40,7 +40,7 @@ const (
 	intoB = "adb reboot bootloader"
 	dToB  = "fastboot reboot bootloader"
 	// Seen running in b, then, with the very next start, in a.
-	proven = `{"KEY":{"b":{"system":"` + five + `","first_start":40,"last_start":41},"a":{"system":"` + six + `","first_start":42,"last_start":42}}}`
+	proven = `{"KEY":{"b":{"system":"` + five + `","last_start":41},"a":{"system":"` + six + `","last_start":42}}}`
 )
 
 type files map[string]string
@@ -183,8 +183,9 @@ func TestInstallFaults(t *testing.T) {
 		{"macOS alone", files{"vars/partition-size:userdata": "0x400000000"}, true, "看着只有 macOS", list{intoD, dToB, boot}, journal.Handed},
 		{"an old change of slot, and Android runs", files{"mac/backup/1/install.json": opened}, true, "可以拔线", list{intoD, flash, toB, again}, journal.Handed},
 		{"no slot count", files{"vars/slot-count": ""}, true, "从内存启动", list{intoD, dToB, boot}, journal.Handed},
-		{"b was never seen", files{"mac/backup/slots.json": "{}"}, true, "没见过平板从 b 槽启动", list{intoB, boot}, journal.Handed},
-		{"an old record", files{"mac/backup/slots.json": `{"KEY":{"a":"` + six + `","b":"` + five + `"}}`}, true, "启动次数", list{intoB, boot}, journal.Handed},
+		{"b was never seen", files{"mac/backup/slots.json": "{}"}, true, "没有 b 槽的版本记录", list{intoB, boot}, journal.Handed},
+		{"an old record", files{"mac/backup/slots.json": `{"KEY":{"a":"` + six + `","b":"` + five + `"}}`}, true, "按这台 Mac 的记录", list{"adb reboot fastboot", "fastboot flash boot_b IMAGE", "fastboot set_active b", "fastboot reboot"}, journal.Handed},
+		{"an old record of another system in a", files{"mac/backup/slots.json": `{"KEY":{"a":"OS3.0.9.0.WPYCNXM","b":"` + five + `"}}`}, true, "没有 b 槽的版本记录", list{intoB, boot}, journal.Handed},
 		{"a system nobody has read", files{"system": "OS5.0.1.0.XPYCNXM"}, true, "不写平板", list{intoB, boot}, journal.Handed},
 		{"this computer does not see the bootloader", files{"barred-b": "yes", "unseen": ""}, false, "fastboot boot installer.img", list{intoD, dToB}, ""},
 

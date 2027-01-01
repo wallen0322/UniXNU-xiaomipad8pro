@@ -41,16 +41,16 @@ func TestBasis(t *testing.T) {
 		seen []seen
 		says string // why it is not known, "" when it is
 	}{
-		{"an update from b to a", []seen{{"b", five, 40}, {"b", five, 41}, {"a", six, 42}}, ""},
+		{"an update from b to a", []seen{{"b", five, 41}, {"a", six, 42}}, ""},
 		{"and used since", []seen{{"b", five, 41}, {"a", six, 42}, {"a", six, 60}}, ""},
+		{"starts between them that were not seen", []seen{{"b", five, 41}, {"a", six, 55}}, ""},
+		{"data erased since", []seen{{"b", five, 41}, {"a", six, 42}, {"a", six, 3}}, ""},
+		{"no counts", []seen{{"b", five, 0}, {"a", six, 0}}, ""},
+		{"an older system in a before", []seen{{"a", "OS3.0.9.0.WPYCNXM", 30}, {"b", five, 41}, {"a", six, 42}}, ""},
 		{"nothing", nil, "a 槽"},
-		{"never seen in b", []seen{{"a", six, 42}}, "b 槽"},
-		{"a start between them was not seen", []seen{{"b", five, 41}, {"a", six, 43}}, "启动过别的"},
-		{"another system in a since", []seen{{"b", five, 41}, {"a", six, 42}, {"a", "OS4.0.7.0.XPYCNXM", 50}}, "启动过别的"},
-		{"data erased since", []seen{{"b", five, 41}, {"a", six, 42}, {"a", six, 3}}, "启动过别的"},
-		{"back in b and away again, unseen", []seen{{"b", five, 41}, {"a", six, 42}, {"b", five, 50}, {"a", six, 55}}, "启动过别的"},
-		{"back in b and away again", []seen{{"b", five, 41}, {"a", six, 42}, {"b", five, 50}, {"a", six, 51}}, ""},
-		{"no counts", []seen{{"b", five, 0}, {"a", six, 0}}, "启动次数"},
+		{"never seen in b", []seen{{"a", six, 42}}, "没有 b 槽"},
+		{"another system in a since, which b was written for", []seen{{"b", five, 41}, {"a", six, 42}, {"a", "OS4.0.5.0.XPYCNXM", 50}}, "没有 b 槽"},
+		{"the same without counts", []seen{{"b", five, 0}, {"a", six, 0}, {"a", "OS3.0.9.0.WPYCNXM", 0}}, "没有 b 槽"},
 		{"a system nobody has read", []seen{{"b", five, 41}, {"a", "OS5.0.0.0.XPYCNXM", 42}}, "官方包"},
 	} {
 		s := sights{}
@@ -62,13 +62,18 @@ func TestBasis(t *testing.T) {
 			t.Errorf("%s: %v %v", c.name, systems, err)
 		}
 	}
-	// What an older padctl wrote has no counts: it is read, and proves nothing.
+	// What an older padctl wrote has no counts, and counts all the same.
 	var old map[string]sights
-	if err := json.Unmarshal([]byte(`{"k":{"a":"`+six+`","b":"`+five+`"}}`), &old); err != nil || old["k"]["b"].System != five {
-		t.Fatal(old, err)
+	if err := json.Unmarshal([]byte(`{"k":{"a":"`+six+`","b":"`+five+`"}}`), &old); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := old["k"].basis("a"); err == nil {
-		t.Error("a record without counts was enough")
+	s := old["k"]
+	s.see("a", six, 60)
+	if systems, err := s.basis("a"); err != nil || systems["b"] != five {
+		t.Error(systems, err)
+	}
+	if s.see("a", "OS4.0.7.0.XPYCNXM", 61); len(s) != 1 {
+		t.Error("the record of b outlived an update")
 	}
 }
 

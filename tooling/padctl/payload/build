@@ -3,17 +3,18 @@
 """This repository's own macOS payload, made from a released one: the four archives the installer on the tablet takes, their manifest
 and their sums, in the release's own formats.
 
-    UNIXNU_RESEARCH=CHECKOUTS tooling/padctl/payload/build --release DIR --output DIR [--work DIR] [--base COMMIT] [--jobs N]
+    UNIXNU_RESEARCH=CHECKOUTS tooling/padctl/payload/build --release DIR --output DIR [--kernel FILE] [--work DIR] [--base COMMIT] [--jobs N]
 
 --release  the released archives with PREBUILT-SHA256SUMS
 --base     the source they were built from (BASE below)
 --output   where the archives go, with members.txt: every member that is not the release's; outside the repository
+--kernel   a kernel tooling/kernel/daily-kernel.sh built from this commit's patches, with its kernel.build-record.json in the build root
 --work     scratch, kept for the next run (default out/payload)
 
 What our commits changed since --base is built here, everything else is the release's, byte for byte:
 
-  kernel     the released archive. A change under patches/k27* needs Apple's Kernel Debug Kit and ld-classic, which are not in Xcode:
-             it is named at the end and is NOT in the kernel.
+  kernel     the one of --kernel, which needs Apple's Kernel Debug Kit and ld-classic (docs/ci.md). Without it the released archive: a
+             change under patches/ is then named at the end and is NOT in the kernel.
   kexts      the drivers a changed source reaches. Each is first built from --base too and must give the released objects: what then
              differs is our commits and nothing of this Mac.
   userland   tooling/userland/stage.py --live, with the release's files where neither the recipe nor its inputs changed
@@ -262,6 +263,24 @@ def changed_kexts(tree, base):
             if path.name in own or names & set(re.findall(r'/([\w.-]+\.(?:c|cpp|S))\b', text))}
 
 
+def own_kernel(path, output):
+    """Put the kernel PATH and its build record into OUTPUT, if it is made from the patches of this work tree."""
+    record = next((parent / Path(prebuilt.RECORD).name for parent in path.parents if (parent / Path(prebuilt.RECORD).name).is_file()), None)
+    if record is None:
+        raise ValueError(f'{path}: no {Path(prebuilt.RECORD).name} above it')
+    built = json.loads(record.read_text())
+    if built['kernel']['sha256'] != sha(path):
+        raise ValueError(f'{path} is not the kernel of {record}')
+    patches = {row['path']: row['sha256'] for row in built['config']['source']['patches']}
+    plan = subprocess.check_output(['bash', REPO / 'tooling/kernel/daily-kernel.sh', '--dry-run'], text=True,
+                                   env=dict(os.environ, K27_BUILD_ROOT=str(record.parent.parent)))
+    if differ := sorted(set(patches.items()) ^ {(row['path'], row['sha256']) for row in json.loads(plan)['patches']}):
+        raise ValueError(f'the kernel was built from other patches: {", ".join(sorted({name for name, _ in differ}))}')
+    neutral = runpy.run_path(str(REPO / 'tooling/release/pack-maint-release.py'))['neutral']
+    (output / prebuilt.KERNEL).write_bytes(neutral(path.read_bytes()))
+    (output / prebuilt.RECORD).write_bytes(neutral(record.read_bytes()))
+
+
 def objects(tree, name):
     place = tree / 'out/native-kexts' / name
     return [place / Path(path).name for path in json.loads((place / 'objects.json').read_text())]
@@ -382,6 +401,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--release', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--kernel', type=Path)
     parser.add_argument('--work', type=Path, default=REPO / 'out/payload')
     parser.add_argument('--base', default=BASE)
     parser.add_argument('--jobs', type=int, default=4)
@@ -402,6 +422,8 @@ def main():
     output = work / 'output'
     shutil.rmtree(output, ignore_errors=True)
     shutil.copytree(release, output)
+    if args.kernel:
+        own_kernel(args.kernel.resolve(), output)
     neutral = runpy.run_path(str(REPO / 'tooling/release/pack-maint-release.py'))['neutral']
     kexts(base_tree, args.base, release, output, environment, collection, work, args.jobs, neutral)
     live = userland(base_tree, release, work, environment)
@@ -427,13 +449,16 @@ def main():
     say('  ' + fit.stdout.strip().splitlines()[-1])
 
     fresh(dist)
-    shutil.copyfile(source / prebuilt.ARCHIVE_NAMES['kernel'], dist / prebuilt.ARCHIVE_NAMES['kernel'])
+    if args.kernel:
+        prebuilt.pack(output, dist, revision, ('kernel',))
+    else:
+        shutil.copyfile(source / prebuilt.ARCHIVE_NAMES['kernel'], dist / prebuilt.ARCHIVE_NAMES['kernel'])
     prebuilt.pack(output, dist, revision, ('kexts', 'userland', 'setup'))
     prebuilt.seal(dist, revision)
     prebuilt.verify_clean_prebuilt(dist, installer=False)
     lines = compared(members(source), members(dist))
     lines += [f'NOT IN THE KERNEL, which is the released one\t{path}'
-              for path in git('diff', '--name-only', args.base, 'HEAD', '--', 'patches').splitlines() if path.endswith('.patch')]
+              for path in git('diff', '--name-only', args.base, 'HEAD', '--', 'patches').splitlines() if path.endswith('.patch') and not args.kernel]
     (dist / 'members.txt').write_text('\n'.join(lines) + '\n')
     say('\n'.join(lines))
     say((dist / prebuilt.SUMS_NAME).read_text().rstrip())

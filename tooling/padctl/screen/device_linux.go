@@ -35,6 +35,7 @@ const (
 
 // framebuffer shows a picture of the panel. One that stands upright gets it turned, as the panel is built in.
 type framebuffer struct {
+	file              *os.File // stays open as long as the picture is there
 	mem               []byte
 	w, h, line, depth int
 	turn              int // quarters
@@ -57,7 +58,7 @@ func openFramebuffer() (*framebuffer, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), blank, 0) // on; many have no such switch
-	fb := &framebuffer{w: int(screen[0]), h: int(screen[1]), depth: int(screen[6]), red: uint(screen[8]), blue: uint(screen[14]),
+	fb := &framebuffer{file: f, w: int(screen[0]), h: int(screen[1]), depth: int(screen[6]), red: uint(screen[8]), blue: uint(screen[14]),
 		line: int(binary.LittleEndian.Uint32(fixed[fixedLine:]))}
 	if fb.depth != 32 && fb.depth != 16 || fb.line < fb.w*fb.depth/8 {
 		return nil, fmt.Errorf("%s: %d × %d with %d bits is not supported", path, fb.w, fb.h, fb.depth)
@@ -70,8 +71,13 @@ func openFramebuffer() (*framebuffer, error) {
 		fmt.Sscan(s, &degrees)
 		fb.turn = degrees / 90 & 3
 	}
-	fb.mem, err = syscall.Mmap(int(f.Fd()), 0, fb.line*fb.h, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
-	return fb, err
+	shown := int(screen[5]) * fb.line // the picture may start further down in the memory
+	mem, err := syscall.Mmap(int(f.Fd()), 0, shown+fb.line*fb.h, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	fb.mem = mem[shown:]
+	return fb, nil
 }
 
 // place is where the pixel X, Y of the picture is on the framebuffer.

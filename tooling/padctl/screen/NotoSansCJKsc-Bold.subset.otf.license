@@ -1,0 +1,6 @@
+SPDX-License-Identifier: OFL-1.1
+SPDX-FileCopyrightText: 2014-2021 Adobe (http://www.adobe.com/)
+Origin: https://github.com/notofonts/noto-cjk 523d033d6cb47f4a80c58a35753646f5c3608a78, Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf,
+ SHA-256 b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a. Its licence is NotoSansCJK-LICENSE beside this file.
+Changed: cut down to the characters of the installer's own texts, with fontTools 4.60.1:
+ pyftsubset NotoSansCJKsc-Bold.otf --text-file=TEXTS --layout-features= --no-hinting --desubroutinize --name-IDs=* --notdef-outline

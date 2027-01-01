@@ -5,10 +5,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/font/sfnt"
 )
 
 const samples = "../../installer/ui/samples.jsonl"
@@ -263,5 +269,33 @@ func TestKeyboard(t *testing.T) {
 	}
 	if want := "text:a text:A text:@ text:A text:2 down:enter up:enter down:backspace down:tab "; got != want {
 		t.Errorf("%s\n%s", got, want)
+	}
+}
+
+// A text of the program's own that the bold face lacks a character of would change its weight in the middle.
+func TestBoldHasOurTexts(t *testing.T) {
+	face, err := sfnt.Parse(bold)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, _ := filepath.Glob("*.go")
+	for _, name := range sources {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			if text, ok := n.(*ast.BasicLit); ok && text.Kind != token.INT {
+				for _, r := range text.Value {
+					if index, err := face.GlyphIndex(nil, r); r > ' ' && (err != nil || index == 0) {
+						t.Errorf("%s: no %q in %s", name, r, text.Value)
+					}
+				}
+			}
+			return true
+		})
 	}
 }

@@ -8,8 +8,12 @@ slot = "a"          # the slot macOS starts from
 unit = "pad1"       # this tablet's name in an update package; another tablet refuses it
 
 [install]
-bundle = "private/install"   # installer.img, PREBUILT-SHA256SUMS and cache/, as a release's package for a computer has them
+bundle = "private/bundle"    # what goes onto the tablet: "padctl build" makes it
 backup = "private/backup"    # the tablet's partition tables and its own boot images, copied before an installation
+
+[build]
+released = "private/install"   # the release it starts from: installer.img, PREBUILT-SHA256SUMS and cache/, as its package for a computer has them
+payload = "private/payload"    # the drivers and programs built from this repository: payload/build makes them
 
 [update]
 key = "private/update/signing-key.pem"     # only on this Mac; its public half (.pub) goes onto the tablet

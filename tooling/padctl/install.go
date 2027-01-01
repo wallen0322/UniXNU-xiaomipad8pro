@@ -37,11 +37,6 @@ func install(c *config.Config, o options) error {
 	if err != nil {
 		return err
 	}
-	starter, err := ours(c, installer)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(starter)
 	fmt.Printf("安装文件完整：%d 个\n", len(files))
 	t, err := programs.Find(o.serial)
 	if err != nil {
@@ -84,7 +79,7 @@ func install(c *config.Config, o options) error {
 		return err
 	}
 	if writes {
-		if err := t.Flash(partition, starter); err != nil {
+		if err := t.Flash(partition, installer.Path); err != nil {
 			return fmt.Errorf("%w（启动槽位没换，平板照常进安卓）", err)
 		}
 		if err := t.Activate(slot); err != nil {
@@ -92,45 +87,16 @@ func install(c *config.Config, o options) error {
 		}
 		err = t.Restart()
 	} else {
-		err = t.Boot(starter)
+		err = t.Boot(installer.Path)
 	}
 	if err != nil {
 		return err
 	}
 	fmt.Println("安装器正在启动，先别拔线")
 	if err := hand(c, files, o.port); err != nil {
-		return fmt.Errorf("%w\n平板已进安装界面：运行 padctl push 重来，或拔线让它用 Wi-Fi 下载\n没进安装界面：等它自己退回安卓", err)
+		return fmt.Errorf("%w\n平板已进安装界面：别拔线，运行 padctl push 重来\n没进安装界面：等它自己退回安卓", err)
 	}
 	return nil
-}
-
-// ours writes the released installer with this repository's changes to a temporary file.
-func ours(c *config.Config, released *image.Image) (string, error) {
-	const code = "opt/piano/src/tooling/installer/"
-	var files []image.File
-	for _, f := range []struct {
-		from, to string
-		mode     uint32
-	}{{"init", "init", 0o755}, {"boot_slot.py", code + "boot_slot.py", 0o644}, {"menu_config.py", code + "menu_config.py", 0o644}} {
-		data, err := os.ReadFile(filepath.Join(c.Install.Source, f.from))
-		if err != nil {
-			return "", fmt.Errorf("没找到安装器的源文件：%w", err)
-		}
-		files = append(files, image.File{Name: f.to, Mode: f.mode, Data: data})
-	}
-	data, err := os.ReadFile(released.Path)
-	if err != nil {
-		return "", err
-	}
-	if data, err = image.Patch(data, files); err != nil {
-		return "", err
-	}
-	out, err := os.CreateTemp("", "padctl-*.img")
-	if err != nil {
-		return "", err
-	}
-	_, err = out.Write(data)
-	return out.Name(), errors.Join(err, out.Close())
 }
 
 func checkAndroid(t *tablet.Tablet, product string) error {

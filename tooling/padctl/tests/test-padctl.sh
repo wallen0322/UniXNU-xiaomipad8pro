@@ -7,15 +7,16 @@ command -v go >/dev/null || { echo 'SKIP: no Go toolchain'; exit 0; }
 W=$(mktemp -d)
 trap 'chmod -R u+w "$W"; rm -rf "$W"' EXIT
 export GOCACHE=$W/cache GOPATH=$W/go GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off CGO_ENABLED=0
-[ -z "$(gofmt -l ./*.go internal)" ] || { echo 'FAIL: gofmt'; exit 1; }
+[ -z "$(gofmt -l ./*.go internal screen)" ] || { echo 'FAIL: gofmt'; exit 1; }
 go vet ./...
 go test ./...
 go build -trimpath -o "$W/padctl" .
-GOOS=linux GOARCH=arm64 go build -trimpath -o "$W/padctl-tablet" .   # the maintenance system on the tablet
+GOOS=linux GOARCH=arm64 go vet . ./screen
+GOOS=linux GOARCH=arm64 go build -trimpath -o "$W/screen" ./screen   # what shows on the tablet
 
 mkdir "$W/mac" "$W/mac/store" "$W/mac/store/blobs"
 ln -s "$PWD/../installer" "$W/installer"
-sed -e 's|private/update/signing-key.pem|key.pem|' -e 's|private/update/store|store|' -e 's|private/install|install|' -e 's|private/backup|backup|' padctl.toml > "$W/mac/padctl.toml"
+sed -e 's|private/update/signing-key.pem|key.pem|' -e 's|private/update/store|store|' -e 's|private/bundle|install|' -e 's|private/install|released|' -e 's|private/payload|payload|' -e 's|private/backup|backup|' padctl.toml > "$W/mac/padctl.toml"
 python3 - "$W/mac" <<'PY'
 import hashlib, json, sys
 from pathlib import Path
@@ -44,6 +45,7 @@ refuses '参数个数' package export
 pad package release out >/dev/null
 [ "$(ls "$W/mac/out" | wc -l)" -eq 6 ]
 refuses '[release]' update check
+refuses '没找到安装镜像' build
 
 # An installation from Android to the end against a stand-in tablet, whose installer runs the real server script.
 python3 tests/stand-in-tablet.py "$W" "$PWD/../installer/server" &
@@ -72,7 +74,7 @@ printf '%s\n' 'flash boot_b IMAGE' 'set_active b' 'reboot' | diff "$W/did" - || 
 python3 ../build/support/avbtool.py info_image --image "$W/flashed" | grep -q 'Partition Name:  *boot$'
 cp "$W/flashed" "$W/boot.img"   # the name avbtool looks for
 python3 ../build/support/avbtool.py verify_image --image "$W/boot.img" >/dev/null
-grep -qaF 'boot_slot.py home' "$W/flashed"
+cmp "$W/mac/install/installer.img" "$W/flashed"   # the one that stays on the tablet is the one that runs
 cmp "$W/mac/install/installer.img" "$W/run/piano/cache/installer.img"
 cmp "$W/mac/install/cache/kernel.tar.zst" "$W/run/piano/cache/kernel.tar.zst"
 (cd "$W"/mac/backup/2* && shasum -a 256 -c SHA256SUMS >/dev/null && [ "$(wc -l < SHA256SUMS)" -eq 5 ])

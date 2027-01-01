@@ -20,15 +20,17 @@ func TestShippedFile(t *testing.T) {
 }
 
 func TestMistakesAreNamed(t *testing.T) {
-	good := "[tablet]\nproduct='piano'\nslot='a'\nunit='pad1'\n[install]\nbundle='b'\nbackup='c'\n[update]\nkey='k.pem'\nstore='/s'\n"
+	good := "[tablet]\nproduct='piano'\nslot='a'\nunit='pad1'\n[install]\nbundle='b'\nbackup='c'\n[build]\nreleased='r'\npayload='p'\n[update]\nkey='k.pem'\nstore='/s'\n"
 	for _, c := range []struct{ from, to, says string }{
 		{"", "", ""},
 		{"slot=", "slott=", "tablet.slott"},
 		{"slot='a'", "slot='c'", "a 或 b"},
 		{"unit='pad1'", "unit='../x'", "tablet.unit"},
 		{"product='piano'", "", "tablet.product"},
-		{"store='/s'", "", "update.store"},
-		{"bundle='b'", "", "install.bundle"},
+		{"store='/s'", "", "缺 install、build 或 update"},
+		{"bundle='b'", "", "缺 install、build 或 update"},
+		{"payload='p'", "", "缺 install、build 或 update"},
+		{"bundle='b'", "bundle='r'", "不能是同一个文件夹"},
 		{"store='/s'", "store='/s'\n[release]\nrepo='https://github.com/a/b'", "release.repo"},
 		{"[update]", "[update", "读不了"},
 	} {

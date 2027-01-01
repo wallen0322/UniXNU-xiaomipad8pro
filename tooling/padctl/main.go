@@ -18,6 +18,9 @@ import (
 
 const usage = `padctl：你自己的平板 macOS 安装和更新工具
 
+做安装包
+  padctl build                        把自己的界面、驱动和程序做成安装包
+
 装系统
   padctl status                       看平板现在是什么状态（只读）
   padctl install                      启动安装器，备份原系统的启动部分，传安装文件
@@ -109,6 +112,11 @@ func run(args []string) error {
 	}
 	store := pack.Store(c.Update.Store)
 	switch command {
+	case "build":
+		if err := wants(0, 0); err != nil {
+			return err
+		}
+		return build(c)
 	case "status", "install", "push", "back":
 		if err := wants(0, 0); err != nil {
 			return err

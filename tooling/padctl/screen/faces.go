@@ -3,9 +3,9 @@
 package main
 
 import (
+	_ "embed"
 	"image"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"golang.org/x/image/font"
@@ -14,11 +14,13 @@ import (
 	"golang.org/x/image/vector"
 )
 
-// The two weights of the face, files that lie beside the program.
-const (
-	regularFile = "NotoSansCJKsc-Regular.otf"
-	boldFile    = "NotoSansCJKsc-Bold.otf"
-)
+// regularFile is the face, beside the program. It has every character a network's name may have.
+const regularFile = "NotoSansCJKsc-Regular.otf"
+
+// bold is the heavier one, with the characters of the installer's own texts. Any other is written in the first.
+//
+//go:embed NotoSansCJKsc-Bold.subset.otf
+var bold []byte
 
 // style is how words look: their size in units, the height of a line as a part of it, the weight and the colour.
 type style struct {
@@ -50,22 +52,25 @@ type faces struct {
 	buf   sfnt.Buffer
 }
 
-// openFaces reads the face at PATH and the bold one beside it; without that one, everything is in the first.
+// openFaces reads the face at PATH.
 func openFaces(path string) (*faces, error) {
 	f := &faces{drawn: map[glyphKey]*glyph{}}
-	for i, name := range []string{path, filepath.Join(filepath.Dir(path), boldFile)} {
-		data, err := os.ReadFile(name)
-		if err == nil {
-			f.face[i], err = sfnt.Parse(data)
-		}
-		if err != nil && i == 0 {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	for i, data := range [][]byte{data, bold} {
+		if f.face[i], err = sfnt.Parse(data); err != nil {
 			return nil, err
 		}
 	}
-	if f.face[1] == nil {
-		f.face[1] = f.face[0]
-	}
 	return f, nil
+}
+
+// heavy says whether the bold face has R.
+func (f *faces) heavy(r rune) bool {
+	index, err := f.face[1].GlyphIndex(&f.buf, r)
+	return err == nil && index != 0
 }
 
 func (f *faces) glyph(s style, r rune) *glyph {
@@ -76,7 +81,7 @@ func (f *faces) glyph(s style, r rune) *glyph {
 	g := &glyph{}
 	f.drawn[key] = g
 	face := f.face[0]
-	if s.bold {
+	if s.bold && f.heavy(r) {
 		face = f.face[1]
 	}
 	em := fixed.I(s.size * unit)

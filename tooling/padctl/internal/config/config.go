@@ -18,6 +18,7 @@ type Config struct {
 	Tablet  Tablet  `toml:"tablet"`
 	Install Install `toml:"install"`
 	Update  Update  `toml:"update"`
+	Build   Build   `toml:"build"`
 	Release Release `toml:"release"`
 }
 
@@ -31,6 +32,11 @@ type Install struct {
 	Bundle string `toml:"bundle"`
 	Backup string `toml:"backup"`
 	Source string `toml:"-"` // tooling/installer beside the configuration: what the installer on the tablet is made of
+}
+
+type Build struct {
+	Released string `toml:"released"`
+	Payload  string `toml:"payload"`
 }
 
 type Release struct {
@@ -66,8 +72,8 @@ func Load(path string) (*Config, error) {
 	if c.Tablet.Slot != "a" && c.Tablet.Slot != "b" {
 		return nil, fmt.Errorf("配置文件 %s 的 tablet.slot 只能是 a 或 b", path)
 	}
-	if c.Update.Key == "" || c.Update.Store == "" || c.Install.Bundle == "" || c.Install.Backup == "" {
-		return nil, fmt.Errorf("配置文件 %s 缺 install.bundle、install.backup、update.key 或 update.store", path)
+	if c.Update.Key == "" || c.Update.Store == "" || c.Install.Bundle == "" || c.Install.Backup == "" || c.Build.Released == "" || c.Build.Payload == "" {
+		return nil, fmt.Errorf("配置文件 %s 缺 install、build 或 update 里的某一项", path)
 	}
 	if c.Release.Repo != "" && !repo.MatchString(c.Release.Repo) {
 		return nil, fmt.Errorf("配置文件 %s 的 release.repo 应该是 用户名/仓库名", path)
@@ -76,12 +82,17 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range []*string{&c.Install.Bundle, &c.Install.Backup, &c.Update.Key, &c.Update.Store} {
+	for _, p := range []*string{&c.Install.Bundle, &c.Install.Backup, &c.Build.Released, &c.Build.Payload, &c.Update.Key, &c.Update.Store} {
 		if !filepath.IsAbs(*p) {
 			*p = filepath.Join(base, *p)
 		}
 	}
-	c.Install.Source = filepath.Join(filepath.Dir(path), "../installer")
+	if c.Install.Bundle == c.Build.Released { // build replaces the one and starts from the other
+		return nil, fmt.Errorf("配置文件 %s 的 install.bundle 和 build.released 不能是同一个文件夹", path)
+	}
+	if c.Install.Source, err = filepath.Abs(filepath.Join(filepath.Dir(path), "../installer")); err != nil {
+		return nil, err
+	}
 	return &c, nil
 }
 

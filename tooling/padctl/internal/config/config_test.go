@@ -24,7 +24,10 @@ func TestMistakesAreNamed(t *testing.T) {
 	for _, c := range []struct{ from, to, says string }{
 		{"", "", ""},
 		{"slot=", "slott=", "tablet.slott"},
-		{"slot='a'", "slot='c'", "a 或 b"},
+		{"slot='a'", "slot='b'", "只能是 a"},
+		{"slot='a'", "slot='c'", "只能是 a"},
+		{"slot='a'", "slot='A'", "只能是 a"},
+		{"slot='a'\n", "", "只能是 a"},
 		{"unit='pad1'", "unit='../x'", "tablet.unit"},
 		{"product='piano'", "", "tablet.product"},
 		{"store='/s'", "", "缺 install、build 或 update"},
@@ -46,5 +49,16 @@ func TestMistakesAreNamed(t *testing.T) {
 		} else if err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%q: %v", c.to, err)
 		}
+	}
+}
+
+// The installer on the tablet has its slot written into it. Both sides must mean the same one.
+func TestSlotOfTheInstaller(t *testing.T) {
+	board, err := os.ReadFile("../../../installer/board.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(board), "\nSLOT = '"+Home+"'") {
+		t.Errorf("tooling/installer/board.py has another SLOT than %q", Home)
 	}
 }

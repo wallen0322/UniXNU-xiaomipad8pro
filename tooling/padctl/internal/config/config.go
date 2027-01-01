@@ -14,6 +14,10 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
+// Home is the slot Android and macOS start from, and Target the one whose boot partition the installer may start from. The installer on the
+// tablet writes to boot_a whatever a computer wants (tooling/installer/board.py SLOT), so no configuration may say anything else.
+const Home, Target = "a", "b"
+
 type Config struct {
 	Tablet  Tablet  `toml:"tablet"`
 	Install Install `toml:"install"`
@@ -69,8 +73,8 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("配置文件 %s 的 %s 没填或有特殊字符", path, field.key)
 		}
 	}
-	if c.Tablet.Slot != "a" && c.Tablet.Slot != "b" {
-		return nil, fmt.Errorf("配置文件 %s 的 tablet.slot 只能是 a 或 b", path)
+	if c.Tablet.Slot != Home {
+		return nil, fmt.Errorf("配置文件 %s 的 tablet.slot 只能是 %s：平板上的安装器只会把系统装进 %[2]s 槽", path, Home)
 	}
 	if c.Update.Key == "" || c.Update.Store == "" || c.Install.Bundle == "" || c.Install.Backup == "" || c.Build.Released == "" || c.Build.Payload == "" {
 		return nil, fmt.Errorf("配置文件 %s 缺 install、build 或 update 里的某一项", path)

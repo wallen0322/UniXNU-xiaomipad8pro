@@ -4,7 +4,7 @@
 
 [tablet]
 product = "piano"   # what fastboot must answer; any other device is refused
-slot = "a"          # the slot macOS starts from
+slot = "a"          # the slot Android and macOS start from; the installer on the tablet knows no other, so nothing else is accepted
 unit = "pad1"       # this tablet's name in an update package; another tablet refuses it
 
 [install]

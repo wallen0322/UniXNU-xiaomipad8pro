@@ -14,6 +14,7 @@ import shutil
 import stat
 import subprocess
 
+import board
 from layout import Refusal, note
 
 ABL_CMDLINE = '/run/piano/abl-cmdline'   # init keeps it: this kernel's own, or the copy the boot menu puts in the device tree
@@ -21,6 +22,33 @@ ESP_RO = '/run/piano/esp-ro'
 ESP_SERIAL_RELS = ('EFI/UniXNU/Installer/backup/backup.json', 'EFI/UniXNU/Installer/state.json')
 CHUNK = 4 << 20
 BLKFLSBUF = 0x1261
+# While this file exists, the partition table of the boot partitions is damaged: nothing may restart the tablet or install. It says why.
+HOLD = '/run/installer-hold'
+# Byte 6 of a boot partition's GPT attributes: priority, active, retries left, successful, unbootable (boot_slot.py).
+ACTIVE, TRIES, SUCCESSFUL, UNBOOTABLE = 0x04, 0x38, 0x40, 0x80
+
+
+def no_hold(shell):
+    """Stop where a restart or a write would follow while HOLD is there."""
+    hold = shell.path(HOLD)
+    if hold.exists():
+        raise Refusal(hold.read_text().strip() or HOLD, 'hold')
+
+
+def starts(marks):
+    """The slot the bootloader starts next, for the slot bytes MARKS {'a': byte, 'b': byte}, or None when that is not certain.
+
+    As ABL decides (edk2 QcomModulePkg, FindBootableSlot and HandleActiveSlotUnbootable; read in the loader of Xiaomi's packages
+    OS4.0.5.0.XPYCNXM and OS4.0.6.0.XPYCNXM): the one active slot, unless it is unbootable or has neither a success nor a try left. Then the
+    other one, if that has started successfully: ABL changes to it by itself and restarts. Priorities decide nothing here."""
+    active = [slot for slot, mark in marks.items() if mark & ACTIVE]
+    if len(active) != 1:
+        return None
+    slot, = active
+    if not marks[slot] & UNBOOTABLE and marks[slot] & (SUCCESSFUL | TRIES):
+        return slot
+    other = 'ba'['ab'.index(slot)]
+    return other if marks[other] & (SUCCESSFUL | UNBOOTABLE) == SUCCESSFUL else None
 
 
 def quote(value):
@@ -177,25 +205,31 @@ class LocalFastboot:
                 return format(int(raw, 0), '08x')
         raise RuntimeError('Missing fastboot variable serialno')
 
-    def table_slots(self):
-        """The slots whose boot partition has the A/B active attribute (bit 50) in its GPT entry."""
-        active = []
+    def marks(self):
+        """The slot byte of each slot's boot partition in the GPT: {'a': byte, 'b': byte}."""
+        found = {}
         for slot in ('a', 'b'):
             uevent = self.sysfs('boot_' + slot).joinpath('uevent').read_text()
             node = re.search(r'^DEVNAME=(\S+)$', uevent, re.M)[1]
             number = re.search(r'^PARTN=(\d+)$', uevent, re.M)[1]
             info = self.shell.run(f'sgdisk -i {number} /dev/{re.sub(r"[0-9]+$", "", node)}')
             flags = re.search(r'Attribute flags: ([0-9A-Fa-f]{16})', info)
-            if flags and int(flags[1], 16) >> 50 & 1:
-                active.append(slot)
-        return active
+            if not flags:
+                raise ValueError(f'sgdisk does not show the attributes of boot_{slot}')
+            found[slot] = int(flags[1], 16) >> 48 & 0xFF
+        return found
+
+    def table_slots(self):
+        """The slots whose boot partition has the A/B active attribute (bit 50) in its GPT entry."""
+        return [slot for slot, mark in self.marks().items() if mark & ACTIVE]
 
     def active_slot(self):
-        """The one active slot of the table: the one ABL boots. The bootloader's arguments do not say it when the boot menu started this
-        environment."""
-        active = self.table_slots()
+        """The one active slot of the table: the one ABL boots; or board.SLOT when ABL goes back to it at the next start (starts()), as after
+        boot_slot.leave(). The bootloader's arguments do not say it when the boot menu started this environment."""
+        marks = self.marks()
+        active = [slot for slot, mark in marks.items() if mark & ACTIVE]
         if len(active) == 1:
-            return active[0]
+            return board.SLOT if starts(marks) == board.SLOT else active[0]
         # The table does not say it, or says both: the slot the bootloader started from, where it told the kernel.
         cmdline = self.shell.path(ABL_CMDLINE)
         started = cmdline_words(cmdline.read_text()).get('androidboot.slot_suffix', '') if cmdline.is_file() else ''

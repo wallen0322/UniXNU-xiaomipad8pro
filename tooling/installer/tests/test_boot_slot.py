@@ -19,7 +19,9 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import boot_slot  # noqa: E402
-from boot_slot import Damaged, make_active, mark  # noqa: E402
+import board  # noqa: E402
+from boot_slot import Damaged, leave, mark  # noqa: E402
+import local  # noqa: E402
 from local import LocalSerial  # noqa: E402
 
 SECTOR = 4096
@@ -284,50 +286,117 @@ class Mark(unittest.TestCase):
                     self.assertLessEqual(tables, whole, (fault, cut_at))
 
 
-# Slot B just set active by fastboot, slot A with a system that started; and what make_active('a') makes of it.
+# Slot B just set active by fastboot, slot A with a system that started; and what leave('b') makes of it.
 IN_B = entries(flags={BOOT_A: 0x0073 << 48 | 1, BOOT_B: 0xA53F << 48 | 4})
-BACK_IN_A = image(entries(flags={BOOT_A: 0x007F << 48 | 1, BOOT_B: 0xA53A << 48 | 4}))
+LEFT_B = image(entries(flags={BOOT_A: 0x0073 << 48 | 1, BOOT_B: 0xA5BF << 48 | 4}))
 
 
-class MakeActive(unittest.TestCase):
-    def test_only_the_two_slot_bytes_and_the_four_crcs_change(self):
+class Abl:
+    """Which slot ABL starts from a disk, and what it changes on the way: FindBootableSlot, ValidateSlotGuids, HandleActiveSlotUnbootable and
+    SetActiveSlot of the loader in Xiaomi's packages OS4.0.5.0.XPYCNXM and OS4.0.6.0.XPYCNXM. FIRMWARE is the slot whose partition types and boot
+    LUN are in force, that is the one all firmware came from."""
+
+    def __init__(self, sectors, firmware):
+        table = complete(sectors, 1) or complete(sectors, LAST)
+        self.marks = {slot: table[(number - 1) * ENTRY_SIZE + 48 + 6] for slot, number in (('a', BOOT_A), ('b', BOOT_B))}
+        self.firmware, self.restarts = firmware, 0
+
+    def start(self):
+        """The slot the system starts from, or 'fastboot'."""
+        active = [slot for slot, mark in self.marks.items() if mark & 0x04]
+        if len(active) != 1:
+            return 'fastboot'
+        slot, = active
+        mark, other = self.marks[slot], 'ba'['ab'.index(slot)]
+        if mark & 0x80 or not mark & 0x78:   # unbootable, or no success and no tries
+            self.marks[slot] |= 0x80
+            if self.marks[other] & 0xC0 != 0x40:
+                return 'fastboot'
+            self.marks[other] = self.marks[other] & ~0x80 | 0x3F
+            self.marks[slot] = self.marks[slot] & ~0x07 | 0x02
+            self.firmware = other   # the types of all pairs, and the boot LUN
+            self.restarts += 1
+            return self.start()
+        if not mark & 0x40:
+            self.marks[slot] -= 0x08
+        return slot if slot == self.firmware else 'fastboot'   # "Boot lun: %x and BootableSlot: %s do not match"
+
+
+class Leave(unittest.TestCase):
+    """The way back from slot B, whose firmware started the installer."""
+
+    def test_only_the_slot_byte_of_b_and_the_four_crcs_change(self):
         disk = FakeDisk(image(IN_B))
-        self.assertTrue(make_active(disk, 'a'))
-        self.assertEqual(disk.stored, BACK_IN_A)
+        self.assertTrue(leave(disk, 'b'))
+        self.assertEqual(disk.stored, LEFT_B)
         disk.written.clear()
-        self.assertFalse(make_active(disk, 'a'))
+        self.assertFalse(leave(disk, 'b'))
         self.assertEqual(disk.written, [])
 
-    def test_a_slot_that_never_started_is_not_made_active(self):
+    def test_the_bootloader_goes_back_and_with_the_bits_alone_it_would_not(self):
+        abl = Abl(LEFT_B, 'b')
+        self.assertEqual((abl.start(), abl.firmware, abl.restarts), ('a', 'a', 1))
+        self.assertEqual((abl.start(), abl.restarts), ('a', 1))
+        # What this program did before: slot A active by its bit, with slot B's firmware still in force.
+        self.assertEqual(Abl(image(entries(flags={BOOT_A: 0x007F << 48, BOOT_B: 0x003A << 48})), 'b').start(), 'fastboot')
+        # An installer that never gets as far as leave(): slot B's tries run out.
+        abl = Abl(image(IN_B), 'b')
+        self.assertEqual([abl.start() for _ in range(9)], ['b'] * 7 + ['a'] * 2)
+
+    def test_it_is_not_left_for_a_slot_the_bootloader_would_not_start(self):
         for a in (0x0033, 0x00F3, 0x0000):   # no mark of success; marked unbootable too; nothing
             disk = FakeDisk(image(entries(flags={BOOT_A: a << 48, BOOT_B: 0x003F << 48})))
             with self.assertRaisesRegex(ValueError, 'slot a is not marked as started successfully'):
-                make_active(disk, 'a')
+                leave(disk, 'b')
             self.assertEqual(disk.written, [])
-        with self.assertRaisesRegex(ValueError, 'slot b is not marked'):
-            make_active(FakeDisk(image(IN_B)), 'b')
+        for table in (entries(), NEITHER, BOTH):
+            disk = FakeDisk(image(table))
+            with self.assertRaisesRegex(ValueError, 'slot b is not the one active slot'):
+                leave(disk, 'b')
+            self.assertEqual(disk.written, [])
 
     def test_copies_that_differ_are_not_written(self):
         disk = FakeDisk(image(IN_B, backup=entries()))
         with self.assertRaisesRegex(ValueError, 'differ'):
-            make_active(disk, 'a')
+            leave(disk, 'b')
         self.assertEqual(disk.written, [])
 
-    def test_a_power_cut_or_a_bad_write_leaves_a_complete_table(self):
-        whole = {complete(image(IN_B), 1), complete(BACK_IN_A, 1)}
+    def test_a_power_cut_or_a_bad_write_leaves_a_table_that_starts(self):
+        whole = {complete(image(IN_B), 1), complete(LEFT_B, 1)}
         for fault in [{}] + [{kind: {lba: times}} for kind in ('lose', 'spoil') for lba in
                              (BACKUP_ENTRIES, BACKUP_ENTRIES + 1, LAST, ENTRIES, ENTRIES + 1, 1) for times in (1, 99)]:
             uncut = FakeDisk(image(IN_B), **fault)
             with contextlib.suppress(ValueError, Damaged):
-                make_active(uncut, 'a')
+                leave(uncut, 'b')
             for cut_at in range(uncut.operations):
                 disk = FakeDisk(image(IN_B), cut_at=cut_at, **fault)
                 with self.assertRaises(PowerCut):
-                    make_active(disk, 'a')
+                    leave(disk, 'b')
                 for left in disk.after_cut():
                     tables = {complete(left, lba) for lba in COPIES} - {None}
                     self.assertTrue(tables, (fault, cut_at))
                     self.assertLessEqual(tables, whole, (fault, cut_at))
+                    self.assertIn(Abl(left, 'b').start(), 'ab')   # the installer once more, or slot A; never fastboot
+
+    def test_the_rule_is_the_bootloaders(self):
+        """local.starts() against ABL for every pair of slot bytes that matters: what it names, ABL starts."""
+        values = [active | tries | success | bad for active in (0, 4) for tries in (0, 0x38) for success in (0, 0x40) for bad in (0, 0x80)]
+        for a, b in product(values, values):
+            marks, table = dict(a=a, b=b), image(entries(flags={BOOT_A: a << 48, BOOT_B: b << 48}))
+            active = [slot for slot in 'ab' if marks[slot] & 4]
+            started = Abl(table, active[0] if active else 'a').start()
+            self.assertEqual(local.starts(marks) or 'fastboot', started, marks)
+
+    def test_slot_a_is_marked_while_b_is_being_left(self):
+        """The end of an installation that was started from slot B: the bootloader still has to change the slot."""
+        disk = FakeDisk(LEFT_B)
+        self.assertEqual(run(disk), '')   # slot A keeps the success it had
+        self.assertEqual(disk.written, [])
+        abl = Abl(disk.stored, 'b')
+        self.assertEqual((abl.start(), abl.marks['a']), ('a', 0x7F))
+        for table in (IN_B, entries(flags={BOOT_A: 0x003A << 48 | 1, BOOT_B: 0x00BF << 48 | 4})):
+            with self.assertRaisesRegex(ValueError, 'slot B is the active one'):
+                run(FakeDisk(image(table)))
 
 
 class ScratchShell(LocalSerial):
@@ -393,47 +462,67 @@ class OnTheTablet(unittest.TestCase):
             boot_slot.main(self.shell, '/dev/sda18')
         return out.getvalue()
 
-    def activate(self, slot):
+    def home(self, held=b'ANDROID!' + bytes(56) + b'rdinit=/init piano.installer=1\0'):
+        boot_b = self.root / 'dev/disk/by-partlabel/boot_b'
+        boot_b.parent.mkdir(parents=True, exist_ok=True)
+        boot_b.write_bytes(held)
+        (self.root / 'run/piano').mkdir(exist_ok=True)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            boot_slot.activate(self.shell, slot)
+            boot_slot.go_home(self.shell)
         return out.getvalue()
 
-    def test_makes_a_slot_active_and_leaves_the_disk_closed_to_writes(self):
-        self.store(image(IN_B))
-        self.assertEqual(self.activate('a'), 'slot a is now the active one\n')
-        self.assertEqual(self.stored(), BACK_IN_A)
-        self.assertEqual(self.shell.commands, ['blockdev --getro /dev/sde', 'blockdev --setrw /dev/sde', 'blockdev --setro /dev/sde'])
-        self.assertEqual(self.activate('a'), 'slot a was already the active one\n')
+    def failed(self):
+        path = self.root / 'run/piano/home-failed'
+        return path.read_text() if path.exists() else None
 
-    def test_goes_home_only_when_the_other_slot_holds_the_installer(self):
-        boot_b = self.root / 'dev/disk/by-partlabel/boot_b'
-        boot_b.parent.mkdir(parents=True)
-        installer = b'ANDROID!' + bytes(56) + b'rdinit=/init piano.installer=1\0'
-        for table, held, after in ((IN_B, installer, BACK_IN_A), (IN_B, b'ANDROID!' + bytes(100), image(IN_B)), (IN_B, b'', image(IN_B)),
-                                   (entries(), installer, image())):
+    def test_tells_the_bootloader_and_leaves_the_disk_closed_to_writes(self):
+        self.store(image(IN_B))
+        self.assertEqual(self.home(), 'slot b is now marked as unbootable: the bootloader goes back to slot a\n')
+        self.assertEqual(self.stored(), LEFT_B)
+        self.assertEqual(self.shell.commands, ['blockdev --getro /dev/sde', 'blockdev --setrw /dev/sde', 'blockdev --setro /dev/sde'])
+        self.assertIn('was already', self.home())
+        self.assertIsNone(self.failed())
+        # Everything that asks for the active slot from now on means the one that starts next.
+        self.assertEqual(local.LocalFastboot(self.shell, '/dev/disk/internal').variable('current-slot'), 'a')
+
+    def test_nothing_is_written_unless_slot_b_started_the_installer(self):
+        for table, held in ((IN_B, b'ANDROID!' + bytes(100)), (IN_B, b''), (entries(), None)):
             self.store(image(table))
-            boot_b.write_bytes(held)
-            with contextlib.redirect_stdout(io.StringIO()):
-                boot_slot.go_home(self.shell)
-            self.assertEqual(self.stored(), after)
+            self.assertIn('the GPT was not written', self.home() if held is None else self.home(held))
+            self.assertEqual((self.stored(), self.failed()), (image(table), None))
+
+    def test_a_way_back_that_is_not_certain_is_written_down(self):
+        for table, why in ((entries(flags={BOOT_A: 0, BOOT_B: 0x003F << 48}), 'slot a is not marked as started successfully'),
+                           (BOTH, 'slot b is not the one active slot')):
+            self.store(image(table))
+            before = self.stored()
+            with self.assertRaisesRegex(SystemExit, why):
+                self.home()
+            self.assertEqual(self.stored(), before)
+            self.assertIn(why, self.failed())
+            self.assertEqual(self.shell.commands[-1], 'blockdev --setro /dev/sde')
+        self.store(image(IN_B, backup=entries()))
+        with self.assertRaisesRegex(SystemExit, 'differ'):
+            self.home()
+        self.store(image(IN_B))   # the next start
+        self.home()
+        self.assertIsNone(self.failed())
+
+    def test_a_copy_that_cannot_be_put_back_holds_everything(self):
+        self.store(image(IN_B))
+        with mock.patch.object(boot_slot, 'leave', side_effect=Damaged('one copy is broken')), self.assertRaises(SystemExit):
+            self.home()
+        self.assertIn('one copy is broken', (self.root / 'run/installer-hold').read_text())
+        with self.assertRaisesRegex(SystemExit, 'one copy is broken'):   # and nothing is tried again
+            self.home()
+        self.assertEqual(self.stored(), image(IN_B))
+        with self.assertRaisesRegex(local.Refusal, 'one copy is broken'):
+            local.no_hold(self.shell)
 
     def test_the_names_shared_with_the_installer_agree(self):
-        import board
         import tablet
-        self.assertEqual((boot_slot.SLOT_HOME, boot_slot.INSTALLER_MARK), (board.SLOT, tablet.INSTALLER_MARK))
-
-    def test_a_slot_that_cannot_be_made_active_is_a_failure(self):
-        self.store(image(entries(flags={BOOT_A: 0, BOOT_B: 0x003F << 48})))
-        before = self.stored()
-        with self.assertRaisesRegex(SystemExit, 'slot a was not made active: slot a is not marked'):
-            self.activate('a')
-        self.assertEqual(self.stored(), before)
-        self.assertEqual(self.shell.commands[-1], 'blockdev --setro /dev/sde')
-        with mock.patch.object(boot_slot, 'make_active', side_effect=Damaged('one copy is broken')), self.assertRaises(SystemExit):
-            self.activate('a')
-        with self.assertRaisesRegex(SystemExit, 'one copy is broken'):   # and nothing is tried again
-            self.activate('a')
+        self.assertEqual((board.SLOT, boot_slot.INSTALLER_MARK), ('a', tablet.INSTALLER_MARK))
 
     def test_marks_the_disk_and_keeps_its_sectors_on_the_esp(self):
         self.assertIn('marked as started successfully in both copies', self.main())

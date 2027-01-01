@@ -14,6 +14,17 @@ template=/System/Library/Templates/Data
 nl='
 '
 if [ -n "$build" ] && [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$build" ]; then
+    # Before any change: a boot that fails here comes again, and would mirror the template each time.
+    while IFS="$tab" read -r source target || [ -n "$source" ]; do
+        case "$source" in
+            /System/Library/AssetsV2|/pkg)
+                if [ "$target" != "${source#/}" ] || [ -L "$data/$target" ] ||
+                    { [ -e "$data/$target" ] && [ ! -d "$data/$target" ]; }; then
+                    printf 'piano-data-template: invalid Data target for %s\n' "$source" >&2
+                    exit 1
+                fi ;;
+        esac
+    done < /usr/share/firmlinks || exit 1
     apple= others=
     while IFS= read -r line; do
         path=${line##*"$tab"}
@@ -58,14 +69,6 @@ if [ -n "$build" ] && [ "$(/bin/cat "$stamp" 2>/dev/null)" != "$build" ]; then
     # Leave the previous stamp in place if a target cannot be created. The next
     # boot can retry without replacing assets downloaded by mobileassetd.
     while IFS="$tab" read -r source target || [ -n "$source" ]; do
-        case "$source" in
-            /System/Library/AssetsV2|/pkg)
-                if [ "$target" != "${source#/}" ] || [ -L "$data/$target" ] ||
-                    { [ -e "$data/$target" ] && [ ! -d "$data/$target" ]; }; then
-                    printf 'piano-data-template: invalid Data target for %s\n' "$source" >&2
-                    exit 1
-                fi ;;
-        esac
         [ -n "$target" ] || continue
         if [ ! -e "$data/$target" ]; then
             /bin/mkdir -p "$data/$target" || exit 1

@@ -469,8 +469,12 @@ class Files(unittest.TestCase):
         def boot():
             return subprocess.run(['sh', '-c', script], cwd=self.root, text=True, capture_output=True)
 
-        (self.root / 'rootless.conf').touch()
-        (self.root / 'template').mkdir()
+        # Only Apple's installers own this one: the template's replaces it.
+        (self.root / 'rootless.conf').write_text('\t./template/Library/Apple\n')
+        apple = self.root / 'data/Library/Apple'
+        for folder, name in ((self.root / 'template/Library/Apple', 'new'), (apple, 'old')):
+            folder.mkdir(parents=True)
+            (folder / name).touch()
         (self.root / 'firmlinks').write_bytes(b'/System/Library/AssetsV2\tSystem/Library/AssetsV2\n/pkg\tpkg')
         stamp = self.root / 'stamp'
         stamp.write_bytes(b'previous\n')
@@ -479,15 +483,32 @@ class Files(unittest.TestCase):
         download = assets / 'download'
         download.write_bytes(b'user asset')
         pkg = self.root / 'data/pkg'
+        elsewhere = self.root / 'elsewhere'
+        elsewhere.mkdir()
+
+        def refused(source):
+            result = boot()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f'invalid Data target for {source}', result.stderr)
+            self.assertEqual(result.stdout, '')
+            self.assertEqual(stamp.read_bytes(), b'previous\n')
+            self.assertEqual([f.name for f in apple.iterdir()], ['old'])   # every boot comes here again: nothing may change
+
         pkg.write_bytes(b'conflict')
-        result = boot()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('invalid Data target for /pkg', result.stderr)
-        self.assertEqual(stamp.read_bytes(), b'previous\n')
+        refused('/pkg')
         self.assertEqual(pkg.read_bytes(), b'conflict')
         pkg.unlink()
+        pkg.symlink_to(elsewhere)
+        refused('/pkg')
+        pkg.unlink()
+        kept = assets.rename(assets.with_name('kept'))
+        assets.symlink_to(kept)
+        refused('/System/Library/AssetsV2')
+        assets.unlink()
+        kept.rename(assets)
         result = boot()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([f.name for f in apple.iterdir()], ['new'])
         self.assertTrue(pkg.is_dir())
         self.assertEqual(stamp.read_bytes(), b'next\n')
         self.assertEqual(download.read_bytes(), b'user asset')

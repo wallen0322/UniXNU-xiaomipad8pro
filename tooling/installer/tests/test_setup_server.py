@@ -476,6 +476,34 @@ class Protocol(Case):
         self.assertEqual((error['screen'], reboots), ('error', []))
         self.assertIn('boot_a', error['detail'])
 
+    def test_a_damaged_boot_table_stops_every_way_to_install_or_restart(self):
+        actions = [dict(action=kind) for kind in ('reboot', 'poweroff', 'reboot_android', 'reboot_fastbootd')]
+        for action in [dict(action='retry'), *actions]:
+            with self.subTest(action['action']):
+                t, reboots = self.installed('android-macos'), []
+                misc = t.root / 'dev/disk/by-partlabel/misc'
+                misc.write_bytes(bytes(8192))
+                server, sent = self.server(t, reboot=reboots.append)
+                self.assertEqual(self.check(sent[-1])['screen'], 'welcome')
+                (t.root / 'run/installer-hold').write_text('Do not restart or power off the tablet: one copy')
+                t.log.clear()
+                server.start() if action['action'] == 'retry' else self.act(server, action)
+                error = self.check(sent[-1])
+                self.assertEqual((error['screen'], reboots, t.log, misc.read_bytes()), ('error', [], [], bytes(8192)))
+                self.assertIn('Do not restart', error['detail'])
+
+    def test_nothing_is_installed_when_the_way_back_to_slot_a_is_not_certain(self):
+        t, reboots = self.tablet(), []
+        (t.root / 'run/piano/home-failed').write_text('the two copies of the GPT differ\n')
+        server, sent = self.server(t, reboot=reboots.append)
+        error = self.check(sent[-1])
+        self.assertEqual((error['screen'], error['step'], t.changes), ('error', 'check', 0))
+        self.assertIn('the two copies of the GPT differ', error['detail'])
+        self.act(server, dict(action='mode', value='install'), dict(action='confirm'))
+        self.assertEqual((self.check(sent[-1])['screen'], t.changes), ('error', 0))
+        self.act(server, dict(action='reboot'))   # the next start tries again
+        self.assertEqual(reboots, ['reboot'])
+
     def test_recovery_during_update_preview_restores_read_only_access(self):
         t = self.installed()
         server, sent = self.server(t)

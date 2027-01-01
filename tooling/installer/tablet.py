@@ -46,7 +46,7 @@ import identity
 from layout import ALIGN, CFG, ESP_NAME, GIB, LAYOUT_SYSTEMS, LINUX_NAME, MACOS_NAME, MIB, NVRAM_NAME, SECTOR, SHARED_NAME, \
     TYPES, WINDOWS_NAME, Partition, Refusal, Table, commands, mkfs_esp, need, note, parse, plan, plan_merge_shared, pool, shares, show, \
     stock, unknown_parts, validate, with_nvram
-from local import LocalFastboot, LocalSerial, kernel_name, read_uevent
+from local import LocalFastboot, LocalSerial, kernel_name, no_hold, read_uevent
 import macos_release
 import menu_config
 from network import parse_version
@@ -127,6 +127,12 @@ ACTIVE_B_SNAPSHOTTED_FROM_A = (
     'Only active slot A is supported (pending HyperOS OTA switched active slot to B; nothing written): '
     'run fastboot --set-active=a && fastboot reboot to return to A (dropping the B snapshot), '
     'or finish updating and flash full ROM to A.'
+)
+NOT_HOME = (
+    '没能让引导程序回到 A 槽，不能安装（未写入任何系统数据）：{0}。重启平板会再试一次；仍然如此，请进官方 fastboot，在电脑上运行 '
+    'fastboot --set-active=a && fastboot reboot。 / '
+    'The bootloader could not be told to go back to slot A, so nothing is installed. A restart tries again; if it says the same, run '
+    'fastboot --set-active=a && fastboot reboot in the official fastboot.'
 )
 ACTIVE_B_ANDROID_A = (
     '当前活动槽位为 B，但澎湃 OS 位于 A 槽（未写入任何数据）：请进 fastboot 运行 '
@@ -311,6 +317,10 @@ class TabletInstaller(Environment):
     # What the tablet holds now.
 
     def connect(self):
+        no_hold(self.channel)
+        failed = self.path(boot_slot.FAILED)   # started from boot_b, and the way back to slot A is not certain
+        if failed.exists():
+            raise Refusal(NOT_HOME.format(' '.join(failed.read_text().split())[:120]), 'home-slot')
         current_slot = self.fb.variable('current-slot')
         raw = self.channel.run('installer-device inspect')
         words = self.path('/proc/cmdline').read_text().split()

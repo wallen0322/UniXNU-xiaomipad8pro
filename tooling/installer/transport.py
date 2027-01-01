@@ -323,7 +323,7 @@ class Serial:
 
     def reboot_bootloader(self):
         # ACK before reboot; do not require a reply over a disappearing USB link.
-        self.run('sync; (sleep 1; reboot-bootloader) >/dev/null 2>&1 &')
+        self.run('if [ -e /run/installer-hold ]; then cat /run/installer-hold; exit 1; fi; sync; (sleep 1; reboot-bootloader) >/dev/null 2>&1 &')
 
 
 class Fastboot:

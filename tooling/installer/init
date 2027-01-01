@@ -98,8 +98,12 @@ for n in '' $(seq 128); do ln -s "$disk$n" "$DISK$n"; done
 # Only an explicit write transaction (host apply, or the on-screen installer after the user confirms) lifts the
 # disk's read-only bit.
 blockdev --setro "$DISK"
-# Started from boot_b (tooling/padctl): slot A, where Android is, becomes the active one again before anything looks at the slots.
-python3 /opt/piano/src/tooling/installer/boot_slot.py home >/run/piano/home-slot.log 2>&1 || cat /run/piano/home-slot.log
+# Started from boot_b (tooling/padctl): the bootloader is told to go back to slot A before anything looks at the slots. While home-failed or
+# installer-hold is there, nothing is installed (tablet.py connect()).
+if ! python3 /opt/piano/src/tooling/installer/boot_slot.py home >/run/piano/home-slot.log 2>&1; then
+    cat /run/piano/home-slot.log
+    [ -s /run/piano/home-failed ] || cp /run/piano/home-slot.log /run/piano/home-failed
+fi
 # This image has no vendor firmware: Wi-Fi's, the touch controller's and the DSP's come from this tablet's Android, before their drivers.
 stage-firmware >/run/piano/firmware.log 2>&1 || cat /run/piano/firmware.log
 # The Wi-Fi board file of a tablet sold outside China, chosen before the driver loads.

@@ -45,6 +45,21 @@ class Queues(unittest.TestCase):
     def test_the_limit_is_set_before_the_partitions_are_used(self):
         self.assertLess(INIT.index('\nlimit_queues /sys\n'), INIT.index('stage-firmware >'))
 
+    def test_a_failed_way_back_to_slot_a_is_never_passed_over(self):
+        part = re.search(r'^if ! python3 \S+/boot_slot\.py home .*?^fi\n', INIT, re.M | re.S)[0]
+        self.assertLess(INIT.index('blockdev --setro "$DISK"'), INIT.index(part))
+        self.assertLess(INIT.index(part), INIT.index('stage-firmware >'))
+        for program, left in (('exit 0', None), ('echo broken; exit 1', 'broken\n'), ('echo why >"$RUN/piano/home-failed"; exit 1', 'why\n'),
+                              ('kill -9 $$', '')):
+            with tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / 'piano').mkdir()
+                (Path(folder) / 'python3').write_text(f'#!/bin/sh\nRUN={folder}\n{program}\n')
+                (Path(folder) / 'python3').chmod(0o755)
+                script = part.replace('/run/', folder + '/').replace('python3', folder + '/python3', 1)
+                subprocess.run(['sh', '-c', script], capture_output=True, check=False)
+                failed = Path(folder) / 'piano/home-failed'
+                self.assertEqual(failed.read_text() if failed.exists() else None, left, program)
+
 
 if __name__ == '__main__':
     unittest.main()

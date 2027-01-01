@@ -26,6 +26,7 @@ from network import Network, parse_version
 from progress import NOMINAL_BYTES, STATUS, STEPS, Progress, nominal_rate
 import tablet
 from layout import GIB, LAYOUT_SYSTEMS, LAYOUTS, LEAST_GIB, SHARED_NAME, log_line, need, note, plan, shares, unrecognised
+from local import LocalSerial, no_hold
 
 sys.path.insert(0, str(REPO / 'tooling/userland/account-setup'))
 import account_seed  # noqa: E402
@@ -909,11 +910,13 @@ class Server(tablet.Events, Network):
         elif kind in ('back', 'retry'):
             self.back()
         elif kind == 'reboot_android' and not self.stopping:
+            self.may_restart()
             with contextlib.redirect_stdout(self.log):
                 self.probe.reboot_to_android()
             self.stopping = True
             self.reboot_command('reboot')
         elif kind == 'reboot_fastbootd' and not self.stopping:
+            self.may_restart()
             need(self.probe is not None and self.probe.slot_boot_has_android('a'),
                  'boot_a 里没有安卓的内核，进不了 fastbootd / boot_a has no Android kernel, so there is no fastbootd', 'no-recovery')
             with contextlib.redirect_stdout(self.log):
@@ -921,10 +924,15 @@ class Server(tablet.Events, Network):
             self.stopping = True
             self.reboot_command('reboot-fastbootd')
         elif kind in ('reboot', 'poweroff') and not self.stopping:
+            self.may_restart()
             # The countdown and the button may both send it: the first one counts.
             self.stopping = True
             set_active = kind == 'reboot' and self.current() and self.current().get('note') in ('slot-b', 'inactive')
             self.reboot_command('reboot-bootloader' if set_active else kind)
+
+    def may_restart(self):
+        """Stop with the error screen while the partition table of the boot partitions is damaged (local.HOLD)."""
+        no_hold(self.probe.channel if self.probe else LocalSerial())
 
     def back(self):
         """From an error, the screen before it; elsewhere, the screen before this one."""

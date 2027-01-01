@@ -15,7 +15,7 @@ import sys
 import time
 
 from layout import CFG, need
-from local import LocalFastboot, LocalSerial
+from local import LocalFastboot, LocalSerial, no_hold
 
 MISC = '/dev/disk/by-partlabel/misc'
 SECTOR = 4096
@@ -26,6 +26,7 @@ RESTART2 = (142, 0xfee1dead, 672274793, 0xa1b2c3d4)   # arm64's reboot(2), its m
 
 def request(shell, fastboot):
     """Write the request and read it back. Arguments left there for recovery go: they could be those of a wipe."""
+    no_hold(shell)
     with shell.path(MISC).open('rb') as misc:
         old = misc.read(SECTOR)
     need(len(old) == SECTOR, 'misc 读不出来（未写入任何数据） / misc cannot be read (nothing was written)', 'misc')
@@ -47,6 +48,7 @@ def restart():
 
 def main():
     shell = LocalSerial()
+    no_hold(shell)
     need(shell.run('blockdev --getro ' + CFG['disk']) == '1', '平板正在写入，等它完成 / The tablet is writing: wait until it is done', 'busy')
     boot = shell.path('/dev/disk/by-partlabel/boot_a')
     from tablet import TabletInstaller   # late: only this way in needs it

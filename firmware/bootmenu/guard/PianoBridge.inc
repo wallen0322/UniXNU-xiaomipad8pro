@@ -139,7 +139,7 @@ VOID PianoGuardSummary(CHAR16 *Line, UINTN Size)
     }
     struct boot_guard_state st;
     boot_guard_load(mMenu.session.io, &st);
-    UnicodeSPrint(Line, Size, L"macOS %u   Ubuntu %u   Previous stage %a",
+    UnicodeSPrint(Line, Size, L"Failed starts: macOS %u   Ubuntu %u   Previous stage %a",
         (UINT32)st.g.macos, (UINT32)st.g.linux_os, stage0_boot_stage_name(st.previous));
 }
 
@@ -151,9 +151,13 @@ EFI_STATUS PianoClearAttempts(VOID)
     return EFI_SUCCESS;
 }
 
+/* Who reads a Tools page presses nothing for a while. It still closes in the
+ * end, so that a tablet left alone starts its default system. */
+#define PIANO_TOOLS_IDLE_SECONDS 300
+
 UINTN PianoIdleSeconds(VOID)
 {
-    return mMenu.idle_seconds;
+    return UniXNUToolsShown() ? MAX(mMenu.idle_seconds, PIANO_TOOLS_IDLE_SECONDS) : mMenu.idle_seconds;
 }
 
 UINTN PianoIdleTarget(UNIXNU_CONFIG *Config)

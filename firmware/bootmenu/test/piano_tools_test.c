@@ -216,6 +216,14 @@ static void test_msd_confirmation_guard(void)
     piano_msd_guard_init(&g, false, false);
     CHECK(piano_msd_guard_handle(&g, PIANO_TKEY_DOWN) == PIANO_MSD_PENDING && g.selected == PIANO_MSD_OPT_FASTBOOT, "skips unavailable options");
     CHECK(piano_msd_guard_handle(&g, PIANO_TKEY_UP) == PIANO_MSD_PENDING && g.selected == PIANO_MSD_OPT_CANCEL, "wraps back to Cancel");
+
+    /* Touch: the first tap selects, a second one on the same row answers. */
+    piano_msd_guard_init(&g, true, false);
+    CHECK(piano_msd_guard_tap(&g, -1) && g.selected == PIANO_MSD_OPT_CANCEL, "a key leaves the selection");
+    CHECK(piano_msd_guard_tap(&g, 0), "a tap on the preselected Cancel answers");
+    CHECK(!piano_msd_guard_tap(&g, 1) && g.selected == PIANO_MSD_OPT_ENABLE, "the first tap on Enable only selects it");
+    CHECK(piano_msd_guard_tap(&g, 1) && g.selected == PIANO_MSD_OPT_ENABLE, "the second tap answers");
+    CHECK(!piano_msd_guard_tap(&g, 2) && g.selected == PIANO_MSD_OPT_FASTBOOT, "rows skip unavailable options");
 }
 
 static void test_memmap_and_entries(void)

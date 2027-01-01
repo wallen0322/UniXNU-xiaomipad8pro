@@ -149,6 +149,9 @@ struct piano_msd_guard {
 void piano_msd_guard_init(struct piano_msd_guard *g, bool msd_available, bool maint_available);
 enum piano_msd_step_result piano_msd_guard_handle(struct piano_msd_guard *g,
                                                   enum piano_tools_key key);
+/* A tap on ROW, the options in their order without the unavailable ones; -1 for a key. False when it
+ * only moved the selection: an option starts at once, so as with the keys it is selected first. */
+bool piano_msd_guard_tap(struct piano_msd_guard *g, int row);
 
 /* UEFI memory map summary (matches EFI_MEMORY_TYPE numeric values). */
 struct piano_mem_region {

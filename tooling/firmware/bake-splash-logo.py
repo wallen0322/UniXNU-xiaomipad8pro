@@ -1,13 +1,26 @@
 #!/usr/bin/env python3
 """Generate CustomBootLogo.h (RGB24 array), the start picture that Mu-Silicium's BootManager.c draws first.
 
+The input is a picture, or a PBLG: the logo of the macOS start (tooling/installer/boot-logo.pblg). That one is placed on the
+black square where the macOS start draws it, in its own size, so that the logo does not move between the two.
 The output header lives only during a build. --check HEADER MODULE.efi: the built module holds the header's pixels.
 """
 import argparse
 import re
+import struct
 import sys
 from pathlib import Path
 from PIL import Image, ImageDraw
+
+
+def boot_logo(data: bytes, size: int) -> Image.Image:
+    """The PBLG (white with 8 bits of coverage) in a square that the firmware centres. BootLogoPlace in PianoBoot/BootLogo.h
+    has the logo 3 pixels left of and 4 above the middle of the panel."""
+    width, height = struct.unpack_from("<2I", data, 8)
+    coverage = Image.frombytes("L", (width, height), data[32:])
+    square = Image.new("RGB", (size, size))
+    square.paste((255, 255, 255), ((size - width) // 2 - 3, (size - height) // 2 - 4), coverage)
+    return square
 
 
 def check(header: str, module: str) -> bool:
@@ -20,14 +33,15 @@ def main() -> None:
     if sys.argv[1:2] == ["--check"]:
         sys.exit(0 if len(sys.argv) == 4 and check(sys.argv[2], sys.argv[3]) else 1)
     ap = argparse.ArgumentParser()
-    ap.add_argument("--input", required=True, help="Input image path (PNG/JPG/WEBP)")
+    ap.add_argument("--input", required=True, help="Input image path (PNG/JPG/WEBP), or a PBLG")
     ap.add_argument("--output", required=True, help="Output C header path (CustomBootLogo.h)")
     ap.add_argument("--size", type=int, default=360, help="Square pixel dimension (default 360)")
     ap.add_argument("--circle-mask", action="store_true",
                     help="Tightly crop non-black circle and apply anti-aliased #000000 circular mask")
     args = ap.parse_args()
 
-    im = Image.open(args.input).convert("RGB")
+    data = Path(args.input).read_bytes()
+    im = boot_logo(data, args.size) if data[:4] == b"PBLG" else Image.open(args.input).convert("RGB")
     w, h = im.size
     if args.circle_mask:
         px = im.load()

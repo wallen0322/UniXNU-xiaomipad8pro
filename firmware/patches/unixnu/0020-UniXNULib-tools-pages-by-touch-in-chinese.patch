@@ -1,0 +1,982 @@
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+index 6722a31..e5f7853 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
++++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+@@ -723,6 +723,35 @@ UniXNUToolsFlushKeys (
+   VOID
+   );
+ 
++// UniXNU-piano: microseconds to the next poll of a page, at most Microseconds: sooner while the panel or the cover gets ready.
++UINTN
++UniXNUToolsDelay (
++  IN UINTN  Microseconds
++  );
++
++// UniXNU-piano: TRUE while the Tools pages are on the screen.
++BOOLEAN
++UniXNUToolsShown (
++  VOID
++  );
++
++// UniXNU-piano: a line of a Tools page in the menu's language, up to column MaxX, and the switch between Chinese and English.
++VOID
++UniXNUToolsDrawText (
++  IN EFI_GRAPHICS_OUTPUT_PROTOCOL   *Gop,
++  IN UINTN                          X,
++  IN UINTN                          Y,
++  IN UINTN                          MaxX,
++  IN CONST CHAR16                   *Text,
++  IN EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Fg,
++  IN EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Bg
++  );
++
++VOID
++UniXNUToolsLanguage (
++  VOID
++  );
++
+ BOOLEAN
+ UniXNUToolsStopPogo (
+   VOID
+@@ -777,6 +806,18 @@ PianoToolsSetContext (
+   OUT UNIXNU_ENTRY   **LaunchEntry
+   );
+ 
++/**
++  The list of the tools. Returns when one is chosen, with its number in Plugins plus one, or 0 for Back.
++**/
++UINTN
++PianoToolsChoose (
++  IN EFI_GRAPHICS_OUTPUT_PROTOCOL    *Gop,
++  IN CONST UNIXNU_PLUGIN_RECT        *Content,
++  IN UNIXNU_MENU_PLUGIN_PROTOCOL     **Plugins,
++  IN UINTN                           Count,
++  IN UNIXNU_MENU_PLUGIN_DRAW_STATUS  DrawStatus
++  );
++
+ /**
+   Ask the user to confirm an entry that has a `confirm` text. Without choices only the Enter key (the power key on a device with
+   hardware keys) confirms and any other key cancels. With choices, Up/Down step through them and a final Cancel (selected first),
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Main.c b/package/UniXNUPkg/Library/UniXNULib/Main.c
+index a901b07..8a19e13 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Main.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Main.c
+@@ -152,7 +152,7 @@ ConfirmEntry:
+         UniXNUUiDrawEntry (&Ui, &Config, Index, TRUE);
+       }
+ 
+-      if (Picker && !ToolLaunch) {
++      if (Picker) {
+         piano_confirm_begin (Ui.Gop, Config.FallbackTimeout);
+       }
+       Confirmed = UniXNUMenuConfirm (&Ui, Entry, &Choice);
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Menu.c b/package/UniXNUPkg/Library/UniXNULib/Menu.c
+index c526612..4c69164 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Menu.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Menu.c
+@@ -16,6 +16,7 @@
+ #include "PianoPicker/piano_tools_logic.h"
+ #include "PianoPicker/touch/confirm.h"
+ #include "PianoPicker/touch/controller.h"
++#include "PianoPicker/touch/pointer.h"
+ #include "PianoPicker/pogo_uefi_platform.h"
+ #include "PianoPicker/uefi_picker_disk_detect.h"
+ #include "PianoPicker/uefi_picker_glue.h"
+@@ -76,7 +77,8 @@ STATIC UINT64                    mPogoStartTicks;
+ STATIC BOOLEAN                   mPogoPreparing;
+ STATIC BOOLEAN                   mPogoActive;
+ STATIC BOOLEAN                   mPogoFirst;
+-STATIC BOOLEAN                   mInToolsMenu;
++STATIC UNIXNU_UI                 *mToolsUi;       // the Tools pages are on the screen
++STATIC UINT64                    mToolsEnter;     // see StaleEnter
+ STATIC EFI_HANDLE                mPogoQuiesceHandle;
+ 
+ typedef struct {
+@@ -312,7 +314,8 @@ UniXNUMenuInputPublish (
+ //
+ // UniXNU-piano: the picker's own preparation of the cover's controller. It only
+ // loads the firmware here. The picker's loop takes the steps, about 1.6 s of
+-// them, while the menu is on the screen and its countdown runs.
++// them, while the menu is on the screen and its countdown runs. The Tools pages
++// do the same (StepPogo).
+ //
+ STATIC
+ BOOLEAN
+@@ -373,10 +376,76 @@ UniXNUToolsPogoStatus (
+     *Attached = IsReady && mPogoSession.backend.keyboard.attached;
+   }
+   if (Reason != NULL) {
+-    *Reason = (mPogoSession.reason != NULL) ? mPogoSession.reason : "idle";
++    *Reason = (mPogoActive && !IsReady) ? "starting" : (mPogoSession.reason != NULL) ? mPogoSession.reason : "idle";
+   }
+ }
+ 
++//
++// UniXNU-piano: one step of a cover's controller that gets ready while a Tools
++// page is up. Its keys count once it is.
++//
++STATIC
++VOID
++StepPogo (
++  VOID
++  )
++{
++  if (!mPogoActive || (mPogoSession.backend.state != POGO_SM8750_PREPARING) ||
++      (pogo_sm8750_step (&mPogoSession.backend) == POGO_SM8750_PREPARING))
++  {
++    return;
++  }
++
++  pogo_uefi_session_settle (&mPogoSession);
++  mPogoStartTicks = GetPerformanceCounter ();
++  mPogoFirst      = FALSE;
++  UniXNULog ("pogo: %a", (mPogoSession.reason != NULL) ? mPogoSession.reason : "?");
++  if (pogo_sm8750_keyboard (&mPogoSession.backend) == NULL) {
++    (VOID)UniXNUToolsStopPogo ();
++  }
++}
++
++UINTN
++UniXNUToolsDelay (
++  IN UINTN  Microseconds
++  )
++{
++  Microseconds = piano_pointer_delay (Microseconds);
++  return mPogoActive ? pogo_sm8750_delay (&mPogoSession.backend, (unsigned)Microseconds) : Microseconds;
++}
++
++BOOLEAN
++UniXNUToolsShown (
++  VOID
++  )
++{
++  return mToolsUi != NULL;
++}
++
++//
++// UniXNU-piano: the press that opened a Tools page, held or bounced, does not
++// choose in it. Enter counts 600 ms after the last one, as in the picker.
++//
++STATIC
++BOOLEAN
++StaleEnter (
++  IN CONST EFI_INPUT_KEY  *Key
++  )
++{
++  UINT64  Now = GetPerformanceCounter ();
++
++  if ((mToolsEnter != 0) &&
++      (piano_tools_map_key (Key->ScanCode, Key->UnicodeChar, NULL) == PIANO_TKEY_SELECT) &&
++      (GetTimeInNanoSecond (Now - mToolsEnter) < PIANO_CONFIRM_QUIET_NS))
++  {
++    mToolsEnter = Now;
++    return TRUE;
++  }
++
++  mToolsEnter = 0;
++  return FALSE;
++}
++
+ STATIC
+ BOOLEAN
+ ToolsReadKey (
+@@ -394,6 +463,7 @@ ToolsReadKey (
+     *FromPogo = FALSE;
+   }
+ 
++  StepPogo ();
+   Kb = (mPogoActive && (mPogoSession.backend.state == POGO_SM8750_READY))
+        ? pogo_sm8750_keyboard (&mPogoSession.backend)
+        : NULL;
+@@ -439,7 +509,7 @@ UniXNUToolsPollKey (
+   Tpl = gBS->RaiseTPL (TPL_CALLBACK);
+   Ready = ToolsReadKey (Key, FromPogo);
+   gBS->RestoreTPL (Tpl);
+-  return Ready;
++  return Ready && !StaleEnter (Key);
+ }
+ 
+ BOOLEAN
+@@ -469,11 +539,16 @@ UniXNUToolsFlushKeys (
+   EFI_INPUT_KEY  Key;
+   UINTN          Limit;
+ 
++  mToolsEnter = 0;
+   for (Limit = 0; Limit < 64; Limit++) {
+     if (!UniXNUToolsPollKey (&Key, NULL)) {
+       break;
+     }
+   }
++
++  if (mToolsUi != NULL) {
++    mToolsEnter = GetPerformanceCounter ();
++  }
+ }
+ 
+ STATIC
+@@ -814,9 +889,7 @@ UniXNUMenuRun (
+   UniXNUUiDrawStatus (
+     Ui,
+     1,
+-    HasInput ? (mInToolsMenu
+-                  ? L"Vol/Arrows: select    Power/Enter: open    1-9: jump    Esc: back"
+-                  : L"Vol/Arrows: select    Power/Enter: boot    1-9: boot    Esc: stop timer")
++    HasInput ? L"Vol/Arrows: select    Power/Enter: boot    1-9: boot    Esc: stop timer"
+              : L"No input device: the default entry boots when the timer ends"
+     );
+   if (Ui->Notice[0] != L'\0') {
+@@ -937,9 +1010,6 @@ UniXNUMenuRun (
+       } else if (TKey == PIANO_TKEY_SELECT) {
+         UniXNULog ("menu: enter, selecting %u", (UINT32)Selected);
+         break;
+-      } else if ((TKey == PIANO_TKEY_BACK) && mInToolsMenu) {
+-        Selected = 0;
+-        break;
+       }
+     }
+ 
+@@ -957,28 +1027,7 @@ UniXNUMenuRun (
+   return Selected;
+ }
+ 
+-//
+-// The Tools submenu reuses the ordinary menu loop against a temporary config
+-// whose entries are the installed menu plugins plus a leading Back entry. The
+-// selected plugin draws between the header and footer; DrawStatus lets it
+-// update the footer without owning it.
+-//
+-STATIC UNIXNU_UI  *mToolsUi;
+-
+-STATIC
+-VOID
+-EFIAPI
+-ToolsDrawStatus (
+-  IN CONST UNIXNU_MENU_PLUGIN_PROTOCOL  *This,
+-  IN UINTN                              Line,
+-  IN CONST CHAR16                       *Text
+-  )
+-{
+-  (VOID)This;
+-  if (mToolsUi != NULL) {
+-    UniXNUUiDrawStatus (mToolsUi, Line, Text);
+-  }
+-}
++#include "PianoPicker/guard/PianoToolsPage.inc"
+ 
+ UNIXNU_ENTRY *
+ UniXNUMenuRunTools (
+@@ -993,26 +1042,17 @@ UniXNUMenuRunTools (
+   UINTN                        Index;
+   UINTN                        PluginCount;
+   UNIXNU_MENU_PLUGIN_PROTOCOL  **Plugins;
+-  UNIXNU_ENTRY                 *Entries;
+   UNIXNU_ENTRY                 *LaunchEntry;
+-  UNIXNU_CONFIG                Tools;
+   UNIXNU_PLUGIN_RECT           Content;
+   UINTN                        Selected;
+-  CHAR16                       SavedNotice[sizeof (Ui->Notice) / sizeof (Ui->Notice[0])];
+ 
+   LaunchEntry = NULL;
+   if (Ui->Mode != UniXNUUiGraphics) {
+     return NULL;
+   }
+ 
+-  if (!UniXNUToolsPreparePogo (Config->Volume)) {
+-    UniXNUPogoTeardownNotice (Ui->Notice, sizeof (Ui->Notice));
+-    return NULL;
+-  }
+-
+   Handles     = NULL;
+   Plugins     = NULL;
+-  Entries     = NULL;
+   PluginCount = 0;
+ 
+   Status = gBS->LocateHandleBuffer (
+@@ -1052,50 +1092,27 @@ UniXNUMenuRunTools (
+     goto Done;
+   }
+ 
+-  Entries = AllocateZeroPool ((PluginCount + 1) * sizeof (*Entries));
+-  if (Entries == NULL) {
++  //
++  // The pages stand in the middle of a black screen, above the two lines of
++  // ToolsDrawStatus.
++  //
++  Content.X      = (UINT32)Ui->Width / 8;
++  Content.Y      = (UINT32)Ui->Height / 12;
++  Content.Width  = (UINT32)Ui->Width - 2 * Content.X;
++  Content.Height = (UINT32)Ui->Height - 3 * Content.Y;
++  ToolsBlank (Ui);
++  if (!BeginPickerPogo (Config->Volume)) {
+     goto Done;
+   }
+ 
+-  //
+-  // Back is first so a first key press cannot launch a tool; the default
+-  // highlight starts on Back and any Up/Down/Enter press takes over cleanly.
+-  //
+-  Entries[0].Id     = "back";
+-  Entries[0].Title  = L"Back";
+-  Entries[0].Type   = UniXNUEntryAction;
+-  Entries[0].Action = UniXNUActionNone;
+-  for (Index = 0; Index < PluginCount; Index++) {
+-    Entries[Index + 1].Id     = "tool";
+-    Entries[Index + 1].Title  = (CHAR16 *)Plugins[Index]->Title;
+-    Entries[Index + 1].Type   = UniXNUEntryAction;
+-    Entries[Index + 1].Action = UniXNUActionNone;
+-  }
+-
+-  Tools              = *Config;
+-  Tools.Entries      = Entries;
+-  Tools.EntryCount   = PluginCount + 1;
+-  Tools.DefaultIndex = 0;
+-  Tools.Timeout      = -1;
+-  Tools.Error[0]     = '\0';
+-  Tools.Notice[0]    = '\0';
+-
+-  CopyMem (SavedNotice, Ui->Notice, sizeof (SavedNotice));
+-  Ui->Notice[0] = L'\0';
+-  mInToolsMenu  = TRUE;
++  mToolsUi = Ui;
+   for ( ; ;) {
+-    Selected = UniXNUMenuRun (Ui, &Tools, FALSE);
+-    if ((Selected == 0) || (Selected > PluginCount)) {
++    Selected = PianoToolsChoose (Ui->Gop, &Content, Plugins, PluginCount, ToolsDrawStatus);
++    if (Selected == 0) {
+       break;
+     }
+ 
+-    Content.X      = 0;
+-    Content.Y      = (UINT32)Ui->ContentTop;
+-    Content.Width  = Ui->Width;
+-    Content.Height = (UINT32)((Ui->ContentBottom > Ui->ContentTop) ? Ui->ContentBottom - Ui->ContentTop : 0);
+-
+     LaunchEntry = NULL;
+-    mToolsUi    = Ui;
+     PianoToolsSetContext (ImageHandle, Config, &LaunchEntry);
+     Plugins[Selected - 1]->Run (
+                             Plugins[Selected - 1],
+@@ -1104,25 +1121,21 @@ UniXNUMenuRunTools (
+                             ToolsDrawStatus
+                             );
+     PianoToolsSetContext (NULL, NULL, NULL);
+-    mToolsUi = NULL;
+     if (LaunchEntry != NULL) {
+       break;
+     }
+-  }
+-  mInToolsMenu = FALSE;
+ 
+-  CopyMem (Ui->Notice, SavedNotice, sizeof (SavedNotice));
++    ToolsBlank (Ui); // the shell writes outside of Content
++  }
+ 
+ Done:
++  mToolsUi = NULL;
++  piano_rows_clear (NULL);
+   if (!UniXNUToolsStopPogo ()) {
+     LaunchEntry = NULL;
+     UniXNUPogoTeardownNotice (Ui->Notice, sizeof (Ui->Notice));
+   }
+ 
+-  if (Entries != NULL) {
+-    FreePool (Entries);
+-  }
+-
+   if (Plugins != NULL) {
+     FreePool (Plugins);
+   }
+diff --git a/package/UniXNUPkg/Library/UniXNULib/PianoTools.c b/package/UniXNUPkg/Library/UniXNULib/PianoTools.c
+index bb1aeb9..f297d8f 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/PianoTools.c
++++ b/package/UniXNUPkg/Library/UniXNULib/PianoTools.c
+@@ -16,23 +16,23 @@
+ #include "Internal.h"
+ #include "PianoPicker/piano_tools_logic.h"
+ #include "PianoPicker/pogo_uefi_platform.h"
++#include "PianoPicker/touch/confirm.h"
+ 
+ #include <Library/TimerLib.h>
+ #include <Protocol/BlockIo.h>
+ 
+ #define TOOL_PIXEL(r, g, b)  { (b), (g), (r), 0 }
+ 
+-STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mBg      = TOOL_PIXEL (0x0B, 0x0C, 0x0F);
+-STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mCard    = TOOL_PIXEL (0x16, 0x19, 0x20);
+-STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mRow     = TOOL_PIXEL (0x1C, 0x20, 0x28);
+-STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mAccent  = TOOL_PIXEL (0x2A, 0x5B, 0xD7);
++STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mBg      = TOOL_PIXEL (0x00, 0x00, 0x00);
++STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mCard    = TOOL_PIXEL (0x1C, 0x1C, 0x1E);
++STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mRow     = TOOL_PIXEL (0x2C, 0x2C, 0x2E);
++STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mAccent  = TOOL_PIXEL (0x0A, 0x60, 0xD8);
+ STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mWarnBg  = TOOL_PIXEL (0x5A, 0x16, 0x18);
+ STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mOkFg    = TOOL_PIXEL (0x6B, 0xE5, 0x85);
+ STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mWarnFg  = TOOL_PIXEL (0xFF, 0xB8, 0x4D);
+ STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mErrFg   = TOOL_PIXEL (0xFF, 0x7A, 0x70);
+ STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mText    = TOOL_PIXEL (0xF2, 0xF3, 0xF5);
+-STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mDim     = TOOL_PIXEL (0x8A, 0x93, 0xA0);
+-STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mMarker  = TOOL_PIXEL (0xFF, 0xFF, 0xFF);
++STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mDim     = TOOL_PIXEL (0x98, 0x98, 0x9D);
+ 
+ //
+ // Local ABI definitions for optional Qualcomm & PianoFastboot protocols
+@@ -201,6 +201,11 @@ ToolsText (
+   if ((MaxWidth > 0) && (MaxWidth < Avail)) {
+     Avail = MaxWidth;
+   }
++  if (Scale == 3) {
++    // The tablet's panel: the menu's own glyphs and language. A smaller display keeps the firmware's font, in English.
++    UniXNUToolsDrawText (Gop, X, Y, X + Avail, Text, Fg, Bg);
++    return;
++  }
+   Len = MIN (Len, Avail / Cw);
+   if (Len == 0) {
+     return;
+@@ -236,6 +241,68 @@ ToolsText (
+   FreePool (Buf);
+ }
+ 
++//
++// An empty page: no text, and no row a tap could choose.
++//
++STATIC
++VOID
++ToolsClear (
++  IN EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop,
++  IN CONST UNIXNU_PLUGIN_RECT      *Content
++  )
++{
++  piano_rows_clear (Gop);
++  ToolsFill (Gop, Content, Content->X, Content->Y, Content->Width, Content->Height, mBg);
++}
++
++//
++// The selection after a UniXNUToolsWaitKey: the row that was tapped, or Sel when a key answered.
++//
++STATIC
++UINTN
++ToolsTapped (
++  IN UINTN  Sel
++  )
++{
++  INTN  Row = piano_rows_tapped ();
++
++  return (Row < 0) ? Sel : (UINTN)Row;
++}
++
++//
++// A box with round corners: line by line in the corners, one fill between them.
++//
++STATIC
++VOID
++ToolsBox (
++  IN EFI_GRAPHICS_OUTPUT_PROTOCOL   *Gop,
++  IN CONST UNIXNU_PLUGIN_RECT       *Content,
++  IN UINTN                          X,
++  IN UINTN                          Y,
++  IN UINTN                          W,
++  IN UINTN                          H,
++  IN UINTN                          Radius,
++  IN EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
++  )
++{
++  UINTN  Line;
++  UINTN  Inset = Radius;
++
++  for (Line = 0; Line < Radius; Line++) {
++    UINTN  Up = Radius - Line;
++
++    while ((Inset > 0) && ((Radius - Inset + 1) * (Radius - Inset + 1) + Up * Up <= Radius * Radius)) {
++      Inset--;
++    }
++    ToolsFill (Gop, Content, X + Inset, Y + Line, W - 2 * Inset, 1, Color);
++    ToolsFill (Gop, Content, X + Inset, Y + H - 1 - Line, W - 2 * Inset, 1, Color);
++  }
++  ToolsFill (Gop, Content, X, Y + Radius, W, H - 2 * Radius, Color);
++}
++
++//
++// A row to choose, by key or by a tap on it (ToolsTapped counts them in the order they are drawn).
++//
+ STATIC
+ VOID
+ ToolsDrawButton (
+@@ -256,10 +323,8 @@ ToolsDrawButton (
+   UINTN                          Ch = UNIXNU_GLYPH_HEIGHT * Scale;
+   UINTN                          Cw = UNIXNU_GLYPH_WIDTH * Scale;
+ 
+-  ToolsFill (Gop, Content, X, Y, W, H, Bg);
+-  if (Selected) {
+-    ToolsFill (Gop, Content, X, Y, Scale * 3, H, mMarker);
+-  }
++  piano_rows_add (X, Y, W, H);
++  ToolsBox (Gop, Content, X, Y, W, H, Scale * 6, Bg);
+   ToolsText (Gop, Content, X + Cw * 2, Y + (H > Ch ? (H - Ch) / 2 : 0), Label, Scale, Fg, Bg, W > Cw * 3 ? W - Cw * 3 : 0);
+ }
+ 
+@@ -392,34 +457,124 @@ STATIC
+ BOOLEAN
+ ConfirmToolAction (
+   IN UNIXNU_MENU_PLUGIN_PROTOCOL     *This,
++  IN EFI_GRAPHICS_OUTPUT_PROTOCOL    *Gop,
++  IN CONST UNIXNU_PLUGIN_RECT        *Content,
+   IN UNIXNU_MENU_PLUGIN_DRAW_STATUS  DrawStatus,
+-  IN CONST CHAR16                     *Prompt
++  IN CONST CHAR16                    *Prompt
+   )
+ {
+   EFI_INPUT_KEY  Key;
+-  BOOLEAN        Confirm = FALSE;
+-
+-  DrawStatus (This, 0, Prompt);
++  UINTN          Scale = ToolsScale (Content);
++  UINTN          Ch    = UNIXNU_GLYPH_HEIGHT * Scale;
++  UINTN          Left  = Content->X + Content->Width / 12;
++  UINTN          Width = Content->Width - (Content->Width / 6);
++  UINTN          RowH  = Ch * 2;
++  UINTN          Sel   = 0; // Cancel
++
++  DrawStatus (This, 0, L"");
++  DrawStatus (This, 1, L"Tap, or Vol/Arrows + Power/Enter    Esc: back");
+   gBS->Stall (300000);
+   UniXNUToolsFlushKeys ();
+   for ( ; ;) {
+     enum piano_tools_key  Action;
++    UINTN                 Y = Content->Y + Ch / 2;
+ 
+-    DrawStatus (This, 1, Confirm ? L"< Confirm >   Vol/Arrows: cancel" : L"< Cancel >   Vol/Arrows: choose Confirm");
++    ToolsClear (Gop, Content);
++    ToolsText (Gop, Content, Left, Y, Prompt, Scale, mText, mBg, Width);
++    Y += Ch * 2;
++    ToolsDrawButton (Gop, Content, Left, Y, Width, RowH, L"Cancel", Scale, Sel == 0, TRUE);
++    ToolsDrawButton (Gop, Content, Left, Y + RowH + Scale * 3, Width, RowH, L"Confirm", Scale, Sel == 1, TRUE);
+     if (!UniXNUToolsWaitKey (&Key, NULL)) {
+       return FALSE;
+     }
++    Sel    = ToolsTapped (Sel);
+     Action = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
+     if ((Action == PIANO_TKEY_UP) || (Action == PIANO_TKEY_DOWN)) {
+-      Confirm = !Confirm;
++      Sel ^= 1u;
+     } else if (Action == PIANO_TKEY_SELECT) {
+-      return Confirm;
++      return Sel == 1;
+     } else if (Action == PIANO_TKEY_BACK) {
+       return FALSE;
+     }
+   }
+ }
+ 
++UINTN
++PianoToolsChoose (
++  IN EFI_GRAPHICS_OUTPUT_PROTOCOL    *Gop,
++  IN CONST UNIXNU_PLUGIN_RECT        *Content,
++  IN UNIXNU_MENU_PLUGIN_PROTOCOL     **Plugins,
++  IN UINTN                           Count,
++  IN UNIXNU_MENU_PLUGIN_DRAW_STATUS  DrawStatus
++  )
++{
++  UINTN    Scale = ToolsScale (Content);
++  UINTN    Ch    = UNIXNU_GLYPH_HEIGHT * Scale;
++  UINTN    Left  = Content->X + Content->Width / 12;
++  UINTN    Width = Content->Width - (Content->Width / 6);
++  UINTN    RowH  = Ch * 2;
++  UINTN    Sel   = 0; // Back, so a first key press cannot open a tool
++  BOOLEAN  Opened = FALSE;
++
++  for ( ; ;) {
++    UINTN          Y = Content->Y + Ch / 2;
++    UINTN          I;
++    unsigned       Digit = 0;
++    EFI_INPUT_KEY  Key;
++
++    ToolsClear (Gop, Content);
++    ToolsText (Gop, Content, Left, Y, L"Tools", Scale, mText, mBg, Width);
++    Y += Ch * 2;
++    for (I = 0; I <= Count; I++) {
++      ToolsDrawButton (
++        Gop, Content, Left, Y + I * (RowH + Scale * 3), Width, RowH,
++        (I == 0) ? L"Back" : Plugins[I - 1]->Title, Scale, I == Sel, TRUE
++        );
++    }
++    DrawStatus (NULL, 0, L"");
++    DrawStatus (NULL, 1, L"Tap to open    Vol/Arrows + Power/Enter    L: language");
++
++    if (!Opened) {
++      // Keys pressed before the page was there are not meant for it.
++      UniXNUToolsFlushKeys ();
++      Opened = TRUE;
++    }
++    if (!UniXNUToolsWaitKey (&Key, NULL)) {
++      return 0;
++    }
++    if ((Key.UnicodeChar == L'l') || (Key.UnicodeChar == L'L')) {
++      UniXNUToolsLanguage ();
++      continue;
++    }
++    Sel = ToolsTapped (Sel);
++    switch (piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, &Digit)) {
++      case PIANO_TKEY_UP:
++        Sel = (Sel + Count) % (Count + 1);
++        break;
++      case PIANO_TKEY_DOWN:
++        Sel = (Sel + 1) % (Count + 1);
++        break;
++      case PIANO_TKEY_HOME:
++        Sel = 0;
++        break;
++      case PIANO_TKEY_END:
++        Sel = Count;
++        break;
++      case PIANO_TKEY_DIGIT:
++        if ((Digit >= 1) && (Digit <= Count + 1)) {
++          return Digit - 1;
++        }
++        break;
++      case PIANO_TKEY_SELECT:
++        return Sel;
++      case PIANO_TKEY_BACK:
++        return 0;
++      default:
++        break;
++    }
++  }
++}
++
+ // ---------------------------------------------------------------------------
+ // Tool 1: Default Boot OS Switcher (SDAM 0x7100[0x49])
+ // ---------------------------------------------------------------------------
+@@ -438,7 +593,7 @@ ToolDefaultOsRun (
+   UINTN   Ch    = UNIXNU_GLYPH_HEIGHT * Scale;
+   UINTN   Left  = Content->X + Content->Width / 12;
+   UINTN   Width = Content->Width - (Content->Width / 6);
+-  UINTN   RowH  = Ch + Ch / 2;
++  UINTN   RowH  = Ch * 2;
+   UINTN   Sel   = 6; // Back
+   CHAR16  Feedback[128];
+ 
+@@ -479,12 +634,12 @@ ToolDefaultOsRun (
+     Enabled[5] = Readable && Info.owned && Ee0;
+     Enabled[6] = TRUE;
+ 
+-    ToolsFill (Gop, Content, Content->X, Content->Y, Content->Width, Content->Height, mBg);
++    ToolsClear (Gop, Content);
+     Y = Content->Y + Ch / 2;
+     ToolsText (Gop, Content, Left, Y, L"Default Boot OS Switcher  (SDAM 0x7100[0x49])", Scale, mText, mBg, Width);
+     Y += Ch + Ch / 2;
+ 
+-    ToolsFill (Gop, Content, Left, Y, Width, Ch * 4 + Ch / 2, mCard);
++    ToolsBox (Gop, Content, Left, Y, Width, Ch * 4 + Ch / 2, Scale * 6, mCard);
+     if (!Readable) {
+       ToolsText (Gop, Content, Left + Ch / 2, Y + Ch / 2, L"SDAM 0x7149 unreadable (SPMI error)", Scale, mErrFg, mCard, Width - Ch);
+     } else {
+@@ -511,11 +666,12 @@ ToolDefaultOsRun (
+     }
+ 
+     DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Toggle default OS with read-back verification");
+-    DrawStatus (This, 1, L"Vol/Arrows: move    Power/Enter: choose    Esc: back");
++    DrawStatus (This, 1, L"Tap, or Vol/Arrows + Power/Enter    Esc: back");
+ 
+     if (!UniXNUToolsWaitKey (&Key, NULL)) {
+       break;
+     }
++    Sel  = ToolsTapped (Sel);
+     TKey = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
+     if (TKey == PIANO_TKEY_UP) {
+       Sel = (Sel + 6) % 7;
+@@ -534,7 +690,7 @@ ToolDefaultOsRun (
+         UnicodeSPrint (Feedback, sizeof (Feedback), L"Action unavailable for current SDAM state");
+         continue;
+       }
+-      if (!ConfirmToolAction (This, DrawStatus, Items[Sel])) {
++      if (!ConfirmToolAction (This, Gop, Content, DrawStatus, Items[Sel])) {
+         Sel = 6;
+         continue;
+       }
+@@ -607,7 +763,7 @@ ToolBootGuardRun (
+   UINTN   Ch    = UNIXNU_GLYPH_HEIGHT * Scale;
+   UINTN   Left  = Content->X + Content->Width / 12;
+   UINTN   Width = Content->Width - (Content->Width / 6);
+-  UINTN   RowH  = Ch + Ch / 2;
++  UINTN   RowH  = Ch * 2;
+   UINTN   Sel   = 4; // Back
+   CHAR16  Feedback[128];
+ 
+@@ -647,12 +803,12 @@ ToolBootGuardRun (
+     Enabled[3] = Ee0;
+     Enabled[4] = TRUE;
+ 
+-    ToolsFill (Gop, Content, Content->X, Content->Y, Content->Width, Content->Height, mBg);
++    ToolsClear (Gop, Content);
+     Y = Content->Y + Ch / 2;
+     ToolsText (Gop, Content, Left, Y, L"Recovery & Bootloop Guard  (SDAM 0x7100[0x4A])", Scale, mText, mBg, Width);
+     Y += Ch + Ch / 2;
+ 
+-    ToolsFill (Gop, Content, Left, Y, Width, Ch * 4 + Ch / 2, mCard);
++    ToolsBox (Gop, Content, Left, Y, Width, Ch * 4 + Ch / 2, Scale * 6, mCard);
+     if (!Readable) {
+       ToolsText (Gop, Content, Left + Ch / 2, Y + Ch / 2, L"SDAM 0x714A unreadable (SPMI error)", Scale, mErrFg, mCard, Width - Ch);
+     } else {
+@@ -696,11 +852,12 @@ ToolBootGuardRun (
+     }
+ 
+     DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Inspect/clear guard or launch recovery payload");
+-    DrawStatus (This, 1, L"Vol/Arrows: move    Power/Enter: choose    Esc: back");
++    DrawStatus (This, 1, L"Tap, or Vol/Arrows + Power/Enter    Esc: back");
+ 
+     if (!UniXNUToolsWaitKey (&Key, NULL)) {
+       break;
+     }
++    Sel  = ToolsTapped (Sel);
+     TKey = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
+     if (TKey == PIANO_TKEY_UP) {
+       Sel = (Sel + 4) % 5;
+@@ -721,6 +878,8 @@ ToolBootGuardRun (
+       }
+       if (!ConfirmToolAction (
+              This,
++             Gop,
++             Content,
+              DrawStatus,
+              ((Sel == 1) || (Sel == 2)) ? L"Clear any failed attempts and launch the selected recovery entry?" : Items[Sel]
+              ))
+@@ -879,13 +1038,13 @@ ToolHealthCardRun (
+ 
+     MemOk = QueryMemorySummary (&Mem);
+ 
+-    ToolsFill (Gop, Content, Content->X, Content->Y, Content->Width, Content->Height, mBg);
++    ToolsClear (Gop, Content);
+     Step = Ch + Ch / 3;
+     Y    = Content->Y + Ch / 2;
+     ToolsText (Gop, Content, Left, Y, L"Hardware & Boot Health  (Read-Only)", Scale, mText, mBg, Width);
+     Y += Step;
+ 
+-    ToolsFill (Gop, Content, Left, Y, Width, Step * 11, mCard);
++    ToolsBox (Gop, Content, Left, Y, Width, Step * 9 + Ch / 3, Scale * 6, mCard);
+     Y += Ch / 3;
+ 
+     if (Ok48) {
+@@ -940,7 +1099,8 @@ ToolHealthCardRun (
+       Line,
+       sizeof (Line),
+       L"Pogo Cover:    %a  (reason=%a)",
+-      PogoReady ? (PogoAtt ? "READY & ATTACHED" : "READY (detached)") : "FALLBACK (buttons/USB)",
++      PogoReady ? (PogoAtt ? "READY & ATTACHED" : "READY (detached)") :
++      (AsciiStrCmp (PogoReason, "starting") == 0) ? "STARTING" : "FALLBACK (buttons/USB)",
+       PogoReason
+       );
+     ToolsText (Gop, Content, Left + Ch / 2, Y, Line, Scale, PogoReady ? mOkFg : mDim, mCard, Width - Ch);
+@@ -993,8 +1153,10 @@ ToolHealthCardRun (
+       );
+     ToolsText (Gop, Content, Left + Ch / 2, Y, Line, Scale, mDim, mCard, Width - Ch);
+ 
++    ToolsDrawButton (Gop, Content, Left, Y + Step + Ch / 2, Width, Ch * 2, L"Back", Scale, TRUE, TRUE);
++
+     DrawStatus (This, 0, L"Read-only hardware & boot diagnostics");
+-    DrawStatus (This, 1, L"R: refresh    Power/Enter/Esc: back to Tools");
++    DrawStatus (This, 1, L"R: refresh    Tap Back, or Power/Enter/Esc");
+ 
+     if (!UniXNUToolsWaitKey (&Key, NULL)) {
+       break;
+@@ -1029,7 +1191,7 @@ ToolMaintOsRun (
+   UINTN         Ch         = UNIXNU_GLYPH_HEIGHT * Scale;
+   UINTN         Left       = Content->X + Content->Width / 12;
+   UINTN         Width      = Content->Width - (Content->Width / 6);
+-  UINTN         RowH       = Ch + Ch / 2;
++  UINTN         RowH       = Ch * 2;
+   UNIXNU_ENTRY  *Maint     = FindConfigEntryByRole (PIANO_ROLE_MAINT_LINUX);
+   BOOLEAN       MaintReady = EntryMaintPayloadPresent (Maint);
+   UINTN         Sel        = MaintReady ? 0 : 2;
+@@ -1053,18 +1215,18 @@ ToolMaintOsRun (
+     Enabled[1] = TRUE;
+     Enabled[2] = TRUE;
+ 
+-    ToolsFill (Gop, Content, Content->X, Content->Y, Content->Width, Content->Height, mBg);
++    ToolsClear (Gop, Content);
+     Y = Content->Y + Ch / 2;
+     ToolsText (Gop, Content, Left, Y, L"Maintenance OS  (Self-Contained Linux + Agent Channel)", Scale, mText, mBg, Width);
+     Y += Ch + Ch / 2;
+ 
+-    ToolsFill (Gop, Content, Left, Y, Width, Ch * 5, mCard);
++    ToolsBox (Gop, Content, Left, Y, Width, Ch * 5, Scale * 6, mCard);
+     ToolsText (
+       Gop,
+       Content,
+       Left + Ch / 2,
+       Y + Ch / 2,
+-      MaintReady ? L"Payload: EFI\\UniXNU\\Payloads\\maint\\{Image,initrd.gz,piano.dtb} [OK]"
++      MaintReady ? L"Payload: Image, initrd.gz, piano.dtb [OK]"
+                  : L"Payload: NOT STAGED (build ESP with --maint-from boot-ram-maintenance.img)",
+       Scale,
+       MaintReady ? mOkFg : mWarnFg,
+@@ -1080,11 +1242,15 @@ ToolMaintOsRun (
+     }
+ 
+     DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Boot Maintenance Linux from ESP or enter ABL Fastboot");
+-    DrawStatus (This, 1, L"Vol/Arrows: move    Power/Enter: launch    Esc: back");
++    DrawStatus (This, 1, L"Tap twice, or Vol/Arrows + Power/Enter    Esc: back");
+ 
+     if (!UniXNUToolsWaitKey (&Key, NULL)) {
+       break;
+     }
++    if (ToolsTapped (Sel) != Sel) {
++      Sel = ToolsTapped (Sel); // what this page starts is not asked about again: the first tap only selects
++      continue;
++    }
+     TKey = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
+     if (TKey == PIANO_TKEY_UP) {
+       Sel = (Sel + 2) % 3;
+@@ -1172,8 +1338,8 @@ RunActiveUsbMsd (
+     goto Cleanup;
+   }
+ 
+-  ToolsFill (Gop, Content, Content->X, Content->Y, Content->Width, Content->Height, mBg);
+-  ToolsFill (Gop, Content, Left, Content->Y + Ch, Width, Ch * 6, mWarnBg);
++  ToolsClear (Gop, Content);
++  ToolsBox (Gop, Content, Left, Content->Y + Ch, Width, Ch * 6, Scale * 6, mWarnBg);
+   ToolsText (Gop, Content, Left + Ch / 2, Content->Y + Ch + Ch / 2, L"USB MASS STORAGE ACTIVE  (Raw UFS LUN 0)", Scale, mText, mWarnBg, Width - Ch);
+   ToolsText (Gop, Content, Left + Ch / 2, Content->Y + Ch * 3, L"Eject/unmount on the host Mac BEFORE exiting!", Scale, mWarnFg, mWarnBg, Width - Ch);
+   ToolsText (Gop, Content, Left + Ch / 2, Content->Y + Ch * 4 + Ch / 2, L"Press Volume Up or Esc to stop USB Mass Storage", Scale, mText, mWarnBg, Width - Ch);
+@@ -1248,7 +1414,7 @@ ToolUsbMsdRun (
+   UINTN                   Ch      = UNIXNU_GLYPH_HEIGHT * Scale;
+   UINTN                   Left    = Content->X + Content->Width / 12;
+   UINTN                   Width   = Content->Width - (Content->Width / 6);
+-  UINTN                   RowH    = Ch + Ch / 2;
++  UINTN                   RowH    = Ch * 2;
+   PIANO_USB_MSD_PROTOCOL  *UsbMsd = NULL;
+   EFI_BLOCK_IO_PROTOCOL   *UfsLu0 = NULL;
+   PIANO_FASTBOOT_YIELD_PROTOCOL  *Yield = NULL;
+@@ -1283,12 +1449,12 @@ ToolUsbMsdRun (
+     Labels[PIANO_MSD_OPT_MAINT]    = L"Install, update or maintain (Linux on the ESP)";
+     Labels[PIANO_MSD_OPT_FASTBOOT] = L"Enter ABL Fastboot (cold reboot)";
+ 
+-    ToolsFill (Gop, Content, Content->X, Content->Y, Content->Width, Content->Height, mBg);
++    ToolsClear (Gop, Content);
+     Y = Content->Y + Ch / 2;
+     ToolsText (Gop, Content, Left, Y, L"USB Mass Storage Mode  (Confirmation Required)", Scale, mText, mBg, Width);
+     Y += Ch + Ch / 2;
+ 
+-    ToolsFill (Gop, Content, Left, Y, Width, Ch * 5, mWarnBg);
++    ToolsBox (Gop, Content, Left, Y, Width, Ch * 5, Scale * 6, mWarnBg);
+     ToolsText (Gop, Content, Left + Ch / 2, Y + Ch / 2, L"WARNING: Exposes RAW UFS LUN 0 (GPT, ESP, macOS, Android) over USB!", Scale, mWarnFg, mWarnBg, Width - Ch);
+     ToolsText (Gop, Content, Left + Ch / 2, Y + Ch * 2, L"Host writes can corrupt partitions. Prefer the installer or maintenance Linux.", Scale, mText, mWarnBg, Width - Ch);
+     ToolsText (
+@@ -1317,11 +1483,14 @@ ToolUsbMsdRun (
+     }
+ 
+     DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Default is Cancel; explicitly choose CONFIRM to enable");
+-    DrawStatus (This, 1, L"Vol/Arrows: choose    Power/Enter: confirm    Esc: cancel");
++    DrawStatus (This, 1, L"Tap twice, or Vol/Arrows + Power/Enter    Esc: back");
+ 
+     if (!UniXNUToolsWaitKey (&Key, NULL)) {
+       break;
+     }
++    if (!piano_msd_guard_tap (&Guard, piano_rows_tapped ())) {
++      continue;
++    }
+     TKey = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
+     Step = piano_msd_guard_handle (&Guard, TKey);
+     if (Step == PIANO_MSD_CANCELLED) {
+@@ -1371,7 +1540,7 @@ ToolShellRun (
+   UINTN    Ch      = UNIXNU_GLYPH_HEIGHT * Scale;
+   UINTN    Left    = Content->X + Content->Width / 12;
+   UINTN    Width   = Content->Width - (Content->Width / 6);
+-  UINTN    RowH    = Ch + Ch / 2;
++  UINTN    RowH    = Ch * 2;
+   BOOLEAN  UseEsp  = (mCtxConfig != NULL) && (mCtxConfig->Volume != NULL) &&
+                      UniXNUFileExists (mCtxConfig->Volume, mEspShellPath);
+   UINTN    Sel     = 0;  // Default to Back so accidental Enter won't drop into Shell without USB keyboard.
+@@ -1386,18 +1555,18 @@ ToolShellRun (
+     EFI_INPUT_KEY         Key;
+     enum piano_tools_key  TKey;
+ 
+-    ToolsFill (Gop, Content, Content->X, Content->Y, Content->Width, Content->Height, mBg);
++    ToolsClear (Gop, Content);
+     Y = Content->Y + Ch / 2;
+     ToolsText (Gop, Content, Left, Y, L"UEFI Shell  (Local File & Diagnostic Console)", Scale, mText, mBg, Width);
+     Y += Ch + Ch / 2;
+ 
+-    ToolsFill (Gop, Content, Left, Y, Width, Ch * 4 + Ch / 2, mCard);
++    ToolsBox (Gop, Content, Left, Y, Width, Ch * 4 + Ch / 2, Scale * 6, mCard);
+     ToolsText (
+       Gop,
+       Content,
+       Left + Ch / 2,
+       Y + Ch / 2,
+-      UseEsp ? L"Source: ESP \\EFI\\UniXNU\\Tools\\Shell.efi"
++      UseEsp ? L"Source: Shell.efi on the ESP"
+              : L"Source: Built-in Firmware Volume (Shell.efi)",
+       Scale,
+       mOkFg,
+@@ -1413,11 +1582,15 @@ ToolShellRun (
+     }
+ 
+     DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Launch UEFI Shell or return to Tools");
+-    DrawStatus (This, 1, L"Vol/Arrows: move    Power/Enter: select    Esc: back");
++    DrawStatus (This, 1, L"Tap twice, or Vol/Arrows + Power/Enter    Esc: back");
+ 
+     if (!UniXNUToolsWaitKey (&Key, NULL)) {
+       break;
+     }
++    if (ToolsTapped (Sel) != Sel) {
++      Sel = ToolsTapped (Sel); // what this page starts is not asked about again: the first tap only selects
++      continue;
++    }
+     TKey = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
+     if ((TKey == PIANO_TKEY_UP) || (TKey == PIANO_TKEY_DOWN)) {
+       Sel ^= 1u;
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Ui.c b/package/UniXNUPkg/Library/UniXNULib/Ui.c
+index 4b06ab4..2ca1f8c 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Ui.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Ui.c
+@@ -704,14 +704,12 @@ UniXNUUiDrawFrame (
+   IN UNIXNU_CONFIG  *Config
+   )
+ {
+-  UINTN                          Logo;
+   UINTN                          Y;
+   UINTN                          Cw;
+   UINTN                          Ch;
+   UINTN                          Index;
+   UINTN                          Longest;
+   UINTN                          MaxRows;
+-  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *Buffer;
+   CHAR16                         Line[128];
+ 
+   if (Ui->Mode == UniXNUUiText) {
+@@ -752,33 +750,9 @@ UniXNUUiDrawFrame (
+   FillRect (Ui, 0, 0, Ui->Width, Ui->Height, mBackground);
+ 
+   //
+-  // Logo (it carries the UniXNU wordmark), title and provenance.
++  // UniXNU-piano: no logo, title or version above the list.
+   //
+-  Y = Ui->Height / 18;
+-  if (Config->ShowLogo) {
+-    Logo   = MAX (96, MIN (Ui->Width, Ui->Height) * 3 / 10);
+-    Buffer = AllocatePool (Logo * Logo * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+-    if (Buffer != NULL) {
+-      UniXNULogoRender (Buffer, Logo, mBackground);
+-      Ui->Gop->Blt (Ui->Gop, Buffer, EfiBltBufferToVideo, 0, 0, (Ui->Width - Logo) / 2, Y, Logo, Logo, 0);
+-      FreePool (Buffer);
+-    }
+-
+-    Y += Logo + Ch / 2;
+-  }
+-
+-  //
+-  // The logo's wordmark already reads UniXNU: as in the portrait header, the
+-  // title is drawn only without the logo or when it says something else.
+-  //
+-  if (!Config->ShowLogo || (StrCmp (Config->Title, L"UniXNU") != 0)) {
+-    DrawCentered (Ui, Y, Config->Title, Ui->Scale * 2, mText);
+-    Y += Ch * 2 + Ch / 2;
+-  }
+-
+-  UnicodeSPrint (Line, sizeof (Line), L"version %a  |  %s", UNIXNU_VERSION_STRING, Config->SourceLabel);
+-  DrawCentered (Ui, Y, Line, Ui->Scale, mDim);
+-  Y += Ch + Ch / 2;
++  Y = Ui->Height / 4;
+   Ui->ContentTop = Y;
+ 
+   //

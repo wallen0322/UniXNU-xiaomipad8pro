@@ -38,7 +38,7 @@ struct mode {struct info *Info;};
 typedef struct gop {struct mode *Mode; void (*Blt)(struct gop*,EFI_GRAPHICS_OUTPUT_BLT_PIXEL*,int,...);} EFI_GRAPHICS_OUTPUT_PROTOCOL;
 typedef struct {int Mode; EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop; CHAR16 Notice[128];} UNIXNU_UI;
 typedef struct {UINT16 ScanCode,UnicodeChar;} EFI_INPUT_KEY;
-static unsigned stalls,pings,mPogoActive,mInToolsMenu,lang;
+static unsigned stalls,pings,mPogoActive,lang;
 static struct piano_menu menu;
 static UINT64 GetPerformanceCounter(void) {return (UINT64)stalls*10000000;}
 static UINT64 GetTimeInNanoSecond(UINT64 ns) {return ns;}
@@ -55,7 +55,7 @@ static struct services {EFI_STATUS (*Stall)(UINTN); EFI_STATUS (*InstallConfigur
 static BOOLEAN UniXNUToolsPollKey(EFI_INPUT_KEY *k,BOOLEAN *p)
 {
     (void)p; k->ScanCode=0; k->UnicodeChar=lang==2?'2':'L';
-    return (lang==1 && stalls==1) || (lang==2 && stalls==3302);
+    return (lang==1 && stalls==1) || (lang==2 && stalls==1802);
 }
 static int StrCmp(const CHAR16 *a,const CHAR16 *b) {while (*a && *a==*b) {a++;b++;} return *a-*b;}
 #define UnicodeSPrint(d,n,f,c,...) ((d)[0]=(c)[0], (d)[1]=0)
@@ -70,8 +70,38 @@ static int StrCmp(const CHAR16 *a,const CHAR16 *b) {while (*a && *a==*b) {a++;b+
 #define PianoIdleSeconds() menu.idle_seconds
 #define PianoResumeSeconds() ((UINTN)menu.resume_seconds)
 #define PianoIdleTarget(c) PianoAuto(&menu,c)
+#define piano_rows_begin() ((void)0)
+#define piano_rows_poll(k,keyed) (keyed)
+#define piano_rows_end() ((void)0)
+#define UniXNUToolsDelay(us) (us)
 #include "../PianoWait.h"
 #include "../PianoFullMenu.inc"
+#include "../PianoToolsText.h"
+/* Lines of the Tools pages as PianoTools.c makes them. */
+static void tools_text(void)
+{
+    static const struct { const CHAR16 *en, *zh; } lines[] = {
+        {L"Tools", L"工具"}, {L"Back", L"返回"},
+        {L"Current default OS: macOS", L"现在默认启动：macOS"},
+        {L"Default OS -> HyperOS (0x00 -> 0x14 verified)", L"默认启动已改为 HyperOS (0x00 -> 0x14，已核对)"},
+        {L"Raw 0x714A: 0x40   Count: 0   ROLLBACK=0  LAST_FAIL=1", L"记录值 0x40   失败次数 0   正在用当前版本  上次启动失败"},
+        {L"Failed starts: macOS 1   Ubuntu 0   Previous stage xnu", L"启动失败次数：macOS 1   Ubuntu 0   上次已经进入 macOS"},
+        {L"SDAM 0x7149 (BootFlag):  0x00  default=macOS  once=None", L"默认启动设置：0x00  默认 macOS  只启动一次：没有"},
+        {L"Pogo Cover:    READY & ATTACHED  (reason=ready)", L"键盘保护壳：已接上"},
+        /* A word within a word stays, and so does what has no Chinese. */
+        {L"Nonesuch Backup", L"Nonesuch Backup"}, {L"Write failed: Device Error", L"没有写成：Device Error"},
+    };
+    CHAR16 out[256], cut[4];
+    for (unsigned i=0;i<ARRAY_SIZE(lines);i++) {
+        PianoToolsTr(lines[i].en,out,ARRAY_SIZE(out));
+        assert(!StrCmp(out,lines[i].zh));
+    }
+    PianoToolsTr(L"Set default OS: macOS (factory 0x00)",cut,ARRAY_SIZE(cut));
+    assert(!StrCmp(cut,L"默认启"));
+    for (unsigned i=0;i<ARRAY_SIZE(mPhrases);i++)
+        for (const CHAR16 *c=mPhrases[i].Zh;*c;c++)
+            assert(*c==FindGlyph((UINT16)*c)->Cp);
+}
 int fdt_check_header(const void *f) {return !f;}
 int fdt_subnode_offset(const void *f,int off,const char *name) {assert(f && !off && !strcmp(name,"chosen"));return 1;}
 int fdt_add_subnode(void *f,int off,const char *name) {(void)f;(void)off;(void)name;assert(0);return -1;}
@@ -257,14 +287,11 @@ int main(void)
         UNIXNU_UI ui={0};
         if (!i) {
             lang=1;
-            assert(UniXNUMenuRun(&ui,&c,FALSE)==0 && mLang==1 && stalls==1801);
-            assert(TrNotice(gPickerNotices[1].En)==gPickerNotices[1].Zh);
-            mInToolsMenu=1;
-            assert(!UniXNUMenuRun(&ui,&c,FALSE) && stalls==3301);
-            mInToolsMenu=0;
+            assert(mLang==1 && TrNotice(gPickerNotices[1].En)==gPickerNotices[1].Zh);
+            assert(UniXNUMenuRun(&ui,&c,FALSE)==0 && mLang==0 && stalls==1801);
             lang=2;
             list[1].Action=UniXNUActionLanguage;
-            assert(UniXNUMenuRun(&ui,&c,FALSE)==0 && mLang==0 && stalls==5102);
+            assert(UniXNUMenuRun(&ui,&c,FALSE)==0 && mLang==1 && stalls==3602);
         } else {
             c.DefaultIndex=0; menu.session.handoff.target=0;
             menu.session.guard.macos=4; menu.session.guard.boot_bin=2;
@@ -272,6 +299,7 @@ int main(void)
             assert(c.DefaultIndex==c.EntryCount-1 && menu.notice);
         }
     }
+    tools_text();
     launch_pair();
     // The current 27.3 menu has an inline Ubuntu set and XNU fastboot.
     // A staged post-upgrade set replaces Ubuntu, preserving a single tile.
@@ -297,5 +325,5 @@ int main(void)
     assert(!PianoDiscover(&menu,&normal,0,page,NULL));
     PianoChoose(&menu,&normal,ids);
     assert(PianoUbuntu(&list[normal.DefaultIndex]) && normal.Timeout==3);
-    puts("selector, default HyperOS through the menu, discovery, recovery, ADT/FDT, full menu and tools: ok");
+    puts("selector, default HyperOS through the menu, discovery, recovery, ADT/FDT, full menu and the tools' texts: ok");
 }

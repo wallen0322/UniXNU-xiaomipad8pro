@@ -3,7 +3,7 @@
 #include "GuardFont.h"
 #define PIX(r,g,b) { (b), (g), (r), 0 }
 STATIC struct { UINTN w, h; } mLay;
-STATIC UINT8 mLang;
+STATIC UINT8 mLang = 1; /* 0: English, as [L] selects */
 enum { C_BG, C_IDLE, C_SEL, C_BDR, C_BDR_SEL, C_WELL, C_FG, C_MUTED, C_AMBER };
 STATIC CONST EFI_GRAPHICS_OUTPUT_BLT_PIXEL  mPal[] = {
   PIX (0x0A, 0x0B, 0x0E), PIX (0x14, 0x16, 0x1B), PIX (0x20, 0x24, 0x2D),
@@ -79,14 +79,14 @@ STATIC VOID DrawText (EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop, UINTN X, UINTN Y, UINTN
 }
 
 STATIC VOID DrawBand (EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop, UINTN Y, CONST CHAR16 *S,
-                      EFI_GRAPHICS_OUTPUT_BLT_PIXEL Fg)
+                      EFI_GRAPHICS_OUTPUT_BLT_PIXEL Fg, EFI_GRAPHICS_OUTPUT_BLT_PIXEL Bg)
 {
-  FillRect (Gop, 0, Y, mLay.w, PICKER_FONT_HEIGHT + 8, mPal[C_BG]);
+  FillRect (Gop, 0, Y, mLay.w, PICKER_FONT_HEIGHT + 8, Bg);
   if (S != NULL && *S != 0) {
     UINTN  W = 0;
     for (CONST CHAR16 *p = S; *p != 0; ++p)
       W += FindGlyph (*p)->Adv;
-    DrawText (Gop, (W < mLay.w) ? (mLay.w - W) / 2 : 0, Y + 4, mLay.w, S, Fg, mPal[C_BG]);
+    DrawText (Gop, (W < mLay.w) ? (mLay.w - W) / 2 : 0, Y + 4, mLay.w, S, Fg, Bg);
   }
 }
 
@@ -120,7 +120,7 @@ STATIC VOID PianoCaption(UNIXNU_UI *Ui, CONST UNIXNU_ENTRY *Entry, BOOLEAN Confi
     }
     CHAR16 label[160];
     UnicodeSPrint(label, sizeof(label), L"%s    [L] %s", choice, gPickerStr[mLang][PICKER_STR_LANG_LABEL]);
-    DrawBand(Ui->Gop, 0, label, mPal[C_FG]);
+    DrawBand(Ui->Gop, 0, label, mPal[C_FG], mPal[C_BG]);
     if (Ui->Notice[0])
-        DrawBand(Ui->Gop, line, TrNotice(Ui->Notice), mPal[C_AMBER]);
+        DrawBand(Ui->Gop, line, TrNotice(Ui->Notice), mPal[C_AMBER], mPal[C_BG]);
 }

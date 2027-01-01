@@ -7,6 +7,7 @@ extern "C" {
 #include "uefi_picker_glue.h"
 #include "touch/confirm.h"
 #include "touch/controller.h"
+#include "touch/pointer.h"
 #include "piano_gh_wdt.h"
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -21,7 +22,8 @@ enum Scenario {
     tap, portrait, csot, invert, drag, silent, corrupt, multiple, simultaneous,
     edge, slow, absent, expired, earlyKey, noEvent, badImage, crcFail, watchdog,
     stalled, keyError, noKeyboard, insideEdge, outsideEdge, confirmLeft,
-    confirmMiddle, confirmRight, confirmCancel, confirmTimeout, count,
+    confirmMiddle, confirmRight, confirmCancel, confirmTimeout,
+    rowsTap, rowsMiss, rowsKey, count,
     // The controller's own clock: a report every 8.33 ms under a finger, also
     // while one is read. See timed().
     byHand = count, restless, timedEnd
@@ -32,6 +34,7 @@ static const char *names[] = {
     "key-in-upload", "event-failure", "bad-image", "crc-failure", "watchdog",
     "stall-error", "key-error", "no-keyboard", "inside-edge", "outside-edge",
     "previous", "confirm", "next", "cancel", "idle-cancel",
+    "tools-row", "tools-gap", "tools-key",
     "timed-by-hand", "timed-restless"
 };
 
@@ -305,6 +308,34 @@ static bool replay(Scenario which)
             return false;
         }
         frames = announced = signals = 0;
+        if (which >= rowsTap) { // a Tools page; the finger is on its second row
+            EFI_INPUT_KEY answer{};
+            piano_rows_clear(&gop);
+            piano_rows_add(50, 100, 300, 90);
+            piano_rows_add(50, which == rowsMiss ? 300 : 200, 300, 90);
+            assert(opens == 1 && piano_rows_tapped() == -1);
+            bool got = false;
+            piano_rows_begin();
+            for (unsigned i = 0; i < 100 && !got; ++i) {
+                got = piano_rows_poll(&answer, which == rowsKey && i == 3);
+                PianoGhWdtPing();
+                if (!got) stall(piano_pointer_delay(10000));
+            }
+            piano_rows_end();
+            const int row = piano_rows_tapped();
+            // The panel is back as it was, without a second upload.
+            bool ok = opens == 2 && closes == 2 && !memcmp(saved, pins, sizeof pins) && chip.bootChecks == 1;
+            ok &= got == (which != rowsMiss) && row == (which == rowsTap ? 1 : -1);
+            ok &= answer.UnicodeChar == (which == rowsTap ? '\r' : 0);
+            // No rows, no panel: the keys alone, as where a tool has USB to serve.
+            piano_rows_clear(nullptr);
+            piano_rows_add(0, 0, 800, 534);
+            piano_rows_begin();
+            ok &= !piano_rows_poll(&answer, false) && piano_rows_poll(&answer, true) && opens == 2;
+            piano_rows_end();
+            printf("%s %s row %d, %u frames\n", ok ? "PASS" : "FAIL", names[which], row, frames);
+            return ok;
+        }
         piano_confirm_begin(&gop, 1);
         assert(piano_confirm_active());
         EFI_INPUT_KEY answer{};

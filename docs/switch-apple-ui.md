@@ -13,7 +13,8 @@ The firmware picker presents detected boot targets and 选项 across a black scr
 | Focus | A rounded `#1C1C1E` highlight with a 1 px `#3A3A3C` rim wraps the selected icon and its `#F5F5F7` label. Unselected icons and their `#8E8E93` labels sit directly on black. In the submenu, the highlight wraps the selected option label. |
 | Countdown | The picker caps a positive config timeout at 9 seconds and displays one digit. A negative timeout waits for input when a physical input device is present. The one-pixel progress line tracks elapsed time supplied by the caller. Expiration dispatches the selected OS once. A mapped key or button event cancels the timer for the rest of the session. |
 | Input | The bottom line reads “方向键 / 音量键 选择 · 回车 / 电源键 确认”. Left, Up and Volume Up choose the previous item. Right, Down and Volume Down choose the next item. Enter, Space and Power confirm. The submenu offers Fastboot, Tools, 关机, 重启 and 返回. Its hint adds “Esc 返回”. Escape and Backspace return to the main picker from Options. From the main picker they open the full UniXNU menu with its countdown stopped. The first of these keys stops the countdown. |
-| Touch | One finger, lifted on the card it came down on after 50 to 750 ms. On the main page a tap starts that system at once or opens Options; in Options a tap runs the entry. A tap beside the cards, a drag or a second finger does nothing, and does not stop the countdown. On a confirmation opened from the picker the middle third of the screen confirms and the outer thirds change the choice or cancel. The Tools page and the full text menu take keys only. |
+| Touch | One finger, lifted on the card it came down on after 50 to 750 ms. On the main page a tap starts that system at once or opens Options; in Options a tap runs the entry. A tap beside the cards, a drag or a second finger does nothing, and does not stop the countdown. On a confirmation opened from the picker the middle third of the screen confirms and the outer thirds change the choice or cancel. The full text menu takes keys only. |
+| Tools | The list and the pages of the tools are in Chinese, and [L] on a keyboard switches to English. They take a tap on a row or the keys above. A question before an action starts on 取消. Where a row acts without a question, the first tap selects it and the second one starts it. Enter and Power count 600 ms after the press that opened a page. After 300 s without a key or a tap the pages close and the main picker returns. Disk mode, while it is active, takes keys only. [Pages](../firmware/patches/unixnu/0020-UniXNULib-tools-pages-by-touch-in-chinese.patch) · [Texts](../firmware/bootmenu/guard/PianoToolsText.h) |
 
 ### Firmware interface
 
@@ -22,6 +23,8 @@ The firmware picker presents detected boot targets and 选项 across a black scr
 Piano's AArch64 CLANGPDB build uses `-mno-implicit-float`. The renderer uses 64-bit fixed-point geometry and integer bilinear sampling. The asset baker records the original v5 host renderer's rounding at exact half-way sprite samples on the 3200×2136 mode. The default preview check compares all twelve decoded frames with the bundled v5 renders. Other GOP sizes use integer sampling with black letterboxing. [Renderer](../firmware/bootmenu/apple_picker.c) · [Preview checks](../firmware/bootmenu/verify_previews.py)
 
 The adapter polls `gST->ConIn->ReadKeyStroke` every 10 ms with `gBS->Stall` and uses the ARM performance counter to include paint time in the countdown. A USB HID keyboard routed to `ConIn` shares `picker_event_from_uefi_key` with Piano's `KeypadDxe` Left and Right volume mapping. Keypad power generates Enter. The adapter filters repeated console confirmation across entry into Options.
+
+The picture before the menu is the macOS logo of [the installer](../tooling/installer/boot-logo.pblg), white on black, in the size and the place in which the macOS start draws it. `PIANO_SPLASH_LOGO` of `tooling/firmware/build-fd.sh` names another one. The glyphs of the Tools pages and the captions come from `tooling/firmware/bake-guard-font.py`; run it after a change to their texts.
 
 The menu is drawn before the touch panel or the cover's controller is started. Its loop then takes the steps of both, and the countdown waits for neither. Touch comes from the panel itself: `ConSplitterDxe` always publishes an `EFI_ABSOLUTE_POINTER_PROTOCOL` for its virtual console, with no device behind it, so a pointer of the system is only used when the panel does not open. [What the last menu did, read from macOS](uefi-keyboard-input-analysis.md#what-the-last-menu-did-read-from-macos)
 
@@ -89,6 +92,7 @@ make -C firmware/bootmenu clean all test
 firmware/bootmenu/host_preview "$DEST/v5-rendered"
 make -C userland/piano-startup-disk test preview DEST="$DEST"
 bash tooling/switch/test-bootflag-sh.sh
+UNIXNU_RESEARCH=/path/to/checkouts python3 tooling/firmware/tests/test-tools-page.py --pictures "$DEST/tools"
 python3 scripts/ci/privacy-scan.py
 python3 scripts/ci/test-doc-links.py
 ```

@@ -170,6 +170,22 @@ detached:
     return false;
 }
 
+enum { ROWS_MAX = 16 };
+static struct {
+    struct picker_rect rect[ROWS_MAX];
+    int count, tapped;
+} rows;
+
+static int row_at(int x, int y)
+{
+    for (int i = 0; i < rows.count; ++i) {
+        const struct picker_rect *r = &rows.rect[i];
+        if (x >= r->x && x < r->x + r->width && y >= r->y && y < r->y + r->height)
+            return i;
+    }
+    return -1;
+}
+
 static int contact_update(struct contact *c, const EFI_ABSOLUTE_POINTER_STATE *sample,
                           const struct picker_surface *surface, const struct picker_state *state,
                           uint64_t now, bool key)
@@ -182,7 +198,7 @@ static int contact_update(struct contact *c, const EFI_ABSOLUTE_POINTER_STATE *s
     int x = pixel_index(sample->CurrentX, c->axes.AbsoluteMinX, c->axes.AbsoluteMaxX, surface->width);
     int y = pixel_index(sample->CurrentY, c->axes.AbsoluteMinY, c->axes.AbsoluteMaxY, surface->height);
     int hit = state ? picker_hit_test(surface, state, x, y) :
-                      (y < 0 ? -1 : piano_confirm_zone(x, surface->width));
+              rows.count ? row_at(x, y) : (y < 0 ? -1 : piano_confirm_zone(x, surface->width));
     if (sample->ActiveButtons) {
         if (!c->down) {
             c->down = true;
@@ -213,14 +229,19 @@ static struct {
     uint64_t start, limit;
 } confirmation;
 
+static void confirmation_start(void)
+{
+    confirmation.contact = (struct contact){0};
+    confirmation.start = GetPerformanceCounter();
+    contact_start(&confirmation.contact, &confirmation.surface, true);
+}
+
 void piano_confirm_begin(const EFI_GRAPHICS_OUTPUT_PROTOCOL *gop, UINTN fallback_sec)
 {
     if (!surface_from_gop(gop, &confirmation.surface))
         return;
-    confirmation.contact = (struct contact){0};
-    confirmation.start = GetPerformanceCounter();
     confirmation.limit = (uint64_t)(fallback_sec ? fallback_sec : 1) * 1000 * NS_PER_MS;
-    contact_start(&confirmation.contact, &confirmation.surface, true);
+    confirmation_start();
 }
 
 bool piano_confirm_active(void)
@@ -264,6 +285,56 @@ void piano_confirm_end(void)
     if (confirmation.contact.owned)
         piano_pointer_close();
     confirmation.contact = (struct contact){0};
+}
+
+void piano_rows_clear(const EFI_GRAPHICS_OUTPUT_PROTOCOL *gop)
+{
+    rows.count = 0;
+    rows.tapped = -1;
+    if (!surface_from_gop(gop, &confirmation.surface))
+        confirmation.surface.width = 0;
+}
+
+void piano_rows_add(UINTN x, UINTN y, UINTN width, UINTN height)
+{
+    if (confirmation.surface.width && rows.count < ROWS_MAX)
+        rows.rect[rows.count++] = (struct picker_rect){(int)x, (int)y, (int)width, (int)height};
+}
+
+int piano_rows_tapped(void)
+{
+    return rows.tapped;
+}
+
+/* The panel is ours only while a page waits. So each of the tools' ways out,
+ * the shell and a restart among them, finds it released. */
+void piano_rows_begin(void)
+{
+    rows.tapped = -1;
+    if (rows.count)
+        confirmation_start();
+}
+
+bool piano_rows_poll(EFI_INPUT_KEY *key, bool keyed)
+{
+    EFI_ABSOLUTE_POINTER_STATE sample;
+    if (!rows.count)
+        return keyed;
+    bool received = contact_poll(&confirmation.contact, &sample);
+    uint64_t now = GetTimeInNanoSecond(GetPerformanceCounter() - confirmation.start);
+    int row = contact_update(&confirmation.contact, received ? &sample : NULL,
+                             &confirmation.surface, NULL, now, keyed);
+    rows.tapped = keyed ? -1 : row;
+    if (rows.tapped < 0)
+        return keyed;
+    *key = (EFI_INPUT_KEY){.UnicodeChar = '\r'};
+    return true;
+}
+
+void piano_rows_end(void)
+{
+    if (rows.count)
+        piano_confirm_end();
 }
 
 /* One step of a cover's controller that gets ready while the menu is up; its

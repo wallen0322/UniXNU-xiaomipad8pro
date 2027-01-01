@@ -310,6 +310,18 @@ enum piano_msd_step_result piano_msd_guard_handle(struct piano_msd_guard *g,
     }
 }
 
+bool piano_msd_guard_tap(struct piano_msd_guard *g, int row)
+{
+    for (unsigned option = 0; row >= 0 && option < PIANO_MSD_OPT_COUNT; ++option) {
+        if (!(g->option_mask & (1u << option)) || row--)
+            continue;
+        bool again = g->selected == option;
+        g->selected = option;
+        return again;
+    }
+    return true;
+}
+
 /* UEFI EFI_MEMORY_TYPE constants (UEFI Spec 2.10 Table 7-6). */
 enum {
     UEFI_MEM_RESERVED = 0,

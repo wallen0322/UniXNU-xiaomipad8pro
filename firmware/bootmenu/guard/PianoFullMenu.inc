@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* Full list, tools and headless waits use the same monotonic deadline.
+/* Full list and headless waits use the same monotonic deadline.
  * No timer event can keep a stalled loader alive. */
 #include "PianoEntries.h"
 #include "GuardText.h"
@@ -14,8 +14,8 @@ UniXNUMenuRun (
   BOOLEAN OwnPogo = !mPogoActive;
   UINTN Selected = Config->DefaultIndex;
   UINTN Count = Config->EntryCount;
-  UINTN Auto = mInToolsMenu ? 0 : PianoIdleTarget(Config);
-  BOOLEAN Timing = !mInToolsMenu && Countdown && Config->Timeout >= 0 && Auto < Count;
+  UINTN Auto = PianoIdleTarget(Config);
+  BOOLEAN Timing = Countdown && Config->Timeout >= 0 && Auto < Count;
   UINTN Seconds = Timing ? (UINTN)Config->Timeout : PianoIdleSeconds();
   UINT64 Start = GetPerformanceCounter();
   INTN Shown = -1;
@@ -29,7 +29,7 @@ UniXNUMenuRun (
     UINT64 Now = GetPerformanceCounter();
     UINT64 Elapsed = GetTimeInNanoSecond(Now - Start) / PIANO_SECOND_NS;
     if (Elapsed >= Seconds) {
-      if (!Timing && !mInToolsMenu && Auto < Count && PianoResumeSeconds()) {
+      if (!Timing && Auto < Count && PianoResumeSeconds()) {
         Selected = Auto;
         Timing = TRUE;
         Seconds = PianoResumeSeconds();
@@ -45,7 +45,7 @@ UniXNUMenuRun (
       UniXNUUiDrawEntry(Ui, Config, Selected, TRUE);
       DrawCountdown(Ui, Config, Shown * 1000, CountInputDevices() > 0 || mPogoActive);
       if (Ui->Notice[0]) UniXNUUiDrawStatus(Ui, 2, Ui->Notice);
-      if (!mInToolsMenu) PianoCaption(Ui, &Config->Entries[Selected], FALSE);
+      PianoCaption(Ui, &Config->Entries[Selected], FALSE);
     }
     EFI_INPUT_KEY Key;
     if (UniXNUToolsPollKey(&Key, NULL)) {
@@ -59,12 +59,11 @@ UniXNUMenuRun (
       else if (Action == PIANO_TKEY_END) Selected = Count - 1;
       else if ((Action == PIANO_TKEY_DIGIT && Digit && Digit <= Count) || Action == PIANO_TKEY_SELECT) {
         if (Action == PIANO_TKEY_DIGIT) Selected = Digit - 1;
-        if (mInToolsMenu || Config->Entries[Selected].Type != UniXNUEntryAction ||
+        if (Config->Entries[Selected].Type != UniXNUEntryAction ||
             Config->Entries[Selected].Action != UniXNUActionLanguage) break;
         mLang ^= 1;
         Shown = -1;
       }
-      else if (Action == PIANO_TKEY_BACK && mInToolsMenu) { Selected = 0; break; }
       if (Shown < 0 || Old != Selected || Action == PIANO_TKEY_BACK || Key.UnicodeChar == L'l' || Key.UnicodeChar == L'L') {
         UniXNUUiDrawEntry(Ui, Config, Old, FALSE);
         Start = Now;

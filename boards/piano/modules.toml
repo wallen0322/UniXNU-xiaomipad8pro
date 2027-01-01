@@ -240,6 +240,11 @@ modules = ["PianoBluetooth"]
 builder = "tooling/k27/build-native-piano-bluetooth.sh"
 uses = ["PianoKeyboard", "PianoPower"]
 
+[group.fingerprint]
+modules = ["PianoFingerprint"]
+builder = "tooling/k27/build-native-piano-fingerprint.sh"
+uses = ["PianoPower", "tooling/fingerprint"]
+
 [group.policy]
 modules = ["PianoPolicy"]
 builder = "tooling/k27/build-native-piano-policy.sh"

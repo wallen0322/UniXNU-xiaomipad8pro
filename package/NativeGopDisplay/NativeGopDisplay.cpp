@@ -85,7 +85,6 @@
 #include "GopRefresh.h"                        // the fixed refresh contract (native-gop-display-120=1; tests/gop_host.cpp)
 #include "GopTimedPresent.h"
 #include "GopColorLog.h"                       // the Night Shift observer (native-gop-display-color-log=1; tests/gop_host.cpp)
-#include "GopColorBlock.h"                     // ColorSync's ICC block transport (piano-dpu-pcc; tests/gop_color_block_host.cpp)
 #include "GopShot.h"
 #include "GopVideoPixels.h"
 #include "GopShotDiagnostics.h"
@@ -466,11 +465,8 @@ public:
     IOReturn swap_set_color_matrix(IOMFBColorFixedMatrix *, IOMFBColorMatrixFunction, unsigned int) override;
     IOReturn set_matrix(unsigned int, unsigned long long const (*)[3][3]) override;   // slot 309: Night Shift (GopColorLog.h)
     IOReturn setBrightnessCorrection(unsigned int) override;                            // slot 314: its brightness correction
-    IOReturn set_block(task *, unsigned int, unsigned int, unsigned long long const *, unsigned int, unsigned char const *,
-                       unsigned long) override;                                         // slot 332: ColorSync's ICC blocks (GopColorBlock.h)
     IOReturn get_block(task *, unsigned int, unsigned int, unsigned long long const *, unsigned int, unsigned char *,
-                       unsigned long) const override;                                   // slot 333: their readback
-    IOReturn get_block_size(task *, unsigned int, unsigned int *) override;             // slot 339: their size
+                       unsigned long) const override;                                   // slot 333: the output mode in use
     IOReturn set_notify_tag_mask_gated(IOMFB_NotificationType, IOMFBNotifyRequest *, unsigned int) override;
     IOReturn supported_frame_info(unsigned int, unsigned int *, char (*)[64], unsigned int *) override;
 #if NATIVE_GOP_IOMFB_ABI == 2
@@ -1022,8 +1018,7 @@ private:
     bool pausePresentation(bool keepParkedOnFailure = false, bool dark = false);
     void resumePresentation();
     // The PianoDpu callouts (docs/drivers/dpu.md §4.3-4.5), each off without its boot argument (and then nothing of this runs):
-    //   piano-dpu-pcc=1         swap_set_color_matrix logged (its raw bytes); ColorSync's ICC blocks handed to PianoDpu's PCC
-    //                           (PianoDpuColorMatrix / PianoDpuGammaTable)
+    //   piano-dpu-pcc=1         swap_set_color_matrix logged (its raw bytes)
     //   piano-dpu-panel=1       each display power change handed to PianoDpu (PianoDpuPanel: the panel's light sleep)
     //   piano-dpu-refresh=auto  each frame shown handed to PianoDpu (PianoDpuSwap: its 60/120 Hz policy)
     //   piano-dpu-modes=120     the idle refresh (PianoDpu DpuIdle.h, switched on by its own argument or sysctl): every submitted swap
@@ -1039,16 +1034,6 @@ private:
     uint64_t fDpuSlicesLookupNext;
     uint32_t fColorCalls, fColorChanges, fColorSeen;
     uint32_t fColorFunction[kColorFunctions];
-    // The ICC blocks (piano-dpu-pcc, GopColorBlock.h): set_block 0x33 / 0x34 decoded and handed to PianoDpu's PCC, the last
-    // accepted payload of each kept for get_block. [0] the 0x40-byte matrix, [1] the 0x290-byte curve; fCopyLock covers them.
-    // The payloads live on the heap (the fTables pattern): in-class they push sizeof(NativeGopDisplay) past the pinned
-    // kernel's KALLOC_SAFE_ALLOC_SIZE (kalloc.h's _Static_assert in KALLOC_TYPE_DEFINE) and the kext does not compile.
-    struct BlockState {
-        uint8_t raw[2][gopblock::kCurvePayloadLen] = {};
-        bool set[2] = {};
-        uint32_t calls, changes[2], hash[2];
-    };
-    BlockState *fBlocks = nullptr;    // IOMalloc'd under fCopyLock at the first accepted set_block, IOFree'd in stop
     // native-gop-display-color-log=1 (default 0; GopColorLog.h): set_matrix / setBrightnessCorrection logged, then answered as the
     // family answers them (kIOReturnUnsupported): B1 milestone 1 records what Night Shift really sends before anything is applied.
     bool fColorLog, fDpuNightShift;
@@ -2134,7 +2119,7 @@ bool NativeGopDisplay::startOnce(IOService *provider)
         fDpuIdleDisplaySymbol = OSSymbol::withCStringNoCopy("PianoDpuIdleDisplay");
     if (fDpuPcc || fDpuPanel || fDpuSwaps || fDpuIdle) {
         fDpuSwapSymbol = OSSymbol::withCStringNoCopy("PianoDpuSwap");
-        GOPLOG("PianoDpu callouts:%s%s%s%s\n", fDpuPcc ? " colour matrices, ColorSync's ICC blocks (piano-dpu-pcc)" : "",
+        GOPLOG("PianoDpu callouts:%s%s%s%s\n", fDpuPcc ? " colour matrices (piano-dpu-pcc)" : "",
               fDpuPanel ? " display power (piano-dpu-panel)" : "", fDpuSwaps ? " frames shown (piano-dpu-refresh=auto)" : "",
               fDpuIdle ? " swaps and display power for the idle refresh (piano-dpu-modes=120)" : "");
     }
@@ -2395,7 +2380,7 @@ bool NativeGopDisplay::startOnce(IOService *provider)
         oid.oid_name = "native_gop_frame_info_phase_us";
         oid.oid_handler = frameInfoPhaseSysctl;
         oid.oid_fmt = "I";
-        oid.oid_descr = "NativeGopDisplay frame info: reported time = latch + this many microseconds (-4000..4000; > 0: one period back)";
+        oid.oid_descr = "NativeGopDisplay frame info: reported time = latch + this many microseconds (-4000..4000; > 0: one period back; 0: the refresh rate's own)";
         oid.oid_version = SYSCTL_OID_VERSION;
         sysctl_register_oid(&oid);
         auto &send = fFrameInfoSendOid;
@@ -2760,8 +2745,6 @@ void NativeGopDisplay::releaseDisplayResources()
     releaseSurfaceMaps();
     if (fTables)
         IOFree(fTables, sizeof(gopcompose::Tables));
-    if (fBlocks)
-        IOFree(fBlocks, sizeof(BlockState));
     if (fRow)
         IOFree(fRow, fRowBytes);
     if (fLine)
@@ -2769,7 +2752,6 @@ void NativeGopDisplay::releaseDisplayResources()
     if (fOverlayRow)
         IOFree(fOverlayRow, fRowBytes / 2);
     fTables = nullptr;
-    fBlocks = nullptr;
     fRow = nullptr;
     fLine = nullptr;
     fOverlayRow = nullptr;
@@ -5672,8 +5654,6 @@ int NativeGopDisplay::flipTraceSysctl(struct sysctl_oid *, void *, int, struct s
     using namespace gopcompose::fliptrace;
     if (req->newptr)
         return EPERM;
-    if (!kauth_cred_issuser(kauth_cred_get()))
-        return EPERM;   // root only
     constexpr size_t kCopyBytes = size_t(kCapacity) * sizeof(Entry);
     auto *text = static_cast<char *>(IOMallocData(kTextBytes + kCopyBytes));
     if (!text)
@@ -5692,7 +5672,8 @@ int NativeGopDisplay::flipTraceSysctl(struct sysctl_oid *, void *, int, struct s
     return err;
 }
 
-// machdep.native_gop_flip_trace (root, read only): the panel's ring as text, once per boot (the first start of the built-in display).
+// machdep.native_gop_flip_trace (read only): the panel's ring as text, once per boot (the first start of the built-in display). Numbers
+// and times only: any user may read it, Piano Monitor's problem report does.
 void NativeGopDisplay::registerFlipTrace()
 {
     if (gFlipTraceRegistered)
@@ -5706,11 +5687,11 @@ void NativeGopDisplay::registerFlipTrace()
     o.oid_name = "native_gop_flip_trace";
     o.oid_handler = flipTraceSysctl;
     o.oid_fmt = "A";
-    o.oid_descr = "NativeGopDisplay: the last 256 presents to PianoDpu and the period's suspicious events (root, read only)";
+    o.oid_descr = "NativeGopDisplay: the last 256 presents to PianoDpu and the period's suspicious events (read only)";
     o.oid_version = SYSCTL_OID_VERSION;
     sysctl_register_oid(&o);
     gFlipTraceRegistered = true;
-    GOPLOG("flip trace: machdep.native_gop_flip_trace registered (%u presents of %u bytes each, root, read only)\n", unsigned(kCapacity),
+    GOPLOG("flip trace: machdep.native_gop_flip_trace registered (%u presents of %u bytes each, read only)\n", unsigned(kCapacity),
            unsigned(sizeof(Entry)));
 }
 
@@ -6222,12 +6203,12 @@ bool NativeGopDisplay::completeInFlight()
             uint64_t period = 0, micro = 0;
             nanoseconds_to_absolutetime(goprefresh::periodNs(fRefreshHz), &period);
             nanoseconds_to_absolutetime(1000, &micro);
-            const int32_t phaseUs = __atomic_load_n(&fFrameInfoPhaseUs, __ATOMIC_ACQUIRE);
+            const int32_t phaseUs = gopframeinfo::ratePhaseUs(__atomic_load_n(&fFrameInfoPhaseUs, __ATOMIC_ACQUIRE), fRefreshHz);
             const int64_t phase = int64_t(phaseUs) * int64_t(micro ? micro : 1);
             const bool send = __atomic_load_n(&fFrameInfoSend, __ATOMIC_ACQUIRE) != 0;
             if (!send && e.result.time)
                 ++fFrameInfoStats.held;
-            fFrameInfoPending = {e.id, gopframeinfo::reported(send, e.result.time, period, phase), e.result.absolute};
+            fFrameInfoPending = {e.id, gopframeinfo::reported(send, e.result.time, period, phase), e.result.absolute, period};
         }
         if (!fFrameInfoMode && fRelbufInfo)
             fFrameInfoPending = {e.id, 0, e.result.absolute};
@@ -9875,6 +9856,13 @@ bool NativeGopDisplay::createDisplayAttributes()
         if (!setProperty("IOMFBYUVSupportKey", yuvKeys.support) || !setProperty("IOMFBYUV420UnSupported", yuvKeys.unsupported420) ||
             !setProperty("IOMFBYUVPackedUnSupported", yuvKeys.unsupportedPacked))
             break;
+        // No ICC blocks. QuartzCore 27.3 (AppleDisplay::update_display_limits, read at 0x18def79ac) takes a missing key as true and then
+        // sends set_block 0x33 / 0x34 (matrix and curve: per layer before the blend, and after it) with every frame that changes a
+        // colour space or its EDR factor. The display controller here has one matrix after the blend, and Night Shift owns it.
+        // Told false, QuartzCore sends none. Night Shift and True Tone do not use the blocks (set_matrix, setBrightnessCorrection).
+        // From yzddmr6/onepluspad-2pro-macos 01f0001a (NOTICE).
+        if (!setProperty("IOMFBSupportsICC", false))
+            break;
         if (fPhysical) {
             const auto &sink = fDpMode.sink;
             char uuid[37];
@@ -10283,8 +10271,7 @@ IOReturn NativeGopDisplay::surface_layer_unmap(IOMFB::AP::DisplayedData *, unsig
 IOReturn NativeGopDisplay::set_display_device(unsigned int) {return kIOReturnSuccess;}
 IOReturn NativeGopDisplay::get_gamma_table(IOMFBGammaTable *) {return kIOReturnUnsupported;}
 
-// The table is opaque and comes without a size, so nothing here reads it: accepted, as AppleParavirtDisplay does. ColorSync's
-// curve reaches PianoDpu through set_block 0x34, whose payload has a length.
+// The table is opaque and comes without a size, so nothing here reads it: accepted, as AppleParavirtDisplay does.
 IOReturn NativeGopDisplay::set_gamma_table(IOMFBGammaTable *) {return kIOReturnSuccess;}
 IOReturn NativeGopDisplay::set_color_remap_mode(DisplayColorRemapMode mode)
 {
@@ -10298,7 +10285,7 @@ IOReturn NativeGopDisplay::get_color_remap_mode(DisplayColorRemapMode *mode) con
 }
 // Logged, not applied: IOMFBColorFixedMatrix is not a bare 3x3. macOS 27.3 sends the identity (function 2) as 0 0 0 | 1 0 0 | 0 1 0
 // in its first 72 bytes (pad1, 2026-12-27), so a row precedes the matrix and the type is longer than 72 bytes; its size is not known.
-// Read as a 3x3 it removed one colour from the panel. Night Shift comes through set_matrix, the ICC matrix through set_block.
+// Read as a 3x3 it removed one colour from the panel. Night Shift comes through set_matrix.
 IOReturn NativeGopDisplay::swap_set_color_matrix(IOMFBColorFixedMatrix *matrix, IOMFBColorMatrixFunction function, unsigned int arg)
 {
     if (!fDpuPcc || !matrix || !fSwapTimeline)
@@ -10320,146 +10307,21 @@ IOReturn NativeGopDisplay::swap_set_color_matrix(IOMFBColorFixedMatrix *matrix, 
     return kIOReturnSuccess;
 }
 
-// ColorSync's ICC block transport (GopColorBlock.h; the REA of 2026-12-02): until now every call inherited the Legacy stub
-// (0xE00002C7, kIOReturnUnsupported) and a System Settings profile never reached the panel. With piano-dpu-pcc the two known
-// blocks are decoded and handed to the PCC callouts the family already has: 0x33's matrix to PianoDpuColorMatrix (in its own
-// function slot, so a swap-path slot is never overwritten and Night Shift's location-9 set_matrix path stays untouched - and
-// the worker composes both before a single PCC latch), 0x34's decoded ramp to the diagonal fit. No GC programming.
-IOReturn NativeGopDisplay::set_block(task *, unsigned int first, unsigned int second, unsigned long long const *,
-                                     unsigned int scalarCount, unsigned char const *payload, unsigned long payloadLen)
+// The one block read here is the output mode. set_block and get_block_size stay the family's (kIOReturnUnsupported): the ICC blocks
+// 0x33 / 0x34 are declined by IOMFBSupportsICC (createDisplayAttributes), so none is decoded and none can reach the PCC.
+IOReturn NativeGopDisplay::get_block(task *, unsigned int block, unsigned int, unsigned long long const *,
+                                     unsigned int, unsigned char *payload, unsigned long payloadLen) const
 {
-    const gopblock::Gate g = gopblock::gate(fDpuPcc, first, second, scalarCount, payloadLen, payload != nullptr);
-    if (g.badArgument)
-        return kIOReturnBadArgument;
-    if (!g.ok)
-        return kIOReturnUnsupported;   // piano-dpu-pcc=0, or a block command the framework does not send
-    if (g.slot == 0) {
-        const gopblock::MatrixDecode m = gopblock::decodeMatrix(payload, g.size);
-        if (!m.ok) {
-            GOPLOG("set_block %#x: refused: %s\n", g.id, m.why);
-            return kIOReturnBadArgument;
-        }
-        uint32_t hash = 2166136261u;
-        for (unsigned i = 0; i < gopblock::kMatrixPayloadLen; ++i)
-            hash = (hash ^ payload[i]) * 16777619u;
-        IOLockLock(fCopyLock);
-        if (!fBlocks)
-            fBlocks = static_cast<BlockState *>(IOMalloc(sizeof(BlockState)));
-        if (!fBlocks) {
-            IOLockUnlock(fCopyLock);
-            return kIOReturnUnsupported;   // no memory to remember the block: the stub's answer
-        }
-        BlockState &b = *fBlocks;
-        ++b.calls;
-        const bool changed = !b.set[0] || hash != b.hash[0];
-        const uint32_t calls = b.calls;
-        if (changed) {
-            b.hash[0] = hash;
-            memcpy(b.raw[0], payload, gopblock::kMatrixPayloadLen);
-            b.set[0] = true;
-            ++b.changes[0];
-        }
-        const uint32_t changes = b.changes[0];
-        IOLockUnlock(fCopyLock);
-        IOService *dpu = dpuService(true);
-        if (!dpu)
-            return kIOReturnNotReady;
-        const IOReturn result = dpu->callPlatformFunction("PianoDpuColorMatrix", false, const_cast<uint64_t *>(m.words),
-                                                          reinterpret_cast<void *>(uintptr_t(gopblock::kMatrixSlot)), nullptr, nullptr);
-        if (changed && (changes <= 8 || changes % 100 == 0))
-            [&]() __attribute__((noinline)) {
-                GOPLOG("set_block %#x #%u (call %u): %u scalars, 4x4 s15.16 -> 3x3 S31.32 %016llx %016llx %016llx | %016llx %016llx %016llx | "
-                       "%016llx %016llx %016llx (%lld %lld %lld | %lld %lld %lld | %lld %lld %lld thousandths), column 4 words non-zero %u; "
-                       "PianoDpuColorMatrix slot %u -> %#x\n", g.id, changes, calls, scalarCount, m.words[0], m.words[1], m.words[2],
-                       m.words[3], m.words[4], m.words[5], m.words[6], m.words[7], m.words[8], gopcolor::s3132ToMilli(m.words[0]),
-                       gopcolor::s3132ToMilli(m.words[1]), gopcolor::s3132ToMilli(m.words[2]), gopcolor::s3132ToMilli(m.words[3]),
-                       gopcolor::s3132ToMilli(m.words[4]), gopcolor::s3132ToMilli(m.words[5]), gopcolor::s3132ToMilli(m.words[6]),
-                       gopcolor::s3132ToMilli(m.words[7]), gopcolor::s3132ToMilli(m.words[8]), m.offsets, gopblock::kMatrixSlot, result);
-            }();
-        return result;
-    }
-    PianoTemporary<gopblock::CurveDecode> curve([&] {
-        return gopblock::decodeCurve(payload, g.size);
-    });
-    if (!curve)
-        return kIOReturnNoMemory;
-    const auto &c = curve.get();
-    if (!c.ok) {
-        GOPLOG("set_block %#x: refused: %s\n", g.id, c.why);
-        return kIOReturnBadArgument;
-    }
-    uint32_t hash = 2166136261u;
-    for (unsigned i = 0; i < gopblock::kCurvePayloadLen; ++i)
-        hash = (hash ^ payload[i]) * 16777619u;
-    IOLockLock(fCopyLock);
-    if (!fBlocks)
-        fBlocks = static_cast<BlockState *>(IOMalloc(sizeof(BlockState)));
-    if (!fBlocks) {
-        IOLockUnlock(fCopyLock);
-        return kIOReturnUnsupported;   // no memory to remember the block: the stub's answer
-    }
-    BlockState &b = *fBlocks;
-    ++b.calls;
-    const bool changed = !b.set[1] || hash != b.hash[1];
-    const uint32_t calls = b.calls;
-    if (changed) {
-        b.hash[1] = hash;
-        memcpy(b.raw[1], payload, gopblock::kCurvePayloadLen);
-        b.set[1] = true;
-        ++b.changes[1];
-    }
-    const uint32_t changes = b.changes[1];
-    IOLockUnlock(fCopyLock);
-    IOService *dpu = dpuService(true);
-    if (!dpu)
-        return kIOReturnNotReady;
-    // This decoded buffer has a known size, independent of the opaque gamma-table ABI.
-    const unsigned words = gopblock::kGammaWords;
-    const IOReturn result = dpu->callPlatformFunction("PianoDpuGammaTable", false, const_cast<uint32_t *>(c.gamma),
-                                                      reinterpret_cast<void *>(uintptr_t(words)), nullptr, nullptr);
-    if (changed && (changes <= 8 || changes % 100 == 0))
-        GOPLOG("set_block %#x #%u (call %u): %u scalars, sub-type %u, 163 s15.16 samples -> %u gamma words%s; "
-               "PianoDpuGammaTable -> %#x\n", g.id, changes, calls, scalarCount, c.type, words,
-               c.clamped ? " (negatives clamped)" : "", result);
-    return result;
-}
-
-// The readback of the last accepted block (get_block, slot 333) and its size (get_block_size, slot 339): the same gate, the
-// sizes are the transport's fixed ones. Nothing accepted yet answers Unsupported, exactly what the inherited stub answered.
-IOReturn NativeGopDisplay::get_block(task *, unsigned int first, unsigned int second, unsigned long long const *,
-                                     unsigned int scalarCount, unsigned char *payload, unsigned long payloadLen) const
-{
-    if (first == gopmodes::kOutModeBlock) {
-        // WindowServer asks at each display-on, before the panel is lit (update_power_state_locked [binary, 26C91]). Told the mode it
-        // has, it sets none. Unanswered, it sets the preferred one (120 Hz) and goes on showing the user's choice.
-        if (!payload || payloadLen < gopmodes::kOutModeSize)
-            return kIOReturnBadArgument;
-        if (!fPhysical && !presentationOnline())
-            return kIOReturnOffline;
-        const uint32_t words[gopmodes::kOutModeSize / 4] = {0, kColorID, chosenTimingID()};
-        memcpy(payload, words, sizeof words);
-        return kIOReturnSuccess;
-    }
-    const gopblock::Gate g = gopblock::gate(fDpuPcc, first, second, scalarCount, payloadLen, payload != nullptr);
-    if (g.badArgument)
-        return kIOReturnBadArgument;
-    if (!g.ok)
+    if (block != gopmodes::kOutModeBlock)
         return kIOReturnUnsupported;
-    IOLockLock(fCopyLock);
-    const bool set = fBlocks && fBlocks->set[g.slot];
-    if (set)
-        memcpy(payload, fBlocks->raw[g.slot], g.size);
-    IOLockUnlock(fCopyLock);
-    return set ? kIOReturnSuccess : kIOReturnUnsupported;
-}
-IOReturn NativeGopDisplay::get_block_size(task *, unsigned int id, unsigned int *size)
-{
-    const gopblock::Gate g = gopblock::gate(fDpuPcc, id, id, 0, 0, size != nullptr, false);
-    if (g.badArgument)
+    // WindowServer asks at each display-on, before the panel is lit (update_power_state_locked [binary, 26C91]). Told the mode it
+    // has, it sets none. Unanswered, it sets the preferred one (120 Hz) and goes on showing the user's choice.
+    if (!payload || payloadLen < gopmodes::kOutModeSize)
         return kIOReturnBadArgument;
-    if (!g.ok)
-        return kIOReturnUnsupported;
-    *size = g.size;
+    if (!fPhysical && !presentationOnline())
+        return kIOReturnOffline;
+    const uint32_t words[gopmodes::kOutModeSize / 4] = {0, kColorID, chosenTimingID()};
+    memcpy(payload, words, sizeof words);
     return kIOReturnSuccess;
 }
 
@@ -10611,8 +10473,8 @@ IOReturn NativeGopDisplay::notify_swap_done_gated(unsigned int swapID, ::SwapInf
     if (!presentationOnline())
         return kIOReturnOffline;
     IOMFBSwapIORequest *swap = at<IOMFBSwapIORequest *>(this, kCurrentSwap);
-    uint64_t absoluteLatch = 0;
-    const uint64_t presented = (fFrameInfoMode || fRelbufInfo) ? fFrameInfoPending.take(swapID, fRelbufInfo ? &absoluteLatch : nullptr) : 0;
+    uint64_t absoluteLatch = 0, period = 0;
+    const uint64_t presented = (fFrameInfoMode || fRelbufInfo) ? fFrameInfoPending.take(swapID, fRelbufInfo ? &absoluteLatch : nullptr, &period) : 0;
     if (!swap)
         return kIOReturnUnsupported;
     if (at<uint32_t>(swap, kSwapDropReasons))
@@ -10635,7 +10497,7 @@ IOReturn NativeGopDisplay::notify_swap_done_gated(unsigned int swapID, ::SwapInf
             GOPLOG("frame info: first swap reported with its latch (swap %u)\n", swapID);
     }
     SwapInfo *info = fSwapInfo.next();
-    *info = {swapID, {fFrameInfoMode ? presented : at<uint64_t>(this, kSwapInfoTime), 0,
+    *info = {swapID, {fFrameInfoMode ? presented : at<uint64_t>(this, kSwapInfoTime), fFrameInfoMode ? period : 0,
                      at<uint64_t>(swap, kSwapInfoA), at<uint32_t>(swap, kSwapInfoB), 0}};
     if (gopswapinfo::held<NATIVE_GOP_IOMFB_ABI>(this)) {
         const bool dropped = fSwapInfo.hold();
@@ -10675,7 +10537,7 @@ IOReturn NativeGopDisplay::do_swap_info_notify_gated(IOMFBNotifyRequest *request
         return kIOReturnSuccess;
     }
     const auto packet = gopframeinfo::pack(mask, info->swapID, info->words[0], last,
-                                           info->words[2], info->words[3], info->words[4]);
+                                           info->words[2], info->words[3], info->words[4], info->words[1]);
     at<uint64_t>(request, kNotifyLastTime) = info->words[0];
     io_user_reference_t args[2 + 2 * gopframeinfo::kCount];
     for (unsigned i = 0; i < packet.count; ++i)

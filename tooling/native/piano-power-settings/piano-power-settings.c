@@ -1277,7 +1277,7 @@ int main(int argc, char **argv)
     char settled[256];
     snprintf(settled, sizeof settled, "%s.settled", gService);
 #else
-    const char *settled = "com.unixnu.piano-panel-rate.settled";
+    const char *settled = "com.unixnu.piano-panel-rate.changed";
 #endif
     const uint32_t panel = notify_register_dispatch(settled, &token, gQ, ^(int t) {
       (void)t;

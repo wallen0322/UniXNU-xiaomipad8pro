@@ -11,6 +11,7 @@
 #include "TouchNative.h"
 #include "TouchTrackpad.h"
 #include "TouchInject.h"
+#include "PanelNumbers.h"
 #include "PenEvents.h"
 #include "../common/PianoIrq.h"
 #include <cerrno>
@@ -53,14 +54,33 @@ static void IOSleep(unsigned ms) {
     clockMs += ms;
 }
 [[maybe_unused]] static void IODelay(unsigned) {}
+// The driver's own wait for a transfer (seDelay, seWaiting). The engine's model is done at once, so the clock stands still in it.
+constexpr unsigned kSpinPolls = 300;
+static unsigned gDelayCalls;
+static bool gDelaySleeps = true;
+static std::vector<uint32_t> slept;   // each sleep, in us
+typedef const void *event_t;
+enum { THREAD_UNINT, TIMEOUT_URGENCY_SYS_CRITICAL, TIMEOUT_URGENCY_LEEWAY = 0x20 };
+#ifndef NSEC_PER_USEC
+#define NSEC_PER_USEC 1000ull
+#endif
+static uint64_t thread_get_runtime_self() { return clockMs * 1000000; }
+static void absolutetime_to_nanoseconds(uint64_t t, uint64_t *ns) { *ns = t; }
+static void assert_wait_timeout_with_leeway(event_t, int, int, uint32_t us, uint32_t leeway, uint32_t scale) {
+    assert(!leeway && scale == NSEC_PER_USEC);
+    slept.push_back(us);
+}
+#define THREAD_CONTINUE_NULL nullptr
+static void thread_block(void *) {}
+#include "wait.inc"
 static void note(const char *, ...) __attribute__((format(printf, 1, 2)));
 static void note(const char *, ...) {}
 static void append(char *, size_t, size_t &, const char *, ...) {}
 static const char *hex(const uint8_t *, unsigned, char *, size_t) { return ""; }
-static bool kUnitCalibrationPresent = false;
+[[maybe_unused]] static bool kUnitCalibrationPresent = false;
 static Calibration kUnitCalibration{};
 static int kUnitInvertYOverride = -1;
-[[maybe_unused]] static unsigned gDelayCalls;
+struct OSData;
 static bool opened, latched, high, race, early, broken;
 static unsigned opens, waits, samples, arms, writes, fullDuplex, rxOnly, idleResets;
 static uint32_t generationCount;
@@ -238,6 +258,7 @@ struct PianoPenService {
     void post(const stylus::PenEvent &) {}
 };
 static constexpr stylus::PenCalibration kUnitPenCalibration{};
+[[maybe_unused]] static constexpr bool kUnitPenCalibrationPresent = false;
 constexpr const char *kPenScanProperty = "PianoPenScan", *kPenInUseProperty = "PianoPenInUse";
 namespace pianoperf {
 [[maybe_unused]] constexpr unsigned kTouch = 0;
@@ -279,7 +300,9 @@ bool PianoTouch::gpioUp() { abort(); }
 bool PianoTouch::busUp() { return geniUp(); }
 bool PianoTouch::geniUp() {
     fBus = BusKind::geni;
-    fSpi.se = {nullptr, seRd, seWr, nullptr};
+    fSpi.se = {nullptr, seRd, seWr, seDelay};
+    fSpi.waiting = seWaiting;
+    gWait.khz = 9600;
     fSpi.wrapper = {nullptr, wrapper, nullptr, nullptr};
     fSpi.use_dma = 1;
     fSpi.dma = {nullptr, nullptr, nullptr, nullptr, txDma, rxDma, 1, 2, sizeof txDma};
@@ -290,6 +313,9 @@ bool PianoTouch::geniUp() {
 bool PianoTouch::sendNative(const uint8_t *, const NativeSource &) { __atomic_add_fetch(&fNativeSent, 1u, __ATOMIC_RELAXED); return true; }
 bool PianoTouch::sendTrackpad(const TrackpadFrame &, uint64_t, NativeOrigin) { __atomic_add_fetch(&fMtSent, 1u, __ATOMIC_RELAXED); return true; }
 void PianoTouch::playInject(const MatrixConfig &) { abort(); }
+#if N52_CURRENT
+void PianoTouch::publishPen() {}
+#endif
 
 static unsigned failures, passed;
 static void check(const char *what, bool result) {
@@ -312,7 +338,8 @@ static bool bound(IOService *s, const char *uuid) {
     return value && value->isEqualTo(uuid);
 }
 
-enum Scenario { idle, first, darkBoot, drop, storm, midRead, levelHigh, wake, coalesced, lostImage, retry, watchdog, interrupted, late, replace, coverClamshell, startupError };
+enum Scenario { idle, first, darkBoot, drop, storm, midRead, levelHigh, wake, coalesced, lostImage, retry, watchdog, interrupted, late, replace, coverClamshell,
+    dozeTouch, dozeBetween, dozeUnder, dozePen, dozeDeaf, dozeRefused, dozeDark, dozePenBaseline, dozePenMode, dozePenLate, startupError };
 static void replay(Scenario scenario) {
     contactBoosts = 0;
     host_iokit::reset();
@@ -359,6 +386,9 @@ static void replay(Scenario scenario) {
     t.fChip.rx = static_cast<uint8_t *>(malloc(t.fChip.rxBytes));
     t.fFrame = static_cast<uint8_t *>(malloc(kMaxFrame));
     if (scenario == startupError) broken = true;
+    PianoPenService penService;
+    if (scenario == dozePen || (scenario >= dozePenBaseline && scenario <= dozePenLate)) t.fPenService = &penService;
+    t.fPenLock = IOLockAlloc();
     auto power = [&](bool lit) {
         panel.setProperty(pianodisplay::kPowerKey, lit);
         panel.messagePropertyChange(pianodisplay::kPowerKey);
@@ -372,8 +402,39 @@ static void replay(Scenario scenario) {
     unsigned recovered = 0;
     bool blocked = false, cleared = false;
     auto finish = [] { throw EndPass{}; };
+    // The controller as the tablet showed it: 120 frames a second from a touch on, until the host asks for the idle mode; idle, a frame
+    // every 1.5 s, and awake again at its next look at the glass (30 ms) when a finger is there. deaf: it never goes idle.
+    struct { bool active = true, deaf = false; uint64_t next = 0, wokeAt = 0; size_t taken = 3; } scan;
+    const uint64_t kTouchFrom = 1500, kTouchTo = 1700;
+    uint64_t fingerFrom = kTouchFrom, fingerTo = kTouchTo, secondFrom = 0, secondTo = 0;
+    struct Command { uint8_t cmd; uint16_t value; uint64_t at; bool down; };
+    std::vector<Command> commands;
+    unsigned framesDown = 0;
+    uint64_t firstDown = 0, downsAt = 0;
+    auto down = [&](uint64_t at) { return (at >= fingerFrom && at < fingerTo) || (at >= secondFrom && at < secondTo); };
+    auto play = [&](unsigned ms) {
+        for (; scan.taken < chip.hostCmds.size(); ++scan.taken) {
+            const auto &c = chip.hostCmds[scan.taken];
+            commands.push_back({c.first, c.second, clockMs, down(clockMs)});
+            if (c.first == kCmdOpMode && c.second == kIdleOpMode && !scan.deaf) scan.active = false, scan.next = clockMs + 1500;
+        }
+        if (downsAt == 0 && secondFrom && t.fNative.downs > 1) downsAt = clockMs;
+        const uint64_t end = clockMs + (ms ? ms : 1);
+        uint64_t at = scan.next > clockMs ? scan.next : clockMs + 1;
+        if (!scan.active)
+            for (uint64_t look = clockMs + 1; look <= end && look < at; ++look)
+                if (down(look)) { scan.active = true; at = look + 30; break; }
+        if (at > end) { clockMs = end; return; }
+        clockMs = at;
+        const bool finger = down(clockMs);
+        if (finger && clockMs >= secondFrom && secondFrom) { ++framesDown; if (!firstDown) firstDown = clockMs; }
+        const uint8_t command = chip.get(chip.eventBuf() + kEvHostCmd);   // a frame leaves the host's command byte as it is
+        produce(finger);
+        chip.mem[chip.eventBuf() + kEvHostCmd] = command;
+        scan.next = clockMs + (scan.active ? scenario == dozeDeaf ? 100 : 8 : 1500);
+    };
     onWait = [&](unsigned ms, bool armed) {
-        assert(++waits < 5000);
+        assert(++waits < (scenario == dozeDeaf ? 20000u : 5000u));
         switch (scenario) {
         case idle:
             if (waits == 1) {
@@ -579,11 +640,159 @@ static void replay(Scenario scenario) {
             clockMs += 12;
             break;
         }
+        case dozeTouch:
+            if (clockMs > 30000) {
+                const auto &c = commands;
+                check("one touch, then once each: the idle baseline 3 s after it, the idle mode 250 ms later", c.size() == 2 &&
+                      c[0].cmd == kCmdIdleBaseline && c[0].value == 1 && c[0].at >= kTouchTo + 3000 && c[0].at < kTouchTo + 3050 &&
+                      c[1].cmd == kCmdOpMode && c[1].value == 2 && c[1].at >= c[0].at + 250 && c[1].at < c[0].at + 270);
+                check("acknowledged, the controller quiet: a frame every 1.5 s, nothing on the bus between", t.fIdleAsks == 1 &&
+                      t.fIdleAcks == 1 && !t.fIdleErrors && t.fQuiet.quiet && !t.fReDozes && !scan.active &&
+                      t.fReads - before <= (30000 - 10000) / 1500 + 2 && writes == phase + 2 * (t.fReads - before));
+                check("a frame read sleeps once, until 130 us before its last bit; the prefix and the commands do not", slept.size() ==
+                      t.fReads - before && std::all_of(slept.begin(), slept.end(), [&](uint32_t us) { return us == slept[0]; }) &&
+                      slept[0] == (frameBytes(t.fChip) - 1) * 8000 / 9600 - 130 && t.fCost.frames == t.fReads && t.fCost.sleeps == t.fReads);
+                finish();
+            }
+            if (!before && clockMs > 10000) before = t.fReads, phase = writes, slept.clear();
+            play(ms);
+            break;
+        case dozeBetween:   // the second finger lands between the two commands
+            secondFrom = kTouchTo + 3100;
+            secondTo = secondFrom + 100;
+            if (clockMs > 9000) {
+                check("a finger between the commands: tracked from its first frame, no idle mode until 3 s after it",
+                      commands.size() == 3 && commands[0].cmd == kCmdIdleBaseline && commands[1].cmd == kCmdIdleBaseline &&
+                      commands[2].cmd == kCmdOpMode && commands[1].at >= secondTo + 3000 && t.fNative.downs == 2 && t.fNative.ups == 2 &&
+                      !t.fNative.cancels && firstDown < secondFrom + 9 && downsAt <= firstDown + 1 && framesDown >= 12 && t.fIdleAsks == 1);
+                finish();
+            }
+            play(ms);
+            break;
+        case dozeUnder:   // the second finger lands as the idle mode is taken
+            if (!secondFrom && commands.size() == 2) secondFrom = clockMs, secondTo = clockMs + 200;
+            if (clockMs > 9500) {
+                check("a finger as the idle mode is taken: its first frame a down, its lift an up, the mode asked for again after it",
+                      commands.size() == 4 && t.fNative.downs == 2 && t.fNative.ups == 2 && !t.fNative.cancels &&
+                      firstDown <= secondFrom + 31 && downsAt <= firstDown + 1 && t.fIdleAsks == 2 && t.fIdleAcks >= 1 && !t.fIdleErrors);
+                finish();
+            }
+            play(ms);
+            break;
+        case dozePen:
+            if (clockMs < 8000)
+                t.fPen.place({{100 * 1000, 100 * 1000}, {0, 0, 0, 0}}, clockMs, 0, 500, [](const stylus::PenEvent &) {});
+            if (clockMs > 8000 && !phase++) check("nothing is sent with a pen near", commands.empty() && scan.active && t.fPen.near());
+            if (clockMs > 12500) {
+                check("the pen gone, the idle mode is asked for", commands.size() == 2 && commands[0].at >= 11000 && t.fQuiet.quiet);
+                finish();
+            }
+            play(ms);
+            break;
+        case dozeDeaf:
+            scan.deaf = true;
+            if (clockMs > 212000) {
+                std::vector<uint64_t> asked;
+                for (const Command &c : commands)
+                    if (c.cmd == kCmdOpMode) asked.push_back(c.at);
+                bool paced = asked.size() == 6;
+                const uint64_t gaps[] = {6000, 12000, 24000, 48000, 60000};
+                for (unsigned i = 0; paced && i < 5; ++i) paced = asked[i + 1] - asked[i] >= gaps[i] - 110 && asked[i + 1] - asked[i] <= gaps[i] + 210;
+                check("a controller that stays active is asked 6, 12, 24, 48, then 60 s apart", paced && commands.size() == 12 &&
+                      t.fIdleAsks == 6 && t.fIdleAcks == 6 && !t.fQuiet.quiet);
+                finish();
+            }
+            play(ms);
+            break;
+        case dozeRefused:
+            if (clockMs > 3000) chip.takeCommands = false;   // commands stay unread in the event buffer
+            scan.deaf = true;
+            if (clockMs > 5800) {
+                check("commands that are not taken: both polls end, counted, the frames go on", commands.size() == 2 && !t.fIdleAcks &&
+                      t.fIdleErrors == 2 && !t.fDoze.pending() && t.fMachine.phase == WakePhase::Active);
+                finish();
+            }
+            play(ms);
+            break;
+        case dozeDark:   // the display off between the two commands, on again 2 s later
+            if (!phase && commands.size() == 1) {
+                power(false);
+                before = writes;
+                ++phase;
+            } else if (phase == 1) {
+                darkIdle = !armed && writes == before && ms == 60000;
+                clockMs += 2000;
+                scan.active = false;
+                scan.next = clockMs + 1500;
+                power(true);
+                ++phase;
+            } else if (phase == 2 && chip.bootChecks == 2) {
+                scan.taken = chip.hostCmds.size();   // the start's own three
+                ++phase;
+                play(ms);
+            } else if (clockMs > 15000) {
+                check("the display off between the commands: neither again, the start's own do it", darkIdle && commands.size() == 1 &&
+                      !t.fIdleAsks && chip.hostCmds.size() == 7 && t.fQuiet.quiet);
+                finish();
+            } else play(ms);
+            break;
+        case dozePenBaseline: case dozePenMode: case dozePenLate: {
+            // The pen connects while the baseline (dozePenBaseline) or the mode command waits in the register. The chip takes that command
+            // 60 ms later, or never (dozePenLate).
+            const size_t out = scenario == dozePenBaseline ? 1 : 2;
+            uint8_t &reg = chip.mem[chip.eventBuf() + kEvHostCmd];
+            if (!phase) chip.takeCommands = chip.hostCmds.size() < 3 + out - 1;
+            if (!phase && chip.hostCmds.size() == 3 + out) {
+                ++phase;
+                before = unsigned(clockMs);
+                t.fPenLinks = 1;
+                chip.takeCommands = scenario == dozePenLate;
+            } else if (phase == 1 && scenario != dozePenLate && clockMs >= before + 60) {
+                ++phase;
+                darkIdle = reg == 0xbf && chip.hostCmds.size() == 3 + out;   // still the idle command
+                reg = 0;
+                chip.takeCommands = true;
+            }
+            if (!recovered && t.fPenScan.applied) recovered = unsigned(clockMs);
+            if (clockMs > 9000) {
+                const auto &c = commands;
+                const bool late = scenario == dozePenLate;
+                const unsigned answered = before + (late ? 110 : 60);
+                check(late ? "a pen while the idle mode is never taken: the poll ends, an error, then the pen's scan" :
+                      out == 1 ? "a pen while the baseline command waits: taken first, then the pen's scan, then the idle mode" :
+                                 "a pen while the idle mode waits: taken and acknowledged first, then the pen's scan",
+                      (late || darkIdle) && c.size() == 3 && c[0].cmd == kCmdIdleBaseline && c[out].cmd == kCmdStylus && c[out].value == 1 &&
+                      c[3 - out].cmd == kCmdOpMode && t.fIdleAsks == 1 && t.fIdleAcks == !late && t.fIdleErrors == late &&
+                      recovered >= answered + 35 && recovered <= answered + 105 && t.fQuiet.quiet);
+                finish();
+            }
+            play(ms);
+            break;
+        }
         case startupError: abort();
         }
     };
+#if N52_CURRENT
+    if (scenario == wake) {   // root's numbers of the panel, sent before the frame thread served: still there after the sleep and the reload
+        t.fNumbersLock = IOLockAlloc();
+        t.fNumbersNext = static_cast<PanelNumbers *>(IOMallocZeroData(sizeof(PanelNumbers)));
+        Calibration &c = t.fNumbersNext->fingers = {true, {}, {}, 21360, 32000, 2700, 600, 4350, kVendorCsot, -1};
+        for (int i = 0; i < 40; ++i) c.rowMap[i] = 27 + 53 * i;
+        for (int i = 0; i < 60; ++i) c.columnMap[i] = 25 + 53 * i;
+    }
+#endif
     try { t.run(); } catch (EndPass &) { stopped = true; }
     assert(stopped == (scenario != startupError));
+#if N52_CURRENT
+    if (scenario == wake) {
+        check("the panel's numbers taken once and kept through the sleep and the reload", !t.fNumbersNext && t.fMatrix->calibrated &&
+              t.fNumbers && t.fMatrix->cfg.cal == &t.fNumbers->fingers && t.fMatrix->cfg.flipY && !t.fMatrix->cfg.flipX);
+        IOLockFree(t.fNumbersLock);
+    }
+#endif
+    t.fPenService = nullptr;
+    IOLockFree(t.fPenLock);
+    t.fPenLock = nullptr;
 #if N52_CURRENT
     t.releaseTouch();
 #else
@@ -599,9 +808,11 @@ static void replay(Scenario scenario) {
     assert(!host_iokit::liveNotifiers && !host_iokit::liveLocks);
 #endif
 }
-int main() {
+// Arguments: the first scenario and the one after the last (n52_host.py runs parts of the list at the same time).
+int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
-    for (auto s : {idle, first, darkBoot, drop, storm, midRead, levelHigh, wake, coalesced, lostImage, retry, watchdog, interrupted, late, replace, coverClamshell, startupError}) replay(s);
+    const int from = argc > 1 ? atoi(argv[1]) : 0, to = argc > 2 ? atoi(argv[2]) : startupError + 1;
+    for (int n = from; n < to; ++n) replay(Scenario(n));
     printf("N52 real caller: %u passed, %u failed\n", passed, failures);
     return failures ? 1 : 0;
 }

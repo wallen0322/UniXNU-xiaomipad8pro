@@ -4,6 +4,7 @@
 // enough for a finger, and does what it says. panel_ui_tests [zh|en DIR [WALLPAPER]]: writes pictures of
 // every page and state in that language to DIR instead.
 import AppKit
+import IOKit
 import SwiftUI
 
 func check(_ ok: Bool, _ what: @autoclosure () -> String, line: Int = #line) {
@@ -65,7 +66,7 @@ final class Host: NSObject, @preconcurrency PianoPanelHost {
 @MainActor
 final class Tablet {
   var touch = PianoTouchMode.direct, touchAnswers = true
-  var osk = PianoOskLayoutMode.docked, rotate = true, hz = 120.0, refuses: Int?, wanted = 120
+  var osk = PianoOskLayoutMode.docked, rotate = true, hz = 120.0, refuses: Int?, wanted = 120, penInUse = false, largest = false
   var settings = PowerSettingsSnapshot(ok: true, kernelOk: true)
   var adaptiveWrites: [String] = []
   var rejectAdaptive = false, still = false
@@ -118,6 +119,9 @@ final class Tablet {
       let idle = adaptive.active && still
       return PianoPanelScan("state=\(idle ? "still" : "lit") hz=\(idle ? 30 : Int(hz)) selected_hz=\(Int(hz)) display=on armed=1 " +
                             "adaptive=\(adaptive.active ? 1 : 0) still_armed=\(adaptive.active ? 1 : 0)")
+    }
+    store.readLowered = { [unowned self] hz in
+      PianoProMotionCore.lowered(measuredHz: hz, chosenHz: 144, rows: largest ? 2403 : 2136, mostRows: 2307, penInUse: penInUse)
     }
     store.readRates = { [.power60, .smooth90, .balanced120, .max144] }
     store.applyRate = { [unowned self] p in wanted = p.rawValue; if refuses != p.rawValue { hz = Double(p.rawValue) }; return true }
@@ -336,11 +340,73 @@ struct PanelUITests {
     store.readRates = readRates
     store.syncRefreshRate()
 
+    // The pen has a panel set to 144 at 120: the tile says why, the choice stays 144 and its row does nothing
+    (t.refuses, t.hz, t.penInUse) = (0, 120, true)
+    store.refreshLocalControls()
+    s.settle()
+    check(s.node("tile.rate").label.contains("用触控笔时为 120 Hz") && store.refreshPreset == .max144, "the pen: " + s.node("tile.rate").label)
+    s.press("tile.rate")
+    check(s.node("rate.144").on && !s.node("rate.120").on, "the pen: 144 stays chosen")
+    t.wanted = 0
+    s.press("rate.144")
+    s.settle(0.2)
+    check(t.wanted == 0 && t.hz == 120, "the pen: 144 is chosen already")
+    (t.hz, t.penInUse) = (144, false)
+    store.refreshLocalControls()
+    s.settle()
+    check(s.node("tile.rate").label.contains("144 Hz") && store.rateLowered == nil, "the pen is put away: " + s.node("tile.rate").label)
+    // The largest size has it at 120: the tile never says 144, and says the size, with the pen in use too
+    for pen in [false, true] {
+      (t.hz, t.largest, t.penInUse) = (120, true, pen)
+      store.refreshLocalControls()
+      s.settle()
+      let says = s.node("tile.rate").label
+      check(says.contains("当前显示大小下为 120 Hz") && !says.contains("144") && store.refreshPreset == .max144, "the size: " + says)
+    }
+    s.press("tile.rate")
+    t.wanted = 0
+    s.press("rate.144")
+    s.settle(0.2)
+    check(t.wanted == 0 && t.hz == 120, "the size: 144 is chosen already")
+    (t.hz, t.largest, t.penInUse) = (144, false, false)
+    store.refreshLocalControls()
+    s.settle()
+    check(s.node("tile.rate").label.contains("144 Hz") && store.rateLowered == nil, "another size: " + s.node("tile.rate").label)
+
     // The other tiles; the panel stays open for all of them
     s.press("tile.autoRotate")
     check(!t.rotate && !s.node("tile.autoRotate").on, "auto-rotate")
     s.press("tile.keepAwake")
     check(t.host.controls[1].state == .on && s.node("tile.keepAwake").label.contains("屏幕不会自己关"), s.node("tile.keepAwake").label)
+    // A press without light says why, in one line; the tile can always be pressed
+    let light = store.onSetTorchLevel
+    store.torchAvailable = false
+    store.onSetTorchLevel = { [unowned t] in t.services.setTorchLevel($0) }   // the real one: this Mac has no torch driver
+    s.settle(); s.press("tile.torch")
+    check(store.torchLevelMa == 0 && s.node("tile.torch").label.contains("手电筒驱动没有运行"), s.node("tile.torch").label)
+    store.panelOpens(); s.settle()
+    check(!s.node("tile.torch").label.contains("驱动"), "the reason goes with the next look")
+    store.torchAvailable = true
+    store.onSetTorchLevel = light
+    s.settle()
+    for (state, said) in [("unavailable: the flash APID belongs to another execution environment (owner EE is not 0): the arbiter refuses our writes", "暂不支持这台平板的手电筒，请提交反馈"),
+                          ("unavailable: SUBTYPE is not 0x07: not the four-channel layout this driver knows", "暂不支持这台平板的手电筒，请提交反馈"),
+                          ("unavailable: the flash module is not in the SPMI arbiter's APID map", "暂不支持这台平板的手电筒，请提交反馈"),
+                          ("unavailable: not the SPMI arbiter v7 this driver knows", "暂不支持这台平板的手电筒，请提交反馈"),
+                          ("unavailable: the module did not answer the identity read", "手电筒芯片没有回应，请重启平板"), ("unavailable: no write channel", "手电筒芯片没有回应，请重启平板"),
+                          ("starting", "手电筒还没有准备好，请稍后再试"),
+                          ("off (a write or its read-back failed)", "手电筒芯片没有接受命令，请再按一次"), ("off unconfirmed (system sleep)", "手电筒芯片没有接受命令，请再按一次"),
+                          ("off (console user changed)", "现在是另一个用户在使用屏幕"),
+                          ("off (the module's over-temperature bits)", "手电筒过热，请过几分钟再试"), ("off (a channel's short-circuit bit)", "手电筒芯片报告短路，已关灯"), ("off (system sleep)", "灯没有亮，请再按一次"), ("off (asked)", "灯没有亮，请再按一次")] {
+      check(PianoTorchAnswer.problem(result: KERN_SUCCESS, state: state) == said, "\(state): \(PianoTorchAnswer.problem(result: KERN_SUCCESS, state: state))")
+    }
+    // Lit by the registers and dark to the eye: only the chip's open circuit is worth a line
+    check(PianoTorchAnswer.warning(state: "on 100 mA (2 x 50 mA, itarget 9), off in 299 s; the module reports OPEN LOW-SUPPLY") == "已打开，但芯片检测不到灯珠", "open")
+    for state in [nil, "on 100 mA (2 x 50 mA, itarget 9), off in 300 s", "on 100 mA (2 x 50 mA, itarget 9); the module reports CURRENT-LIMIT", "off (asked)"] {
+      check(PianoTorchAnswer.warning(state: state) == nil, state ?? "no state")
+    }
+    check(PianoTorchAnswer.problem(result: kIOReturnNotPrivileged, state: "off") == "现在是另一个用户在使用屏幕", "privilege")
+    check(PianoTorchAnswer.problem(result: kIOReturnUnsupported, state: "unavailable: read-only survey (piano-torch=1)") == "启动参数关掉了手电筒", "boot argument")
     s.press("tile.torch")
     check(store.torchLevelMa == 100 && s.node("tile.torch").label.contains("已打开"), "torch")
     fingers(s, "panel with the light on", atLeast: 9)
@@ -460,6 +526,13 @@ struct PanelUITests {
     t.store.toggleTorch()
     s.press("torch.200"); check(t.store.torchLevelMa == 200 && s.node("torch.200").on, "a light that is on follows the level")
     s.press("settings.rate.90"); s.settle(0.2); check(t.hz == 90 && s.node("settings.rate.90").on, "rate row")
+    // Why the panel runs at 120: the size before the pen, and nothing once neither holds
+    for (largest, pen, says) in [(true, true, "当前显示大小下为 120 Hz"), (false, true, "用触控笔时为 120 Hz"), (false, false, "")] {
+      (t.hz, t.largest, t.penInUse) = (120, largest, pen)
+      t.store.refreshLocalControls(); s.settle()
+      let notes = s.nodes().map { ($0.element.accessibilityValue() as? String) ?? $0.label }.filter { $0.contains("下为 120 Hz") || $0.contains("时为 120 Hz") }
+      check(says.isEmpty ? notes.isEmpty && s.node("settings.rate.120").on : notes.count == 1 && notes[0].hasPrefix(says) && s.node("settings.rate.144").on, "why 120: \(notes)")
+    }
     page.section = .energy; s.settle()
     var copied = ""
     page.copy = { copied = $0 }
@@ -567,7 +640,20 @@ struct PanelUITests {
       check(small.node("settings.pen.pair").size.width >= 72, "the button keeps its width")
     }
     PianoL10n.overrideIsChinese = true
-    print("PASS stylus: not paired, the steps, cancel, a failure, a crash, no program, connected with its battery, paired but away")
+    t.pen = PianoPenState(numbersMissing: true); page.pen.refresh()
+    says("缺少这块屏幕的参数")
+    check(!text().contains("侧键"), "a side button does not help a tablet without its panel's numbers")
+    for zh in [true, false] {
+      PianoL10n.overrideIsChinese = zh
+      let small = Stage(PianoSettingsView(model: page, store: t.store) {}, CGSize(width: 784, height: 488))
+      check(small.node("settings.pen.pair").size.width >= 72, "the button keeps its width")
+    }
+    PianoL10n.overrideIsChinese = true
+    t.pen = PianoPenState(connected: true, battery: 83, numbersMissing: true); page.pen.refresh()
+    says("笔还不能书写")
+    t.pen = PianoPenState(connected: true, battery: 83); page.pen.refresh()
+    says("已连接，电量 83%")
+    print("PASS stylus: not paired, the steps, cancel, a failure, a crash, no program, connected with its battery, paired but away, no numbers of the panel")
   }
 
   @MainActor static func lockPage() {
@@ -835,6 +921,11 @@ struct Pictures {
       t.sample.skinMC = 45400; t.sample.clusters[1].limitMhz = 2400
       panel(t, "panel-hot-battery-refused-\(l)")
       panel(t, "panel-hot-dark-\(l)", dark)
+
+      t = Tablet()
+      t.largest = true; t.store.refreshLocalControls()
+      panel(t, "panel-size-\(l)")
+      section(t, .display); window(t, "settings-display-size-\(l)")
 
       t = Tablet()
       for i in 0..<60 {   // five minutes of history

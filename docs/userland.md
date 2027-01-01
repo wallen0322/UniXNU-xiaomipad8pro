@@ -58,7 +58,7 @@ This table describes the manifest's defaults. The installed observations above h
 | `piano-wifi` | `/usr/local/bin/piano-wifi` | planned | the CLI of `drivers/wifi.md` §13.1 (not written: `status = "planned"`, listed and skipped) | — |
 | `piano-passd-policy` | `/usr/local/libexec/piano-passd-policy` 0755, applied by the installer and by a login task | on, UID 501 only | leaves `com.apple.passd` stock while the keystore and `nfcd` are there and gives it back where an earlier kit switched it off; disables and unloads it while one is absent; the owner's own enable or disable stands (below) | none (shell) |
 | `piano-display-scales` | `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/DisplayProductID-756e6b6e` 0644 | on | WindowServer reads the override of a built-in panel (vendor 0x610, product 0x756e6b6e) at display connection. The five `scale-resolutions` pairs match the framebuffer's 9/8 through 5/8 render sizes. The odd heights stay exact in pixels. Only the HiDPI point heights round up. The generated modes and native timing remain available. | none (a plist) |
-| `piano-panel-rate` | `/usr/local/libexec/piano-panel-rate` 0755 | on | in the desktop session, as the user: macOS keeps a refresh rate per combination of displays and starts a new one at the panel's highest (144 Hz); this starts it at the rate chosen last (`PreferredRefreshRate`, 120 Hz where none was). A combination somebody has set, in System Settings or Piano Monitor, is left alone: in `com.apple.windowserver.displays` it has no `DefaultConfigVersion`, which marks the ones WindowServer made itself. A rate the panel refused goes back to the one it runs. Host test: `tooling/native/piano-panel-rate/tests/run-panel-rate-host.sh` | its CDHash |
+| `piano-panel-rate` | `/usr/local/libexec/piano-panel-rate` 0755 | on | in the desktop session, as the user: macOS keeps a refresh rate per combination of displays and starts a new one at the panel's highest (144 Hz); this starts it at the rate chosen last (`PreferredRefreshRate`, 120 Hz where none was). A combination somebody has set, in System Settings or Piano Monitor, is left alone: in `com.apple.windowserver.displays` it has no `DefaultConfigVersion`, which marks the ones WindowServer made itself. A rate the panel refused goes back to the one it runs. 144 Hz is 120 Hz while the Focus Pen is in use, never saved ([stylus.md](drivers/stylus.md)). A size that the rate chosen cannot carry gets the highest rate that can, saved for that size ([dpu-m3.md](drivers/dpu-m3.md)). Host test: `tooling/native/piano-panel-rate/tests/run-panel-rate-host.sh` | its CDHash |
 | `piano-store-apps` | `/usr/local/libexec/piano-store-apps` 0755 | on | at each desktop login, as the user: an app in `/Applications` that LaunchServices does not record at that path gets its record, so the App Store offers Open ([README](../tooling/userland/store/README.md)). `--check` only reads | its CDHash |
 | `piano-airdrop-defaults` | `/usr/local/libexec/piano-airdrop-defaults` 0755 | on | once a boot: AirDrop's pairing codes off unless somebody set `PINPairingAirDrop`; the user's value stands ([UPSTREAM](../tooling/userland/airdrop/UPSTREAM)) | none (a script) |
 | `piano-boot-quiet` | `/usr/local/libexec/piano-boot-quiet.sh` 0755 | on, system and UID 501 | applies receipt-backed boot storm policy and retires the old AC Power Nap override once. Weather and desktop widgets stay enabled. | none (shell) |
@@ -75,7 +75,7 @@ The manifest also defines these units. It records each destination, owner, mode 
 
 | Area | Units and defaults |
 | --- | --- |
-| Camera | `piano-camera-default` on to choose the front camera while preserving an existing choice. `piano-camera-runtime` is an installed CDHash-check command. `piano-camera-grab` is staged by default and its boot job requires the camera and capture boot arguments. |
+| Camera | `piano-camera-default` on: once per account it makes the front camera the default and leaves a chosen camera alone. `piano-camera-runtime` is an installed CDHash-check command. `piano-camera-grab` is staged by default and its boot job requires the camera and capture boot arguments. |
 | Session | `piano-slim-session` on. `piano-login-readiness` is the installed secure-field readiness helper. |
 | Wi-Fi | `piano-wifi-controls`, `piano-wifi-supplicant`, `piano-wifi-join` and `piano-airportd-kick` on. |
 | Bluetooth | `piano-bt-probe` is an installed command in `/usr/local/libexec`: power, pairing, connections and link diagnostics from a shell ([drivers/bluetooth.md](drivers/bluetooth.md) sections 8.9 and 8.10). It carries a private TCC entitlement, so it runs only from the trust cache. |
@@ -433,7 +433,7 @@ its files enter this repository. An owner builds it elsewhere and names the resu
 - **Links**: a framework's own relative links are kept. `install.sh` takes a relative target only there, and only without `..`.
 - **A later layer** needs the same option, `--carry-unit recognizeme` or `--drop recognizeme`.
 
-`piano-camera-default` gives `ryo.RecognizeMe` the front camera. Host tests: `test-stage.py` part 7d, on a synthetic app.
+`piano-camera-default --set-front` chooses the front camera for `ryo.RecognizeMe` too; the login step only sets the default. Host tests: `test-stage.py` part 7d, on a synthetic app.
 
 ### Historical staging measurements (2026-11-11)
 

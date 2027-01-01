@@ -20,7 +20,7 @@ tablet qualification. [Hardware backlog, B10 and B11](../BACKLOG-hardware.md#2-b
 (`Signature=adhoc`, `TeamIdentifier=not set`), its application group is `com.unixnu.PianoCamera` and its Mach service
 `com.unixnu.PianoCamera.Extension.service`. `prebuilt/mac/manifest.json` fixes every source and member SHA-256; the CDHash
 XNU's trust cache uses is computed from the binary's SHA-256 CodeDirectory
-(`package-camera.py`'s `macho_cdhash`, 20 bytes truncated; the prebuilt file is `edd0662fc2279fca9d64baa97afcd6ecac5c524a`).
+(`package-camera.py`'s `macho_cdhash`, 20 bytes truncated; the prebuilt file is `7ff4598efcc9c39955c38f085ce854a3bb4ed3b7`).
 `package-camera.py --adhoc` packages exactly those bytes (checked against the manifest) with ad-hoc host and capture apps;
 with no `PIANO_CAMERA_TEAM` configured, plain `package-camera.py` also builds the ad-hoc package. Its `cdhashes.json` records
 `"team": null` and the exact CDHashes; `--verify-adhoc` prints them (`CDHASH <identifier> <40 hex>`). `stage.py` passes
@@ -89,8 +89,9 @@ and waits for the active sequence to unwind.
 
 Host tests cover those paths and exercise the CMIO stream's malformed frame checks and overlapping start and stop callbacks.
 Camera CI runs the provider with local CoreVideo buffers. The full provider runner also tests retained IOSurface samples
-and movie files on a host with the corresponding macOS services. The default selector keeps existing real-camera preferences
-during automatic login and checks QuickTime's own saved choice before AVFoundation history. Synthetic approval tests verify
+and movie files on a host with the corresponding macOS services. The default selector never writes a chosen camera
+during automatic login and checks QuickTime's own saved choice before AVFoundation history. `camera_choice_host.m` runs the host's own
+AVFoundation over stand-in cameras and an in-memory preference store. Synthetic approval tests verify
 malformed records and seed write ordering. Tablet timing and stock application behavior still require hardware verification.
 
 ### B11 offline switch and client teardown suite
@@ -618,7 +619,53 @@ Research of 2026-11-12 (public documentation and developer reports, sources at t
   ring (N RAW slots, each with a sequence number, the start-of-frame `mach_absolute_time`, exposure, gain, Bayer order, stride),
   mapped with `IOConnectMapMemory64`; frame-ready as an async notification (no polling); AE controls (exposure, gain, frame length);
   the torch through PianoTorch's `PianoTorchSet`.
-- **The device.** Names "Front Camera" / "Rear Camera", model "Xiaomi Pad 8 Pro", transport built-in, fixed device UUIDs; formats
+- **The default camera (W-504).** An app without a recorded choice gets AVFoundation's fallback: the first awake camera with transport
+  `'bltn'`. The list it walks is `allValues` of a dictionary keyed by device, so the provider's order is lost: with our two UUIDs the
+  rear always came first. The front alone says `'bltn'` now; the rear says `'pci '`, which AVFoundation also counts as built-in
+  (`-[AVCaptureDALDevice deviceType]`: `bltn`, `usb `, `pci `). In Photo Booth the user changes the camera in the menu bar: Camera
+  (摄像头).
+- **What comes before the fallback.** `_defaultDeviceWithDeviceType:...` takes the first camera that is present and awake from: (1) the
+  app's chosen cameras, if they are newer than an override; (2) the override (a camera put in front for all apps, such as an iPhone);
+  (3) the app's chosen cameras; (4) the cameras that streamed, latest first; (5) the built-in fallback above; (6) any other.
+  `systemPreferredCamera` (Photo Booth on automatic, FaceTime, Safari) and `defaultDeviceWithMediaType:` (QuickTime without its own
+  saved camera) both walk this list. The records are per account, kept by `com.apple.cmio.registerassistantservice` in
+  `~/Library/Group Containers/group.com.apple.secure-control-center-preferences`, preferences `….av`:
+
+  | Key | Entries | Written when |
+  | --- | --- | --- |
+  | `camera-history/<app, dots as dashes>/preferred-camera-history` | 3 | an app calls `setUserPreferredCamera:`; Photo Booth does so only from its Camera menu |
+  | `camera-history/system-wide/streaming-camera-history` | 10 | any app starts a capture session with the camera; one list for all apps |
+
+- **The one switch to the front.** Up to v1.3.6 the rear was the fallback, so the first use of any app put it in the streamed list, where
+  it stays the default although nobody chose it. `piano-camera-default --apply`, at login, puts the front first in that list with
+  AVFoundation's own `updateStreamingDeviceHistory`, once per account (receipt `~/Library/Application Support/PianoCamera/
+  camera-default.plist` with `streamed`). No camera starts, and no chosen camera is written. An app whose camera menu does not call
+  `setUserPreferredCamera:` (FaceTime: no call found) leaves only a streamed entry, so its earlier rear is switched once as well.
+  QuickTime's own saved camera is left alone. `--check` prints AVFoundation's present default and what each app would open.
+- **Piano Camera's Front / Rear menu chooses that default (W-515).** Its picture is an ordinary capture session, so the camera it shows
+  goes first in the streamed list: apps without a chosen camera open it, also after a restart. Until W-515 the app always opened with the
+  front and so made the front the default again; now it opens with the present default (`rearIsDefault`, `PianoPreview.m`). It writes no
+  app's own choice: a camera chosen in Photo Booth's Camera menu stays, and a line under the picture says so. The list is "used last":
+  another app that streams the other camera changes the default as well.
+- **Piano Camera may ask for the camera (W-515).** The host is in the trust cache, so `tccd` counts it as a platform binary and gives it
+  no Camera prompt (tablet 1, 2027-01-01, installed app: "Platform binary prompting is 'Deny' because: is Platform Binary", "Policy
+  disallows prompt"). The session ran all the same: the extension sent 240 pictures, the window got 0 and said nothing. The entitlement
+  `com.apple.private.tcc.allow-prompting` = `[kTCCServiceCamera]` lets the app ask; tccd looks for it before that rule
+  (`promptingPolicyForIdentity:accessingService:withAttributionChain:`, from the binary), and the user answers as in any app. The app asks
+  before it starts a session and says when the answer is no. The prompt itself is not seen on a tablet yet.
+- **The extension's state is read again on return (W-515).** Piano Camera reads it whenever it comes to the front without a picture, so
+  picture and menu appear after the extension is switched on in Settings (before: only with the next launch).
+- **"No team" is `!none` in sysextd's database (W-515).** `teamID`, of an extension and of its reference, is an enum there: `!none`,
+  `!platformBinary` or a Team ID (`init(from:)` / `encode(to:)` in the 27.2 binary). Our seeds (`piano-camera-activate.m`,
+  `userland_seed.py`, `bake-sysext.py`) wrote an empty string until W-515, a team with an empty name. The extension was `[activated
+  enabled]` and ran, but Piano Camera, a client without a team, got "sysextd knows no com.unixnu.PianoCamera.Extension" (tablet 1,
+  2027-01-01; sysextd: "Team ID of <..none..>", "made properties array, count: 0"). It said that the extension was not installed, showed
+  no picture and no menu, and its Activate button made a second entry that waits for the approval in Settings. The boot job replaces
+  every entry of ours that differs, so an update repairs a tablet. With `!none` the same query gives "enabled 1" (tablet 1, the new helper run by hand, then undone).
+- **Both cameras or none (W-515).** `PianoCameraExtension.m` adds the front and the rear without asking a sensor and exits when either
+  is refused, so there is no state with only the rear. A sensor is opened at a stream's start, never at the extension's, and a camera in
+  use elsewhere hides nothing. An app that shows only the rear picture has the rear as its default.
+- **The device.** Names "Front Camera" / "Rear Camera", model "Xiaomi Pad 8 Pro", transport as above, fixed device UUIDs; formats
   `420v`/`420f` and BGRA (QuickTime wanted BGRA listed) at 1280×960 and 1920×1440 (4:3, the sensors' aspect; 1280×720 cropped for
   apps that ask), frame durations 1/30..1/15 s, host-time clock; samples sent with `send(_:discontinuity:hostTimeInNanoseconds:)`
   from an IOSurface-backed pool. There is no position property: Front/Back come from the names only (`AVCaptureDevice.position` stays

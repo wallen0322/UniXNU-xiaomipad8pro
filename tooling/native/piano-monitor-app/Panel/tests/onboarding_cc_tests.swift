@@ -208,6 +208,19 @@ struct OnboardingAndControlCenterTests {
                   "state=broken display=on armed=1 hz=120", "state=lit display=on armed=1 selected_hz=120 hz=nan"] {
       precondition(PianoPanelScan(state).hz == nil)
     }
+    // Why a panel runs at less than the rate chosen: the pen, the size (2307 rows at 144 Hz, 2403 at "More Space"), or neither
+    func why(_ hz: Double, _ chosen: Int?, _ rows: Int = 2136, _ most: Double? = 2307, pen: Bool = false) -> PianoRateReason? {
+      let l = PianoProMotionCore.lowered(measuredHz: hz, chosenHz: chosen, rows: rows, mostRows: most, penInUse: pen)
+      precondition(l == nil || l?.chosen.rawValue == chosen)
+      return l?.reason
+    }
+    precondition(why(119.98, 144, pen: true) == .pen && why(119.98, 144, 2136, nil, pen: true) == .pen)
+    for (inUse, hz, chosen) in [(false, 119.98, 144), (true, 119.98, 120), (true, 119.98, nil), (true, 143.9, 144), (true, 60.0, 144), (true, 119.98, 75)] as [(Bool, Double, Int?)] {
+      precondition(why(hz, chosen, pen: inUse) == nil)
+    }
+    precondition(why(119.98, 144, 2403) == .size && why(119.98, 144, 2403, pen: true) == .size && why(90, 120, 2403, 2300) == .size)
+    precondition(why(119.98, 144, 2307) == nil && why(119.98, 144, 2308) == .size)
+    precondition(why(143.9, 144, 2403) == nil && why(119.98, 120, 2403) == nil && why(119.98, nil, 2403) == nil && why(119.98, 144, 2403, nil) == nil)
 
     let modes: [PianoDisplayModeCandidate] = [
       // 1600x1068 HiDPI (2.0x of 3200x2136)

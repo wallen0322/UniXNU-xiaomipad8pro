@@ -41,6 +41,7 @@ from pathlib import Path
 PROFILE_SYMMETRIC = 1
 CHECKSUM_BYTES = {0: 0, 1: 8, 2: 32}
 ZERO_BLOCK = 64 * 1024
+READ_BACK = 32 << 20
 RETRIES = 12
 
 
@@ -254,14 +255,30 @@ def _zero(out, at, length):
     out.write(b"\0" * length)
 
 
+def forget_pages(fd):
+    """What is read of the written file or disk FD next comes from the storage, not from memory. Its own pages are dropped, but on the tablet
+    that is not enough: the filesystem is on a loop device, which reads the partition through a cache of its own (loop.c without
+    direct I/O). Only the kernel's switch for all clean pages reaches that one (Linux, root)."""
+    if hasattr(os, 'posix_fadvise'):
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    for value in '41':   # 4: no line in the kernel's log for each 1
+        try:
+            with open('/proc/sys/vm/drop_caches', 'w') as switch:
+                switch.write(value)
+        except OSError:
+            return
+
+
 def _window_digest(out, offset, size):
     """The digest of the actually written file window, read back from TARGET: a stale byte or a skipped
-    block can never yield a "correct" digest over corrupted output."""
+    block can never yield a "correct" digest over corrupted output, nor a page that is right in memory only.
+    What was read is dropped again, so that all of it passes through the same little memory."""
     digest = hashlib.sha256()
     out.seek(offset)
     remaining = size
     while remaining:
-        want = min(1 << 20, remaining)
+        forget_pages(out.fileno())
+        want = min(READ_BACK, remaining)
         chunk = out.read(want)
         if len(chunk) != want:
             raise Invalid("AEA output window readback is short")
@@ -276,13 +293,15 @@ def _open_output(target):
     return os.fdopen(os.open(target, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644), "r+b")
 
 
-def decrypt(source, target, key, offset=0, progress=None, workers=None):
+def decrypt(source, target, key, offset=0, progress=None, workers=None, reread=None):
     """Write the plain archive into TARGET at OFFSET; return (size, sha256 of the written window).
 
     TARGET is opened without truncation, so a sparse file can receive the
     payload in a window. All-zero blocks are explicitly zeroed (hole-punched
     where supported), so a reused window never keeps stale bytes. The
     returned digest is read back from TARGET after the writes land.
+    REREAD(at, data) gives the archive's bytes from AT once more, in place of
+    DATA which did not authenticate, until it raises.
     """
     profile, auth, values = metadata(source)
     if profile & 0xFFFFFF != PROFILE_SYMMETRIC:
@@ -311,7 +330,16 @@ def decrypt(source, target, key, offset=0, progress=None, workers=None):
             raise Invalid("unsupported AEA layout")
         entry = 8 + CHECKSUM_BYTES[checksum]
 
-        def segment_job(prk, index, data, plain_size, expected_mac, expected_sum):
+        def segment_job(at, data, *segment):
+            while True:
+                try:
+                    return opened(data, *segment)
+                except Invalid:
+                    if not reread:
+                        raise
+                    data = reread(at, data)
+
+        def opened(data, prk, index, plain_size, expected_mac, expected_sum):
             k = _expand(prk, b"AEA_SK" + struct.pack("<I", index), 80)
             if not hmac.compare_digest(_mac(k[:32], data), expected_mac):
                 raise Invalid(f"AEA segment {index} authentication failed")
@@ -351,11 +379,12 @@ def decrypt(source, target, key, offset=0, progress=None, workers=None):
                         continue
                     if not 0 < packed <= segment:
                         raise Invalid("invalid AEA segment size")
+                    at = stream.tell()
                     data = stream.read(packed)
                     if len(data) != packed:
                         raise Invalid("truncated AEA segment")
                     checksum_bytes = headers[index * entry + 8:(index + 1) * entry]
-                    future = pool.submit(segment_job, prk, index, data, plain_size,
+                    future = pool.submit(segment_job, at, data, prk, index, plain_size,
                                          macs[32 + 32 * index:64 + 32 * index], checksum_bytes)
                     jobs.append((future, plain_size))
                     queued += plain_size

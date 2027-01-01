@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # 小米平板 8 Pro 的 macOS 桌面
 
-开发分支 `feature/native-macos` 基于上游 v1.3.6。以下行为需要用本分支构建的组件在平板上验证。
+开发分支 `feature/native-macos` 基于上游 v1.3.7（`413466e9b`）。以下行为需要用本分支构建的组件在平板上验证。
 
 移植前可查阅[上游与参考项目](upstream-tracking.md)，其中列出了五个仓库、各自的跟进重点和可直接交给助手的巡检提示词。
 
@@ -50,7 +50,7 @@
 
 本分支需要配套构建 PianoDpu、piano-power-settings、piano-panel-rate 和 Piano Monitor。功能默认关闭。打开「Piano Monitor → 刷新率 → 自适应 30–120 Hz」，也可以在 Piano Monitor 的「显示与手电筒」页开启。界面先确认内屏已切到 120 Hz，再保存选择。旧驱动和旧服务不显示开关。实验用的 `piano-dpu-still=1` 与该策略互斥。
 
-macOS「系统设置 → 显示器」继续显示固定档。自适应期间 macOS 看到的基准是 120 Hz。[驱动](../package/PianoDpu/DpuStill.h)在两路显示控制器上同步调整帧间消隐时间，采用分档调节。手动切到 60、90 或 144 Hz 会退出自适应。要锁定 120 Hz，在 Piano Monitor 关闭开关。睡眠期间沿用原有息屏策略。
+macOS「系统设置 → 显示器」继续显示固定档。自适应期间 macOS 看到的基准是 120 Hz。[驱动](../package/PianoDpu/DpuStill.h)在两路显示控制器上同步调整帧间消隐时间，采用分档调节。手动切到 60、90 或 144 Hz 会退出自适应。选了 144 Hz 时，上游会在使用触控笔或显示大小超出 144 Hz 能力时临时改为 120 Hz，面板会注明原因并保留 144 Hz 的选择。此时打开自适应，会把选择改为 120 Hz。要锁定 120 Hz，在 Piano Monitor 关闭开关。睡眠期间沿用原有息屏策略。
 
 | 场景 | 亮屏目标 |
 | --- | --- |

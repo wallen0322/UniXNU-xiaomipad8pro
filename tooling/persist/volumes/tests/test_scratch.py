@@ -11,13 +11,14 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
-from tooling.persist.volumes import direct  # noqa: E402
+from tooling.persist.volumes import apfs_vm, build_volumes, direct  # noqa: E402
 
 
 class ScratchReuse(unittest.TestCase):
@@ -90,14 +91,15 @@ class Zeros(unittest.TestCase):
     PIECE, START, LENGTH = 4 * direct.PAGE, 2 * direct.PAGE, 10 * direct.PAGE   # two pieces and a half
 
     def zero(self, discard, held=range(14), fault=None):
-        """(what zero() returned or raised, the pages that are not zero after it, the ranges it wrote, the progress). DISCARD: 'zeros'
+        """(what zero() returned or raised, the pages that are not zero after it, the ranges it wrote, the progress), and the ranges it
+        discarded in self.discards. DISCARD: 'zeros'
         (provisioning type 3), 'keeps' (type 2) or an errno; HELD: the pages of 14 that hold data; FAULT: the byte a write fails at."""
-        writes, progress = [], []
+        writes, progress, self.discards = [], [], []
 
         def ioctl(fd, request, argument):
             at, size = struct.unpack('<QQ', argument)
             if request == direct.BLKDISCARD:
-                self.assertEqual((at, size), (self.START, self.LENGTH))
+                self.discards.append((at, size, len(progress)))
                 if isinstance(discard, int):
                     raise OSError(discard, os.strerror(discard))
                 if discard == 'keeps':
@@ -112,6 +114,7 @@ class Zeros(unittest.TestCase):
             disk.write(b''.join((b'x' if page in held else b'\0') * direct.PAGE for page in range(14)))
             disk.flush()
             with mock.patch.object(direct.fcntl, 'ioctl', ioctl), mock.patch.object(direct, 'PIECE', self.PIECE), \
+                    mock.patch.object(direct, 'DISCARD', 2 * self.PIECE, create=True), \
                     mock.patch.object(direct.os, 'O_DIRECT', 0, create=True), contextlib.redirect_stdout(io.StringIO()):
                 try:
                     result = direct.zero(disk.name, self.START, self.LENGTH, lambda *seen: progress.append(seen))
@@ -124,7 +127,7 @@ class Zeros(unittest.TestCase):
     def test_a_device_that_reads_zeros_after_a_discard_is_not_written(self):
         result, left, writes, progress = self.zero('zeros')
         self.assertEqual((result, left, writes), (0, [0, 1, 12, 13], []))   # what lies around the range stays
-        self.assertEqual(progress, [(n * direct.PAGE, self.LENGTH) for n in (4, 8, 10)])
+        self.assertEqual(progress, [(n * direct.PAGE, self.LENGTH) for n in (0, 4, 8, 10)])
 
     def test_one_that_keeps_its_data_or_takes_no_discard_is_written_where_it_holds_some(self):
         for discard in ('keeps', errno.EOPNOTSUPP):
@@ -132,12 +135,63 @@ class Zeros(unittest.TestCase):
                 (2 * direct.PAGE, self.PIECE), (6 * direct.PAGE, self.PIECE), (10 * direct.PAGE, 2 * direct.PAGE)]))
             self.assertEqual(self.zero(discard, held=(1, 7))[:3], (self.PIECE, [1], [(6 * direct.PAGE, self.PIECE)]))
 
+    def test_the_range_is_discarded_in_pieces_with_progress_before_and_between(self):
+        """One ioctl over 40 GiB shows nothing until the device has answered for all of it, and a tablet that dies in it leaves no place."""
+        self.zero('zeros')
+        # (first byte, bytes, how many times progress had been told by then)
+        self.assertEqual(self.discards, [(self.START, 2 * self.PIECE, 1), (self.START + 2 * self.PIECE, 2 * direct.PAGE, 3)])
+        self.zero(errno.EOPNOTSUPP)
+        self.assertEqual(len(self.discards), 1)   # asked once
+
     def test_a_fault_names_its_place(self):
         fault = 6 * direct.PAGE
         error = self.zero('keeps', fault=fault)[0]
         self.assertEqual((error.errno, f'{self.PIECE} bytes at {fault}' in str(error)), (errno.EIO, True))
         error = self.zero(errno.EIO)[0]
         self.assertEqual((error.errno, 'discard' in str(error)), (errno.EIO, True))
+
+
+class Cryptexes(unittest.TestCase):
+    """build_volumes.cryptexes() over directories standing for the volumes; its scripts run with this computer's tools."""
+    FILES = {'OS/System/Library/dyld/dyld_shared_cache_arm64e': b'arm' * 5000, 'OS/usr/lib/a b.dylib': b'lib' * 3000, 'App/Applications/x': b'app',
+             'OS/System/Library/dyld/dyld_shared_cache_x86_64': b'not copied'}
+
+    def copy(self, storage):
+        """STORAGE(the volume): what the storage makes of the copy, seen once memory is dropped. self.printed: what was printed."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, data in self.FILES.items():
+                (root / 'in' / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / 'in' / name).write_bytes(data)
+            (root / 'm').mkdir()
+            (root / 'disk').touch()
+
+            def job(tools, name, container, volume, script, log, inputs, writable=True):
+                self.assertEqual(({key: kind for key, (_, kind) in inputs.items()}, volume), ({'App': 'apfs', 'OS': 'apfs'}, 2))
+                script = script.replace('/in/', f'{root}/in/').replace('/bin/busybox ', '').replace('/usr/bin/tar', 'tar')
+                run = subprocess.run(['bash', '-euo', 'pipefail', '-c', script], cwd=root / 'm', stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                log.write_text(run.stdout.replace(f'{root}/in/', '/in/'))
+                if run.returncode:
+                    raise apfs_vm.Failed(name)
+            self.printed = io.StringIO()
+            with mock.patch.multiple(build_volumes, volume_job=job, forget_pages=lambda fd: storage(root / 'm')), \
+                    contextlib.redirect_stdout(self.printed):
+                build_volumes.cryptexes(mock.Mock(work=root / 'tools'), (root / 'disk', 0, 1), root / 'os.dmg', root / 'app.dmg')
+            self.assertEqual({str(p.relative_to(root / 'm/Cryptexes')) for p in (root / 'm').rglob('*') if p.is_file()},
+                             {name for name in self.FILES if 'x86_64' not in name})
+
+    def test_a_right_copy_passes_without_the_files_left_out(self):
+        self.copy(lambda volume: None)
+        self.assertEqual(self.printed.getvalue(), '')
+
+    def test_a_file_the_storage_gives_back_wrong_fails_with_its_name(self):
+        def change(volume):
+            path = volume / 'Cryptexes/OS/usr/lib/a b.dylib'
+            path.write_bytes(path.read_bytes()[:4096] + b'?' + path.read_bytes()[4097:])
+        with self.assertRaisesRegex(ValueError, r'内存或存储.*（a b\.dylib）.*重试.* / .*memory or storage.*\(a b\.dylib\)') as caught:
+            self.copy(change)
+        self.assertLess(len(str(caught.exception)), 420)   # setup_server.MAX_ERROR_DETAIL
+        self.assertRegex(self.printed.getvalue(), r'\ACRYPTEX \./OS/usr/lib/a b\.dylib .*differ')
 
 
 if __name__ == '__main__':

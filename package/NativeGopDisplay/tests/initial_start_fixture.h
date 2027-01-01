@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
-#include "../GopColorBlock.h"
 #include "../GopSwapAccounting.h"
 #include "../GopModes.h"
 #include "../GopPanelPower.h"
@@ -332,7 +331,6 @@ struct NativeGopDisplay : IOMobileFramebufferLegacy {
   uint64_t fVBLDue = 0;
   unsigned fChosenMode = 0;
   uint32_t fDpuPcc = 0;
-  struct Blocks { bool set[2]; unsigned char raw[2][gopblock::kCurvePayloadLen]; } *fBlocks = nullptr;
   uint32_t chosenTimingID() const;
   IOReturn get_block(task *, unsigned, unsigned, const unsigned long long *, unsigned, unsigned char *, unsigned long) const;
   bool deferred() const { return gopmodes::kTimings[fChosenMode].hz != fRefreshHz; }
@@ -499,6 +497,11 @@ struct NativeGopDisplay : IOMobileFramebufferLegacy {
       assert(!connected && !registered);
       yuvPackedUnsupported = value;
       ++yuvPackedPublications;
+    } else if (!strcmp(key, "IOMFBSupportsICC")) {
+      // QuartzCore reads the limits when the display is registered, and takes a missing key as true.
+      assert(!connected && !registered && !value);
+      if (!acceptIccProperty) return false;
+      ++iccDeclined;
     } else if (!strcmp(key, "IOMFBSupportsGPLite")) {
       // the dedicated cursor plane is advertised exactly with the two-layer policy, before registration
       assert(!connected && !registered && fMaxLayers == 2 && maxLayers == 2 && value);
@@ -619,6 +622,8 @@ struct NativeGopDisplay : IOMobileFramebufferLegacy {
   unsigned gplitePublications = 0, gpliteRemovals = 0;
   bool yuvSupport = true, yuv420Unsupported = false, yuvPackedUnsupported = false;
   unsigned yuvSupportPublications = 0, yuv420Publications = 0, yuvPackedPublications = 0;
+  bool acceptIccProperty = true;
+  unsigned iccDeclined = 0;
   uint64_t maxLayers = 0;
   unsigned maxLayersBits = 0, layerPublications = 0, fMaxLayers = 1;
 };
@@ -672,8 +677,9 @@ void testFrameInfoNotifications()
   assert(at<io_user_reference_t>(&subscriber, kNotifyAsyncReference) == 0x1001);
   assert(at<io_user_reference_t>(&subscriber, kNotifyAsyncCallback) == 0x2000);
   assert(at<io_user_reference_t>(&subscriber, kNotifyAsyncRefcon) == 0x3000);
-  assert(d.supported_frame_info(4, &count, &key, &flags) == kIOReturnSuccess && count == 5 && !std::strcmp(key, "CA_mode"));
-  assert(d.set_notify_tag_mask_gated(3, &subscriber, 0x4000001f) == kIOReturnSuccess);
+  assert(d.supported_frame_info(4, &count, &key, &flags) == kIOReturnSuccess && count == 6 && !std::strcmp(key, "CA_mode"));
+  assert(d.supported_frame_info(5, &count, &key, &flags) == kIOReturnSuccess && !std::strcmp(key, "Min_FrameTime"));
+  assert(d.set_notify_tag_mask_gated(3, &subscriber, 0x4000003f) == kIOReturnSuccess);
   assert(d.set_notify_tag_mask_gated(3, &subscriber, 3) == kIOReturnSuccess);
   assert(d.set_frame_info_notification_state_gated(&subscriber, false) == kIOReturnSuccess);
   assert(at<uint32_t>(&subscriber, kNotifyMask) == 3);
@@ -696,16 +702,16 @@ void testFrameInfoNotifications()
   assert(!d.finfo_support_io_shared_queue());
   modelFrameInfoAddNotification(&d);
   assert(at<io_user_reference_t>(&subscriber, kNotifyAsyncReference) == 0x1001);
-  assert(d.supported_frame_info(2, &count, &key, &flags) == kIOReturnSuccess && count == 5 && !flags);
+  assert(d.supported_frame_info(2, &count, &key, &flags) == kIOReturnSuccess && count == 6 && !flags);
   assert(!std::strcmp(key, "Requested_presentation"));
-  assert(d.set_notify_tag_mask_gated(3, &subscriber, 0x8000001fu) == kIOReturnSuccess);
+  assert(d.set_notify_tag_mask_gated(3, &subscriber, 0x8000003fu) == kIOReturnSuccess);
   assert(d.set_frame_info_notification_state_gated(&subscriber, true) == kIOReturnSuccess);
-  assert(at<uint32_t>(&subscriber, kNotifyMask) == 0x8000001fu && at<uint64_t>(&subscriber, kNotifyLastTime) == 0);
+  assert(at<uint32_t>(&subscriber, kNotifyMask) == 0x8000003fu && at<uint64_t>(&subscriber, kNotifyLastTime) == 0);
   at<uint32_t>(&request, kSwapInfoB) = 42;
-  d.fFrameInfoPending = {7, 200, 220};
+  d.fFrameInfoPending = {7, 200, 220, 400000};  // shown at 60 Hz: the next frame is due 400000 ticks later
   d.completeDisplaySwap_gated(&request);
   assert((d.completed == kIOReturnSuccess && relbufCalls == 1 && relbufPacket == std::vector<uint64_t>{7, 220, 220}));
-  assert((frameInfoPacket == std::vector<uint64_t>{0x8000001f, 7, 200, 0, 0, 0, 0x23456789, 1, 42, 0, 0, 0}));
+  assert((frameInfoPacket == std::vector<uint64_t>{0x8000003f, 7, 200, 0, 0, 0, 0x23456789, 1, 42, 0, 0, 0, 400200, 0}));
   assert(d.notify_swap_done_gated(7, nullptr, nullptr, 0) == kIOReturnNotReady);
   assert(relbufCalls == 1);
   at<uint32_t>(&request, kSwapID) = 8;
@@ -952,6 +958,20 @@ void testGpliteFollowsLayers()
     d.acceptLayerProperty = false;
     assert(!d.start(&nub) && !d.registered && d.gplitePublications == 0 && !d.gplite);
   }
+  // The panel never registers without declining the ICC blocks.
+  {
+    NativeGopDisplay d;
+    d.status = kIOReturnSuccess;
+    d.reportedHz = 120;
+    assert(d.start(&nub) && d.registered && d.iccDeclined == 1);
+  }
+  {
+    NativeGopDisplay d;
+    d.status = kIOReturnSuccess;
+    d.reportedHz = 120;
+    d.acceptIccProperty = false;
+    assert(!d.start(&nub) && !d.registered);
+  }
   // The layer count and the dedicated cursor plane are published before the YUV capability and client attachment.
   policyKeys.clear();
   {
@@ -1020,6 +1040,7 @@ void testDpModePublication()
   lastNativeWidth = lastNativeHeight = 0;
   lastAspect = 0;
   assert(d.createDisplayAttributes());
+  assert(d.iccDeclined == 1);
   assert(elements.size() == 3);
   assert(elements[0].width == 1920 && elements[0].height == 1080 && elements[0].hz == 60 &&
          elements[0].id == hd);

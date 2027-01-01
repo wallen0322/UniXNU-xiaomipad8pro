@@ -7,7 +7,8 @@ Control starts enabled with the lamp off. Piano Monitor and the CLI accept reque
 from root and the console user. A duration is optional. The PMIC reports opens
 separately from shorts. The diagnostic boot options and example commands below
 are historical and no longer apply, as is the 85 °C processor limit (removed in
-W-453: the stock flash drivers read no processor temperature). Optical qualification
+W-453: the stock flash drivers read no processor temperature) and the 45 °C battery, low-supply
+and current-limit cut-offs (W-504: the stock torch path has none, its interrupt handler only logs). Optical qualification
 remains outstanding.
 
 ## Historical status (2026-11-27)
@@ -192,7 +193,12 @@ no channel outside the driver's set on (else "someone else drives this module").
 
 `PianoTorch : IOService` on IOPlatformExpertDevice, registered (found by class). Properties: `piano-torch`, `piano-torch-survey`,
 `piano-torch-state` (e.g. `on 50 mA (2 x 25 mA, itarget 4), off in 287 s`, `off (the time limit)`, `unavailable: ...`),
-`piano-torch-lit`, `piano-torch-ma`.
+`piano-torch-lit`, `piano-torch-ma`. A survey that cannot reach the module (windows, arbiter version, no APID) publishes
+`unavailable: <why>` too since W-515; before, the state stayed `starting` and nothing was published.
+
+Piano Monitor's tile puts the state in one line 1.5 s after a press. A chip of another processor (owner EE), another chip type or layout
+and a missing APID read "not supported on this tablet yet": no restart helps. `on ...; the module reports OPEN` reads "on, but the chip
+finds no lamp connected". A lit register state without any fault bit and without light cannot be told from a lit lamp.
 
 **From macOS (chosen: the least invasive, nothing else changes).** `setProperties` accepts `piano-torch-set` (mA, 0 = off, or a
 boolean) and `piano-torch-seconds` from an administrator only (`IOUserClient::clientHasPrivilege`, as PianoBacklight). The tool

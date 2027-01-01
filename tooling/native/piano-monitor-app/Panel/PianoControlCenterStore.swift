@@ -164,7 +164,8 @@ final class PianoControlCenterStore: ObservableObject {
   @Published var adaptiveRefresh: PianoAdaptiveRefresh?
   var adaptiveActive: Bool { refreshReading.scan.active == true }
   var adaptiveChosen: Bool { (refreshReading.scan.adaptive ?? adaptiveRefresh?.active ?? false) || adaptiveRefresh?.requested == true }
-  var refreshPreset: PianoRefreshPreset? { adaptiveActive ? nil : refreshReading.preset }
+  /// The fixed rate chosen. The panel may run at less for now (rateLowered).
+  var refreshPreset: PianoRefreshPreset? { adaptiveActive ? nil : loweredRate?.chosen ?? refreshReading.preset }
   var adaptiveAvailable: Bool { adaptiveRefresh != nil && (adaptiveChosen || refreshPresets.contains(.balanced120)) }
   var adaptiveNote: String {
     if refreshWish != nil { return PianoL10n.s(en: "Changing…", zh: "正在切换…") }
@@ -174,6 +175,8 @@ final class PianoControlCenterStore: ObservableObject {
     return PianoL10n.s(en: "30 Hz at rest, up to 120 Hz during use", zh: "静止时 30 Hz，操作时最高 120 Hz")
   }
   @Published var refreshPresets: [PianoRefreshPreset] = []   // the panel's rates at the current size: one button each
+  @Published private(set) var loweredRate: PianoLoweredRate?       // the rate chosen, while the panel runs at less
+  var rateLowered: PianoRateReason? { adaptiveActive ? nil : loweredRate?.reason }
   @Published private(set) var refreshWish: PianoRefreshPreset?     // asked for, and not answered yet
   @Published private(set) var refreshProblem: String?              // why the last wish did not take
   @Published private(set) var touchProblem: String?
@@ -193,6 +196,7 @@ final class PianoControlCenterStore: ObservableObject {
 
   @Published var torchAvailable: Bool = false
   @Published var torchLevelMa: Int32 = 0
+  @Published var torchProblem: String?        // why the last press had no effect
   @Published var torchChoiceMa: Int32 = 100   // the level the light is switched on with
   @Published var keepAwakeOn: Bool = false
   @Published var lidSleepOnBattery: Bool = true
@@ -235,6 +239,7 @@ final class PianoControlCenterStore: ObservableObject {
   var rateRefused: (PianoRefreshPreset) -> Bool = PianoProMotionBridge.panelRefused
   var readRate: () -> PianoRefreshReading = PianoProMotionBridge.readCurrentRefreshHz
   var readScan: () -> PianoPanelScan = { PianoPanelScan(MonitorRead.sysctlString("machdep.piano_dpu_idle_state")) }
+  var readLowered: (Double) -> PianoLoweredRate? = PianoProMotionBridge.lowered
   var readRates: () -> [PianoRefreshPreset] = PianoProMotionBridge.availablePresets
   var answerTime = Duration.milliseconds(600)   // the driver and PianoTouch have answered by then
   static let torchChoiceKey = "TorchLevel"
@@ -379,6 +384,8 @@ final class PianoControlCenterStore: ObservableObject {
     var reading = readRate()
     reading.scan = readScan()
     if refreshReading != reading { refreshReading = reading }
+    let lowered = reading.baseHz.flatMap(readLowered)
+    if loweredRate != lowered { loweredRate = lowered }
     let rates = readRates()
     if refreshPresets != rates { refreshPresets = rates }
   }
@@ -395,6 +402,7 @@ final class PianoControlCenterStore: ObservableObject {
     sayWayBack = false
     refreshProblem = nil
     touchProblem = nil
+    torchProblem = nil
   }
 
   // MARK: - User Actions
@@ -473,6 +481,8 @@ final class PianoControlCenterStore: ObservableObject {
   }
 
   func selectRefreshPreset(_ preset: PianoRefreshPreset, showHUD: Bool = false) {
+    // Chosen already: it comes back with the pen put away or another size. An adaptive choice is still to be cleared.
+    if rateLowered != nil && preset == refreshPreset && !adaptiveChosen { return }
     changeRefreshPreset(preset, adaptive: false, showHUD: showHUD)
   }
 
@@ -482,7 +492,7 @@ final class PianoControlCenterStore: ObservableObject {
     refreshCheck?.cancel()
     refreshWish = nil
     refreshProblem = nil
-    let previous = refreshReading.preset
+    let previous = loweredRate?.chosen ?? refreshReading.preset
     let restoreAdaptive = !adaptive && adaptiveActive
     if !adaptive && adaptiveChosen && !writeAdaptiveRefresh(false) {
       if showHUD, let problem = refreshProblem {
@@ -589,8 +599,8 @@ final class PianoControlCenterStore: ObservableObject {
     }
   }
 
+  /// Also without the driver: the answer then says so.
   func toggleTorch() {
-    guard torchAvailable else { return }
     onSetTorchLevel?(torchLevelMa > 0 ? 0 : torchChoiceMa)   // the driver's answer sets torchLevelMa
   }
 

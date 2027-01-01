@@ -14,19 +14,30 @@
 //   phase > 0:  latch + phase - one period (the same point of the grid, one period back: a time in the future is refused).
 // The heartbeat then sits `phase` after every latch, where the swap's completion is already visible to can_update_.
 // A swap that was not flipped (copied, re-shown, undrawn) reports nothing, as before: no time is made up.
-// Five-key classic transport adapted from yzddmr6/onepluspad-2pro-macos
+//
+// Min_FrameTime is the earliest time of the next frame: the reported time plus one period of the rate the swap was shown at.
+// QuartzCore (IOMFBServer::forward_frame_info_callback) keeps the difference as -[CAWindowServerDisplay minimumFrameTime]. The Metal
+// plugin's free wakeup spaces WindowServer's updates by it and takes 1/120 s when it is 0, whatever the mode. Max_FrameTime is not
+// offered: with both, SkyLight (SLCADisplay::evaluate_vrr) takes the panel for one of variable rate.
+// Classic transport (its first five keys) adapted from yzddmr6/onepluspad-2pro-macos
 // drivers/soc/display/NativeGopDisplay/GopFrameInfo.h (BSD-2-Clause-Patent).
 #pragma once
 #include <stdint.h>
 
 namespace gopframeinfo {
 
-constexpr uint32_t kCount = 5, kSplit = 0x80000000u;
+constexpr uint32_t kCount = 6, kSplit = 0x80000000u;
 inline constexpr const char *kNames[kCount] = {
-    "Presentation_time", "Presentation_delta", "Requested_presentation", "Flags", "CA_mode",
+    "Presentation_time", "Presentation_delta", "Requested_presentation", "Flags", "CA_mode", "Min_FrameTime",
 };
 enum : uint32_t { kOff = 0, kContinuous = 1, kAbsolute = 2 };   // the clock of the reported time
-constexpr int32_t kPhaseDefaultUs = 500, kPhaseMinUs = -4000, kPhaseMaxUs = 4000;
+constexpr int32_t kPhaseDefaultUs = 0, kPhaseMinUs = -4000, kPhaseMaxUs = 4000;   // 0: the rate's own, ratePhaseUs
+
+// The phase decides how long before a latch WindowServer's beat comes, and so whether a picture is ready for the next refresh. Measured
+// with injected touches, touch to picture (W-494): at 120 Hz with 500 an app's picture was 1.8 ms too late for the next refresh and
+// waited for the one after it, 20 ms; with -3000 15 to 17 ms, windows and animations as before. At 60 Hz -3000 is worse (29 ms, 25 with
+// 500), at 144 Hz both are the same.
+constexpr int32_t ratePhaseUs(int32_t set, uint32_t hz) { return set ? set : hz == 120 ? -3000 : 500; }
 
 constexpr bool validMode(uint32_t mode) { return mode <= kAbsolute; }
 // machdep.native_gop_frame_info_send (root, 0|1; boot arg native-gop-display-frame-info-send, default 1), the same-boot control and
@@ -88,13 +99,14 @@ struct Packet {
 // Classic type-3 async result. Echo optional mask bits and serialize the
 // requested known words only. Bit 31 requests low and high halves.
 inline Packet pack(uint32_t mask, uint32_t swap, uint64_t time, uint64_t previous,
-                   uint64_t requested = 0, uint64_t flags = 0, uint64_t caMode = 0)
+                   uint64_t requested = 0, uint64_t flags = 0, uint64_t caMode = 0, uint64_t period = 0)
 {
     Packet p;
     p.args[0] = mask;
     p.args[1] = swap;
     p.count = 2;
-    const uint64_t words[] = {time, previous && time >= previous ? time - previous : 0, requested, flags, caMode};
+    const uint64_t words[] = {time, previous && time >= previous ? time - previous : 0, requested, flags, caMode,
+                              time && period ? time + period : 0};
     for (unsigned bit = 0; bit < kCount; ++bit) {
         if (!(mask & (1u << bit)))
             continue;
@@ -112,14 +124,16 @@ inline Packet pack(uint32_t mask, uint32_t swap, uint64_t time, uint64_t previou
 // Work loop: the completing swap's time until notify_swap_done_gated asks for it. Swap ID 0 is a valid ID.
 struct Pending {
     uint32_t swap = 0;
-    uint64_t time = 0, absoluteLatch = 0;
-    uint64_t take(uint32_t expected, uint64_t *latch = nullptr)
+    uint64_t time = 0, absoluteLatch = 0, period = 0;   // period: one refresh at the rate this swap was shown at
+    uint64_t take(uint32_t expected, uint64_t *latch = nullptr, uint64_t *refresh = nullptr)
     {
         const bool matches = swap == expected;
         const uint64_t result = matches ? time : 0;
         if (latch)
             *latch = matches ? absoluteLatch : 0;
-        time = absoluteLatch = 0;
+        if (refresh)
+            *refresh = matches ? period : 0;
+        time = absoluteLatch = period = 0;
         return result;
     }
 };

@@ -104,7 +104,7 @@ with seconds between starts where fixed. Desktop one-shots run once per Aqua ses
 | spotlight-scope | S failure adaptive | Spotlight exclusions of a new store |
 | still-wallpaper | S once | the still stock picture for every account that never chose a wallpaper |
 | swap-vm | S once | the swap volume |
-| update | S once | `piano-update boot`: tells the boot guard that the desktop came, installs the userland of a self-update and undoes one that did not start ([tablet-update.md](tablet-update.md)) |
+| update | S once | `piano-update boot`: hands the touch driver the numbers of this tablet's panel ([touch.md](drivers/touch.md) §7), tells the boot guard that the desktop came, installs the userland of a self-update and undoes one that did not start ([tablet-update.md](tablet-update.md)) |
 | update-notices | S once | no badge, notice or download for a macOS update, which cannot be installed here |
 | usbnet-address | S failure 30 | the USB network's fixed address |
 | wifi-controls | S failure 10 | hands Wi-Fi to the system after the desktop is up |
@@ -112,11 +112,11 @@ with seconds between starts where fixed. Desktop one-shots run once per Aqua ses
 | osk-watch-loginwindow | L failure adaptive | decides when the on-screen keyboard is there at the login window |
 | touchkeyboard-loginwindow | L always adaptive | `PianoTouchKeyboard` above the login window |
 | rotated-loginwindow | L failure adaptive | rotation at the login window |
-| camera-default | D load | front camera as default |
+| camera-default | D load | the front camera for an account that chose none, once ([camera.md](drivers/camera.md)) |
 | icloud | D failure 60 | one line on whether what iCloud needs is ready ([README](../tooling/userland/icloud/README.md)) |
 | osk-watch | D failure adaptive | decides when the on-screen keyboard is there on the desktop and lock screen ([on-screen-keyboard.md](on-screen-keyboard.md)) |
 | touchkeyboard | D always adaptive | `PianoTouchKeyboard` on the desktop and lock screen |
-| panel-rate | D failure adaptive | the panel starts at 120 Hz, or at the rate it had, in each combination of displays macOS has no choice for; it touches each once |
+| panel-rate | D failure adaptive | the panel starts at 120 Hz, or at the rate it had, in each combination of displays macOS has no choice for; it touches each once. 144 Hz is 120 Hz while the pen is in use and at a size 144 Hz cannot carry |
 | passd-policy | D load | the Wallet daemon (uid 501): stock where the keystore and nfcd are there, held where one is absent; records what it reads in `passd-policy/status` |
 | pen | D failure adaptive | the Focus Pen: no pen scan while it charges, and the cursor on the panel ([README](../tooling/native/piano-pen/README.md)) |
 | rotated | D failure adaptive | rotation in the desktop |

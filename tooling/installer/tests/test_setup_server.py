@@ -14,8 +14,10 @@ from tablet_files import MODULES, Case, Fastboot, Release, Shell, sha, tablet
 import account_recipe
 import boot_slot
 import disks
+import feedback
 from layout import LAYOUT_SYSTEMS, LEAST_GIB, shares
 import setup_server as setup
+import memory_check
 
 SAMPLES = tablet.REPO / 'tooling/installer/ui/samples.jsonl'
 NONE = type(None)
@@ -57,8 +59,9 @@ class Protocol(Case):
             if 'fraction' in message:
                 self.assertEqual(message['percent'], int(message['fraction'] * 100 + 1e-9))
         elif screen == 'error':
-            allowed = {'screen', *self.SCREENS[screen], 'log_tail', 'feedback'}
-            self.assertIn(message.get('feedback', 'ready'), {'ready', 'sending', 'sent', 'failed'})
+            allowed = {'screen', *self.SCREENS[screen], 'log_tail', 'feedback', 'stopped'}   # stopped: the last run died (test_stopped_run.py)
+            self.assertIs(message.get('stopped', True), True)
+            self.assertIn(message.get('feedback', 'ready'), {'ready', 'sending', 'sent', 'failed', *(['offline'] if 'stopped' in message else [])})
             self.assertTrue({'screen', *self.SCREENS[screen]} <= set(message) <= allowed, line)
             if 'log_tail' in message:
                 self.assertIsInstance(message['log_tail'], (str, NONE), 'error.log_tail')
@@ -378,7 +381,9 @@ class Protocol(Case):
                  dict(action='default_account'), dict(action='confirm'))
         error = self.check(sent[-1])
         self.assertEqual((error['screen'], error['step'], error['can_reboot_android']), ('error', 'check', False))
-        self.assertIn('fastboot --set-active=b', error['detail'])
+        self.assertEqual(error['detail'], tablet.ON_B)   # all of it: the command for a computer, as there is no button
+        self.assertIn('fastboot --set-active=b && fastboot reboot', error['detail'])
+        self.assertNotIn('重启到澎湃 OS', error['detail'])
         self.assertEqual(t.log, [])
 
         # Restore Android on Slot B finishes with note='slot-b', reboot_in=0, and Reboot goes to reboot-bootloader.
@@ -514,6 +519,27 @@ class Protocol(Case):
         server.watch_host()
         server.handle(dict(action='reboot'))
         self.assertEqual((len(sent), reboots), (2, ['reboot']))
+
+    def test_the_page_says_that_the_memory_is_tested_and_then_shows_the_work_again(self):
+        t = self.tablet()
+        release, seen = Release(t), []
+        assemble = release.assemble
+
+        def suspects(**options):
+            options['release'].status('apple', 2, 4)
+            memory_check.suspect()
+            seen.append(json.loads(sent[-1])['detail']['en'])
+            memory_check.suspect()
+            return assemble(**options)
+        release.assemble = suspects
+        server, sent = self.server(t, release=release)
+        server.online = lambda: True
+        with mock.patch.object(memory_check, 'test', lambda: seen.append(json.loads(sent[-1])['detail']['en'])):
+            self.act(server, dict(action='mode', value='install'), dict(action='layout', id='macos', region='en_GB'),
+                     dict(action='default_account'), dict(action='confirm'))
+        self.assertEqual([self.check(line)['screen'] for line in sent][-1], 'done')
+        self.assertEqual(seen, ['This tablet returned wrong data; testing its free memory, about half a minute',
+                                'Fetching and verifying system files · 2 / 4'])
 
     def interrupt_download(self, cleanup_error=False):
         t = self.tablet()
@@ -801,8 +827,39 @@ class Protocol(Case):
         self.assertIn('Input/output error', self.check(sent[-1])['log_tail'])
         # A kernel log that cannot be read is no second failure.
         with mock.patch.object(server.probe.channel, 'run', side_effect=RuntimeError('dmesg: not permitted')):
-            server.report_kernel()
+            server.report(server.kernel_report())
         self.assertIn('KERNEL not read: dmesg: not permitted', server.log.text())
+
+    def test_the_log_names_the_storage_part_once_and_no_identity(self):
+        t = self.tablet()
+        host = t.root / 'sys/devices/platform/soc@0/1d84000.ufs'
+        unit = host / 'host0/target0:0:0/0:0:0:0'
+        for place, text in {
+                unit / 'vendor': 'SKhynix ', unit / 'model': 'HN8T05DEHKX073  ', unit / 'rev': 'A042', unit / 'queue_depth': '31',
+                unit / 'wwid': 'naa.fixture', unit / 'scsi_disk/0:0:0:0/provisioning_mode': 'unmap',
+                unit / 'block/sda/queue/discard_max_bytes': '4294967296', unit / 'block/sda/queue/discard_granularity': '1048576',
+                unit / 'block/sda/mq/0/nr_tags': '63', unit / 'block/sda/mq/1/nr_tags': '63',
+                host / 'device_descriptor/specification_version': '0x0310', host / 'device_descriptor/queue_depth': '0x20',
+                host / 'string_descriptors/serial_number': 'fixture-serial', host / 'auto_hibern8': '150000',
+                host / 'power_info/gear': 'HS_GEAR4', host / 'power_info/lane': '2', host / 'power_info/rate': 'HS_RATE_B',
+                t.root / 'sys/module/ufshcd_core/parameters/use_mcq_mode': 'Y'}.items():
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_text(text + '\n')
+        (unit / 'block/sda/device').symlink_to(unit)
+        (t.root / 'sys/class/block/sda').symlink_to(unit / 'block/sda')
+        whole = t.root / 'dev/disk/internal'
+        whole.unlink(missing_ok=True)
+        (t.root / 'dev/sda').touch()
+        whole.symlink_to(t.root / 'dev/sda')
+        line = setup.storage_line(lambda name: t.root / name.lstrip('/'))
+        self.assertEqual(line, 'CHECK note storage vendor=SKhynix model=HN8T05DEHKX073 rev=A042 spec=0x0310 device_queue=0x20 queue=31 '
+                               'hw_queues=2 mcq=Y gear=HS_GEAR4 lane=2 rate=HS_RATE_B auto_hibern8=150000 provisioning=unmap '
+                               'discard_max_bytes=4294967296 discard_granularity=1048576')
+        self.assertEqual(feedback.sanitize(line, []), line)   # a report keeps it
+        # What the kernel does not say is a dash, and the session goes on.
+        server, sent = self.server(self.tablet())
+        server.start()
+        self.assertEqual(server.log.text().count('CHECK note storage vendor=- '), 1)
 
     def test_offline_ready_skips_wifi_completely_for_update_and_install(self):
         # 1) Offline update when Shared/RAM cache holds 100% of verified artifacts: no Wi-Fi prompt, no piano-net invocation!
@@ -1107,6 +1164,9 @@ class Protocol(Case):
                     if active == 'b':
                         self.assertEqual(('位于 B 槽' in zh, 'is in slot B' in en), (android == 'b',) * 2)
                         self.assertEqual(('位于 A 槽' in zh, 'is in slot A' in en), (android == 'a',) * 2)
+                    if active == 'b' and android in ('b', 'unknown') and vab == 'none':
+                        self.assertIn('装一次官方更新，会换到 A 槽', zh)
+                        self.assertTrue(en.endswith('macOS only: install script with --fix-slot-a.'), en)   # nothing is cut off
                     if not shown and '--set-active=a' not in zh.split('仅装')[0]:
                         way = ('官方完整包', 'stock full ROM') if (system, active) == ('macos', 'a') else \
                             (f'原厂 boot_{active}', f'stock boot_{active} image') if system == 'no-kernel' else \

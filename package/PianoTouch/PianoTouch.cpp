@@ -92,9 +92,11 @@ extern "C" void piano_dpu_display_input(void);   // PianoDpu: input ends a still
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSBoolean.h>
+#include <libkern/c++/OSData.h>
 #include <libkern/libkern.h>
 #include <kern/clock.h>
 #include <kern/thread.h>
+#include <kern/sched_prim.h>
 #include <pexpert/pexpert.h>
 #include <stdarg.h>
 #include "Nt36532.h"
@@ -107,6 +109,7 @@ extern "C" void piano_dpu_display_input(void);   // PianoDpu: input ends a still
 #include "TouchNative.h"
 #include "TouchTrackpad.h"
 #include "Se2Bus.h"
+#include "PanelNumbers.h"
 #include "PianoTouchCalibration.h"   // generated (tooling/k27/gen-touch-calibration.py) into the ignored out/ tree
 #include "SmmuStream.h"
 #include "TouchWake.h"
@@ -129,6 +132,7 @@ namespace { pianoperf::InputNotifier gPerfInput; }   // PianoThermal's input boo
 #endif
 extern "C" {
 #include "GeniSpi.h"
+uint64_t thread_get_runtime_self(void);   // the calling thread's CPU time (mach_absolute_time units), as PianoThermal takes it
 }
 
 using namespace pianotouch;
@@ -345,8 +349,9 @@ void dmaClean(void *, void *p, size_t n) { dmaCache(p, n, 0); }
 void dmaCleanInval(void *, void *p, size_t n) { dmaCache(p, n, 1); }
 void dmaInval(void *, void *p, size_t n) { dmaCache(p, n, 2); }
 
-// The engine's register callbacks. The delay: with SE DMA the first polls of a transfer spin (1 us), later ones sleep (1 ms), so a
-// frame read (2-5 ms) does not hold a CPU. In FIFO mode every poll spins (the FIFO is 64 bytes: the engine waits for each refill).
+// The engine's register callbacks. The wait for a transfer: with SE DMA one sleep for its time on the wire (seWaiting), then polls
+// that spin (1 us and three register reads each), and past kSpinPolls sleep (1 ms). The spinning alone held a CPU for the whole of a
+// frame read (2.3 ms at 19.2 MHz): a poll takes several times its 1 us. In FIFO mode every poll spins (the FIFO is 64 bytes: the engine waits for each refill).
 // poll_limit is set per transfer from its length and the rate (PianoTouch::pollLimit): twice the time on the wire, plus a margin.
 constexpr unsigned kSpinPolls = 300;
 unsigned gDelayCalls;
@@ -361,6 +366,37 @@ void seDelay(void *, unsigned us)
 {
   if (!gDelaySleeps || ++gDelayCalls <= kSpinPolls) IODelay(us);
   else IOSleep(1);
+}
+uint64_t cpuNs()
+{
+  uint64_t ns = 0;
+  absolutetime_to_nanoseconds(thread_get_runtime_self(), &ns);
+  return ns;
+}
+// The waits of all transfers so far; only the frame thread uses the bus.
+struct EngineWait {
+  uint64_t beganNs = 0, ns = 0;
+  uint32_t khz = 0, sleeps = 0, late = 0, polls = 0;
+  bool slept = false;
+} gWait;
+void seWaiting(void *, size_t len)
+{
+  if (!len) {
+    gWait.ns += cpuNs() - gWait.beganNs;
+    gWait.polls += gDelayCalls;
+    if (gWait.slept && !gDelayCalls) ++gWait.late;
+    return;
+  }
+  gWait.beganNs = cpuNs();
+  gDelayCalls = 0;
+  const uint32_t us = gDelaySleeps ? wireSleepUs(len, gWait.khz) : 0;
+  gWait.slept = us != 0;
+  if (!us) return;
+  ++gWait.sleeps;
+  // A deadline to the microsecond and without coalescing (as PianoNativeUfs waits for its commands); IOSleep's unit is 1 ms.
+  assert_wait_timeout_with_leeway((event_t)&gWait, THREAD_UNINT, TIMEOUT_URGENCY_SYS_CRITICAL | TIMEOUT_URGENCY_LEEWAY, us, 0,
+                                  NSEC_PER_USEC);
+  thread_block(THREAD_CONTINUE_NULL);
 }
 
 uint32_t smmuRead(uint32_t off) { return rd32(gSmmu.va + off); }
@@ -684,6 +720,10 @@ class PianoTouch : public IOService {
   // The pen (PenEvents.h). The Bluetooth side (PianoPenReports) fills fPenForce under fPenLock and counts fPenLinks; the frame thread
   // does the rest. fPenAllowed: the user's agent, false while the pen lies on its charger or is turned off (PianoPenScan).
   stylus::StylusStream fStylus;
+  // The panel's numbers from root (PanelNumbers.h), in place of what a private build has built in. fNumbers: in use, the frame thread's
+  // alone. fNumbersNext: the last delivery, checked, under fNumbersLock until the frame thread takes it.
+  PanelNumbers *fNumbers = nullptr, *volatile fNumbersNext = nullptr;
+  IOLock *fNumbersLock = nullptr;
   stylus::PenInput fPen{kUnitPenCalibration};
   stylus::PenPanel fPenPanel;
   stylus::PenScan fPenScan;
@@ -703,6 +743,10 @@ class PianoTouch : public IOService {
   uint32_t fDuplicatePeeks = 0, fStormDrains = 0, fBackoff16 = 0, fBackoff32 = 0;
 
   uint32_t fReDozes = 0, fReDozeAcks = 0, fReDozeErrors = 0;
+  IdleDoze fIdleDoze;
+  IdleDoze::Send fDozeFor = IdleDoze::Send::none;   // whose command fDoze waits for (none: the stale-interrupt path's)
+  uint32_t fIdleAsks = 0, fIdleAcks = 0, fIdleErrors = 0;
+  FrameCost fCost;
   uint32_t fRateKhz = 0;   // the SPI rate the GENI divider gives
   bool fRateProven = false;   // the controller's CRC took an image at it
   int fPanel = kPanelUnknown;   // gpio100: the firmware image's panel
@@ -742,6 +786,7 @@ class PianoTouch : public IOService {
   bool liveContact() const;
   void quiesce();
   uint32_t readAnnounced();
+  void idleDozeStep(uint64_t now, uint32_t &wait);
   uint32_t serviceStep(const MatrixConfig &mc, bool &armed);
 
   void watchEventServices();
@@ -764,6 +809,8 @@ class PianoTouch : public IOService {
   void contacts(uint64_t now);
   void touches(uint64_t now);
   void cancelTouches(uint64_t now);
+  IOReturn numbersFrom(OSData *data);
+  void takeNumbers(MatrixConfig &mc);
   void publishPen();
   void penStep();
   void penFrame(const uint8_t *packet, uint64_t now);
@@ -914,7 +961,7 @@ bool PianoTouch::start(IOService *provider)
   else if (kUnitCalibrationPresent)
     note("calibration: unit file (sha256 %s) INVALID: none (linear map)", kUnitCalibrationSha);
   else
-    note("calibration: none (linear map)");
+    note("calibration: none built in: linear map until this tablet's own numbers come (%s)", kNumbersProperty);
   if (kUnitInvertYOverride >= 0)
     note("orientation: this unit's Y %s by the build (PIANO_TOUCH_INVERT_Y=%d): piano-touch-flip=auto takes it; an explicit "
          "piano-touch-flip still wins", kUnitInvertYOverride ? "reversed" : "as the processor gives it", kUnitInvertYOverride);
@@ -948,6 +995,10 @@ bool PianoTouch::start(IOService *provider)
       note("inject: no memory: no injection");
     }
   }
+  fNumbersLock = IOLockAlloc();
+  // The pen's Bluetooth side from here on, with its numbers or not: a pen that connects before they come must not go to macOS's keyboard
+  // driver, which would keep it.
+  if (gArgs.level >= 2 && (fPenLock = IOLockAlloc())) __atomic_store_n(&gPenTouch, this, __ATOMIC_RELEASE);
   publishPen();
   registerTouchSysctls(this);
   fChip.txBytes = 63 * 1024 + 8;
@@ -1323,6 +1374,8 @@ bool PianoTouch::geniUp()
   }
   gDelaySleeps = fSpi.use_dma;
   fRateKhz = (c.seHz / div) / 1000;
+  gWait.khz = fRateKhz;
+  fSpi.waiting = seWaiting;
   for (unsigned pass = 0; pass < 2; ++pass) {
     const bool irqOn = gArgs.seirq == 2 || (gArgs.seirq == 0 && pass == 1);
     fSpi.poll_only = irqOn ? 2 : 1;
@@ -1568,12 +1621,13 @@ IOReturn PianoTouch::callPlatformFunction(const OSSymbol *name, bool wait, void 
 
 // The same from user space (IORegistryEntrySetCFProperty): "piano-touch-rotation" = 0/90/180/270, from root or the console user (the
 // rotation agent runs as the logged-in user; a user process can choose only among the four rotations). "PianoPenScan" = false keeps the
-// controller from looking for the pen, true lets it while the pen is connected.
+// controller from looking for the pen, true lets it while the pen is connected. "PianoTouchNumbers": root's alone (numbersFrom).
 IOReturn PianoTouch::setProperties(OSObject *properties)
 {
   OSDictionary *d = OSDynamicCast(OSDictionary, properties);
   OSNumber *degrees = d ? OSDynamicCast(OSNumber, d->getObject(PAT_PROPERTY)) : nullptr;
   OSBoolean *scan = d ? OSDynamicCast(OSBoolean, d->getObject(kPenScanProperty)) : nullptr;
+  if (OSObject *numbers = d ? d->getObject(kNumbersProperty) : nullptr) return numbersFrom(OSDynamicCast(OSData, numbers));
   if (!scan && (!degrees || !gArgs.rotate)) return IOService::setProperties(properties);   // as before this override (unsupported)
   if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess &&
       IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeConsoleUser) != kIOReturnSuccess)
@@ -1585,6 +1639,28 @@ IOReturn PianoTouch::setProperties(OSObject *properties)
   }
   if (degrees->unsigned64BitValue() > 270 || !pat_request(&fRotation, degrees->unsigned32BitValue())) return kIOReturnBadArgument;
   __atomic_store_n(&fRotationSource, "setProperties", __ATOMIC_RELAXED);
+  return kIOReturnSuccess;
+}
+
+// Root's numbers of the panel (PanelNumbers.h), checked here, taken by the frame thread (takeNumbers). The last ones count.
+IOReturn PianoTouch::numbersFrom(OSData *data)
+{
+  if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess) return kIOReturnNotPrivileged;
+  if (!fNumbersLock) return kIOReturnNotReady;
+  PanelNumbers *n = static_cast<PanelNumbers *>(IOMallocZeroData(sizeof(PanelNumbers)));
+  if (!n) return kIOReturnNoMemory;
+  const char *why = data ? readNumbers(static_cast<const uint8_t *>(data->getBytesNoCopy()), data->getLength(), *n) : "not data";
+  if (why) {
+    note("calibration: numbers NOT taken: %s", why);
+    IOFreeData(n, sizeof(PanelNumbers));
+    return kIOReturnBadArgument;
+  }
+  IOLockLock(fNumbersLock);
+  PanelNumbers *before = fNumbersNext;
+  __atomic_store_n(&fNumbersNext, n, __ATOMIC_RELEASE);
+  IOLockUnlock(fNumbersLock);
+  if (before) IOFreeData(before, sizeof(PanelNumbers));
+  wakeWorker();
   return kIOReturnSuccess;
 }
 
@@ -1989,6 +2065,18 @@ void PianoTouch::nativeStatus(char *out, size_t size)
   append(out, size, used, " irq_redoze=%u irq_redoze_acks=%u irq_redoze_errors=%u",
          __atomic_load_n(&fReDozes, __ATOMIC_RELAXED), __atomic_load_n(&fReDozeAcks, __ATOMIC_RELAXED),
          __atomic_load_n(&fReDozeErrors, __ATOMIC_RELAXED));
+  // The idle mode asked for after a touch (TouchPace.h IdleDoze); idle_quiet: the controller announces no stream of frames now.
+  append(out, size, used, " idle_asks=%u idle_acks=%u idle_errors=%u idle_quiet=%u",
+         __atomic_load_n(&fIdleAsks, __ATOMIC_RELAXED), __atomic_load_n(&fIdleAcks, __ATOMIC_RELAXED),
+         __atomic_load_n(&fIdleErrors, __ATOMIC_RELAXED), __atomic_load_n(&fQuiet.quiet, __ATOMIC_RELAXED) ? 1u : 0u);
+  // What a frame costs (TouchPace.h FrameCost), sums: divide the difference of two readings by that of cost_frames.
+  append(out, size, used, " cost_frames=%u cost_read_us=%llu cpu_wait_us=%llu cpu_copy_us=%llu cpu_decode_us=%llu",
+         __atomic_load_n(&fCost.frames, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&fCost.readUs, __ATOMIC_RELAXED),
+         (unsigned long long)__atomic_load_n(&fCost.waitNs, __ATOMIC_RELAXED) / 1000,
+         (unsigned long long)__atomic_load_n(&fCost.copyNs, __ATOMIC_RELAXED) / 1000,
+         (unsigned long long)__atomic_load_n(&fCost.decodeNs, __ATOMIC_RELAXED) / 1000);
+  append(out, size, used, " wait_sleeps=%u wait_late=%u wait_polls=%llu", __atomic_load_n(&fCost.sleeps, __ATOMIC_RELAXED),
+         __atomic_load_n(&fCost.late, __ATOMIC_RELAXED), (unsigned long long)__atomic_load_n(&fCost.polls, __ATOMIC_RELAXED));
   append(out, size, used, " penframes=%u penrel=%u penbad=%u pengap=%u penlost=%u", fPen.frames, fPen.releases, fStylus.bad,
          fPen.range.longestGapMs, fPen.range.lost);
   append(out, size, used, " touch_mode=%u mode_switches=%u mt_published=%u mt_reports=%u mt_errors=%u",
@@ -2024,17 +2112,44 @@ void PianoTouch::cancelTouches(uint64_t now)
 }
 
 // ------------------------------------------------------------------------------------------------------------- the pen's frames
-// From start on, as the touch screen: WindowServer finds the service before the first pen. Without this unit's numbers for the pen there
-// is none, and macOS keeps the pen's Bluetooth device to itself.
-void PianoTouch::publishPen()
+// The numbers of the fitted panel, between two frames and with nothing on the glass, so that no contact jumps; the frame thread. A second
+// delivery is the same. Which way the axes go was decided at the start and stays.
+void PianoTouch::takeNumbers(MatrixConfig &mc)
 {
-  if (gArgs.level < 2) return;
-  if (!kUnitPenCalibrationPresent) {
-    note("pen: this unit's calibration has no numbers for it: no pen");
+  if (!__atomic_load_n(&fNumbersNext, __ATOMIC_ACQUIRE) || liveContact() || fPen.near()) return;
+  IOLockLock(fNumbersLock);
+  PanelNumbers *n = fNumbersNext;
+  __atomic_store_n(&fNumbersNext, nullptr, __ATOMIC_RELEASE);
+  IOLockUnlock(fNumbersLock);
+  const bool boe = n->fingers.projectVendorId == kVendorBoe;
+  if (boe != (fPanel == kPanelBoe)) {
+    note("calibration: numbers NOT taken: they are of the %s panel, this one is %s", boe ? "BOE" : "CSOT", boe ? "CSOT" : "BOE");
+    IOFreeData(n, sizeof(PanelNumbers));
     return;
   }
-  fPenLock = IOLockAlloc();
-  PianoPenService *s = fPenLock ? OSTypeAlloc(PianoPenService) : nullptr;
+  note("calibration: this tablet's own numbers taken (%s panel): fingers%s", boe ? "BOE" : "CSOT", n->hasPen ? " and pen" : ", none for the pen");
+  PanelNumbers *before = fNumbers;
+  if (!n->hasPen && before && before->hasPen) {   // the pen keeps what it has
+    n->pen = before->pen;
+    n->hasPen = true;
+  }
+  fNumbers = n;
+  mc.cal = &n->fingers;
+  matrixCalibrate(*fMatrix, mc.cal);
+  if (n->hasPen) fPen.recalibrate(n->pen);
+  if (before) IOFreeData(before, sizeof(PanelNumbers));
+  if (!fPenService) publishPen();
+}
+
+// With the pen's numbers, from the start on or once they came (takeNumbers). Without them there is no pen: it connects, and never writes.
+void PianoTouch::publishPen()
+{
+  if (!fPenLock) return;
+  if (!kUnitPenCalibrationPresent && !(fNumbers && fNumbers->hasPen)) {
+    note("pen: no numbers of this panel for it: no pen until they come");
+    return;
+  }
+  PianoPenService *s = OSTypeAlloc(PianoPenService);
   if (!s || !s->init() || !s->attach(this)) {
     OSSafeReleaseNULL(s);
   } else if (!s->start(this)) {
@@ -2048,7 +2163,6 @@ void PianoTouch::publishPen()
   fPenService = s;
   setProperty(kPenScanProperty, false);
   setProperty(kPenInUseProperty, false);
-  __atomic_store_n(&gPenTouch, this, __ATOMIC_RELEASE);
 }
 
 // The Bluetooth side: a pen connected or went, one of its reports.
@@ -2488,7 +2602,7 @@ int sysctlTouchInject(struct sysctl_oid *, void *, int, struct sysctl_req *req)
 {
   PianoTouch *t = __atomic_load_n(&gTouch, __ATOMIC_ACQUIRE);
   if (!t) return ENOENT;
-  char line[1024];
+  char line[1792];
   t->nativeStatus(line, sizeof line);
   int e = SYSCTL_OUT(req, line, strlen(line) + 1);
   if (e || !req->newptr) return e;
@@ -2508,7 +2622,7 @@ int sysctlTouchNative(struct sysctl_oid *, void *, int, struct sysctl_req *req)
 {
   PianoTouch *t = __atomic_load_n(&gTouch, __ATOMIC_ACQUIRE);
   if (!t) return ENOENT;
-  char line[1024];
+  char line[1792];
   t->nativeStatus(line, sizeof line);
   int e = SYSCTL_OUT(req, line, strlen(line) + 1);
   if (e || !req->newptr) return e;

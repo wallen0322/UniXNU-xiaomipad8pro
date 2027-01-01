@@ -21,6 +21,7 @@ def extract(pkg, out):
     # the OS metaclass boilerplate and the public IOKit override declarations.
     fields = section(driver, '  enum class BusKind', '\npublic:')
     (out / 'fields.inc').write_text(fields)
+    (out / 'wait.inc').write_text(section(driver, 'void seDelay(', 'uint32_t smmuRead('))
     (out / 'args.inc').write_text(section(driver, 'struct Args {', 'uint32_t bootArg('))
     current = '#include "TouchWorker.inc"' in driver
     names = ['step', 'busXfer', 'identify', 'firmware', 'startScanning', 'frame', 'contacts',
@@ -32,7 +33,7 @@ def extract(pkg, out):
     methods = [section(driver, 'TrackConfig trackConfig()', 'void note('),
                section(driver, 'static const char *command(', 'bool PianoTouch::startScanning()')]
     if current:
-        names.append('halfRate')
+        names += ['halfRate', 'takeNumbers']
         methods += ['#include "TouchDisplay.inc"', '#include "TouchWorker.inc"', '#include "TouchRelease.inc"']
     else:
         names += ['run', 'latchIrq', 'clearLatch', 'armIrq', 'serve', 'displayKick', 'displayState',
@@ -67,7 +68,13 @@ def main():
         subprocess.run(list(args), check=True, cwd=out)
     run(*c, '-c', pkg / 'GeniSpi.c', '-o', 'geni.o')
     run(*cpp, tests / 'n52_replay.cpp', 'geni.o', '-o', 'replay')
-    run('./replay')
+    # The scenarios after the 16th simulate seconds to minutes of frames: one process each, at the same time.
+    parts = [('0', '16')] + [(str(n), str(n + 1)) for n in range(16, 26)] + [('26',)]
+    running = [subprocess.Popen(['./replay', *part], cwd=out) for part in parts] if current else []
+    if not current:
+        run('./replay')
+    if any([process.wait() for process in running]):
+        raise SystemExit('replay failed')
     if current:
         for name in ['n52_spi_timing', 'n52_display', 'n52_wake']:
             run(*cpp, tests / (name + '.cpp'), '-o', name)

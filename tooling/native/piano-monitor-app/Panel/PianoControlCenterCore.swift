@@ -656,8 +656,11 @@ public struct PianoRefreshReading: Equatable, Sendable {
     measuredHz = measuredMilliHz.flatMap { Self.valid($0 / 1000) }
   }
 
+  /// The fixed rate in force: what the driver was last set to, else macOS's mode. The still rate of 30 Hz is none.
+  var baseHz: Double? { scan.selectedHz ?? configuredHz }
+
   var preset: PianoRefreshPreset? {
-    (scan.selectedHz ?? configuredHz).flatMap { PianoProMotionCore.nearestPreset(forRefreshHz: $0) }
+    baseHz.flatMap { PianoProMotionCore.nearestPreset(forRefreshHz: $0) }
   }
 
   var measurement: String {
@@ -666,7 +669,7 @@ public struct PianoRefreshReading: Equatable, Sendable {
   }
 
   var setting: String {
-    (scan.selectedHz ?? configuredHz).map { String(format: "%.0f Hz", $0) } ?? PianoL10n.s(en: "Unknown", zh: "未知")
+    baseHz.map { String(format: "%.0f Hz", $0) } ?? PianoL10n.s(en: "Unknown", zh: "未知")
   }
 
   var current: String? {
@@ -681,9 +684,28 @@ public struct PianoRefreshReading: Equatable, Sendable {
   }
 }
 
+/// Why the panel runs at less than the rate chosen: the desktop's size, which the display core cannot scale that often, or the pen.
+public enum PianoRateReason: Equatable, Sendable {
+  case size, pen
+}
+
+public struct PianoLoweredRate: Equatable, Sendable {
+  public let chosen: PianoRefreshPreset
+  public let reason: PianoRateReason
+}
+
 public enum PianoProMotionCore {
   public static func nearestPreset(forRefreshHz hz: Double) -> PianoRefreshPreset? {
     PianoRefreshPreset.allCases.first { abs(Double($0.rawValue) - hz) < 1.0 }
+  }
+
+  /// The rate chosen and what keeps the panel below it, as piano-panel-rate decides it. mostRows: what the driver scales at the rate
+  /// chosen (nil: it does not say). The size comes first: with the pen put away it would still hold.
+  public static func lowered(measuredHz: Double, chosenHz: Int?, rows: Int, mostRows: Double?, penInUse: Bool) -> PianoLoweredRate? {
+    guard let measured = nearestPreset(forRefreshHz: measuredHz),
+          let chosen = chosenHz.flatMap(PianoRefreshPreset.init), chosen.rawValue > measured.rawValue else { return nil }
+    if let mostRows, Double(rows) > mostRows { return PianoLoweredRate(chosen: chosen, reason: .size) }
+    return penInUse && chosen == .max144 && measured == .balanced120 ? PianoLoweredRate(chosen: chosen, reason: .pen) : nil
   }
 
   /// The rates a button may stand for: those macOS has at the current size.
@@ -794,6 +816,20 @@ public enum PianoProMotionBridge {
     return PianoRefreshReading(configuredHz: configured, measuredMilliHz: driverNumber("PianoDpu", "piano-dpu-refresh-mhz"))
   }
 
+  private static let rateAgent = "com.unixnu.piano-panel-rate" as CFString, chosenRate = "PreferredRefreshRate" as CFString
+
+  /// The user's rate while piano-panel-rate has the panel at a lower one, and why; else nil.
+  public static func lowered(measuredHz: Double) -> PianoLoweredRate? {
+    CFPreferencesAppSynchronize(rateAgent)
+    let chosen = CFPreferencesCopyAppValue(chosenRate, rateAgent) as? Int
+    let mode = CGDisplayCopyDisplayMode(resolveBuiltinDisplayID())
+    return PianoProMotionCore.lowered(
+      measuredHz: measuredHz, chosenHz: chosen,
+      rows: mode.map { min($0.pixelWidth, $0.pixelHeight) } ?? 0,   // a turned display swaps them
+      mostRows: chosen.flatMap { driverNumber("PianoDpu", "piano-dpu-scale-rows-\($0)") },
+      penInUse: driverNumber("PianoTouch", "PianoPenInUse") == 1)
+  }
+
   /// Asks macOS for the rate at the current size. macOS keeps the choice and piano-panel-rate notes it for displays not met before, as
   /// it does with one from System Settings. What the panel made of it: panelRefused().
   @discardableResult
@@ -801,7 +837,8 @@ public enum PianoProMotionBridge {
     guard let (panel, cur, modes, candidates) = modesOfPanel() else {
       return false
     }
-    if abs(cur.refreshRate - Double(preset.rawValue)) < 1.0 { return true }
+    let lowered = lowered(measuredHz: cur.refreshRate) != nil
+    if !lowered, abs(cur.refreshRate - Double(preset.rawValue)) < 1.0 { return true }
     guard let idx = PianoProMotionCore.selectModeIndex(
       candidates: candidates,
       currentWidth: cur.width,
@@ -822,6 +859,10 @@ public enum PianoProMotionBridge {
       return false
     }
     guard CGCompleteDisplayConfiguration(cfg, .permanently) == .success else { return false }
+    if lowered {   // 120 Hz is what the agent sees already: it would not know that it is a choice now
+      CFPreferencesSetAppValue(chosenRate, preset.rawValue as CFNumber, rateAgent)
+      CFPreferencesAppSynchronize(rateAgent)
+    }
     notify_post(notifyName)
     return true
   }

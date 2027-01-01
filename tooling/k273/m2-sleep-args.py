@@ -136,7 +136,9 @@ BASE_TAIL = (
 STAGE2 = ('piano-sleep-state=3', 'piano-sleep-wake=23', 'piano-llcc-island-live=1', 'piano-gpu-suspend=1',
           'piano-wcn-sleep-release=1', 'piano-dark-idle=15', 'piano-sleep-sched=1')
 
-CPU_OVERRIDES = ('piano-cpufreq-walt=1', 'piano-cpufreq-sweep=1')
+# piano-oryon-prime-pull (k27 0151, 0181): a Prime CPU that falls idle fetches the busiest-priority worker from cpu0-5. Without it a thread
+# that woke with both Prime CPUs busy stays on cpu0-5 until it blocks. The stock scheduler brings it back too (sched_upmigrate).
+CPU_OVERRIDES = ('piano-cpufreq-walt=1', 'piano-cpufreq-sweep=1', 'piano-oryon-prime-pull=1')
 GPU_OVERRIDES = ('piano-gpu-dcvs-min=342',)
 
 # The NPU daily set (D1 2026-12-16, docs/drivers/cdsp.md): the CDSP + FastRPC kexts now default on (S47+), and

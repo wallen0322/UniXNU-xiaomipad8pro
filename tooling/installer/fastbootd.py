@@ -14,8 +14,9 @@ import subprocess
 import sys
 import time
 
+import board
 from layout import CFG, need
-from local import LocalFastboot, LocalSerial, no_hold
+from local import LocalFastboot, LocalSerial, no_hold, starts
 
 MISC = '/dev/disk/by-partlabel/misc'
 SECTOR = 4096
@@ -27,6 +28,8 @@ RESTART2 = (142, 0xfee1dead, 672274793, 0xa1b2c3d4)   # arm64's reboot(2), its m
 def request(shell, fastboot):
     """Write the request and read it back. Arguments left there for recovery go: they could be those of a wipe."""
     no_hold(shell)
+    need(starts(fastboot.marks()) == board.SLOT, '下次启动不是 A 槽，进不了 fastbootd（未写入任何数据） / The next start is not slot A, so there is no '
+         'fastbootd (nothing was written)', 'home-slot')
     with shell.path(MISC).open('rb') as misc:
         old = misc.read(SECTOR)
     need(len(old) == SECTOR, 'misc 读不出来（未写入任何数据） / misc cannot be read (nothing was written)', 'misc')

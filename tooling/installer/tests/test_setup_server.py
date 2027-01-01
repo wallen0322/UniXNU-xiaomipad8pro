@@ -476,6 +476,18 @@ class Protocol(Case):
         self.assertEqual((error['screen'], reboots), ('error', []))
         self.assertIn('boot_a', error['detail'])
 
+    def test_fastbootd_is_not_asked_for_while_another_slot_starts_next(self):
+        for marks in (dict(a=0x6B, b=0x3F), dict(a=0x3B, b=0x3B)):   # started from boot_b and not led back; no slot active
+            t, reboots = self.installed('macos'), []
+            misc = t.root / 'dev/disk/by-partlabel/misc'
+            misc.write_bytes(bytes(8192))
+            server, sent = self.server(t, reboot=reboots.append)
+            with mock.patch.object(Fastboot, 'marks', lambda self: marks):
+                self.act(server, dict(action='reboot_fastbootd'))
+            error = self.check(sent[-1])
+            self.assertEqual((error['screen'], reboots, misc.read_bytes()), ('error', [], bytes(8192)))
+            self.assertIn('fastbootd', error['detail'])
+
     def test_a_damaged_boot_table_stops_every_way_to_install_or_restart(self):
         actions = [dict(action=kind) for kind in ('reboot', 'poweroff', 'reboot_android', 'reboot_fastbootd')]
         for action in [dict(action='retry'), *actions]:

@@ -1,6 +1,6 @@
 # 小米平板 8 Pro 原生 macOS
 
-在小米平板 8 Pro（`piano`，骁龙 8 至尊版 SM8750）上原生运行 macOS 27.3.1（26C91）。自用项目，当前版本 **0.0.3**。
+在小米平板 8 Pro（`piano`，骁龙 8 至尊版 SM8750）上原生运行 macOS 27.3.1（26C91）。自用项目，当前版本 **0.0.4**。
 
 简体中文 · [English](README.en.md)
 
@@ -93,7 +93,7 @@
 
 ## 版本
 
-版本号从 0.0.1 开始，和基础版本的编号无关。0.0.1 基于 1.3.7（`413466e9b`）。[0.0.3 说明](docs/release-notes/v0.0.3.md) · [0.0.2 说明](docs/release-notes/v0.0.2.md) · [0.0.1 说明](docs/release-notes/v0.0.1.md) · [基础版本的更新记录](CHANGELOG.md) · [怎样跟进上游](docs/upstream-tracking.md)
+版本号从 0.0.1 开始，和基础版本的编号无关。0.0.1 基于 1.3.7（`413466e9b`）。[0.0.4 说明](docs/release-notes/v0.0.4.md) · [0.0.3 说明](docs/release-notes/v0.0.3.md) · [0.0.2 说明](docs/release-notes/v0.0.2.md) · [0.0.1 说明](docs/release-notes/v0.0.1.md) · [基础版本的更新记录](CHANGELOG.md) · [怎样跟进上游](docs/upstream-tracking.md)
 
 ## 许可
 

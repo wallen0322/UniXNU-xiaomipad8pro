@@ -568,7 +568,7 @@ class Transactions(Case):
                 with self.subTest(message=name, way=en_way):
                     said = getattr(tablet, name).format(zh=zh_way.format(slot='b'), en=en_way.format(slot='b'))
                     zh, en = said.split(' / ')
-                    for part, words in ((zh, ('未写入任何数据', '在「系统更新」装一次官方更新', '换到 A 槽', '没有更新才本地刷完整包', '在桌面等 5 分钟',
+                    for part, words in ((zh, ('平板没有改动', '在「系统更新」装一次官方更新', '换到 A 槽', '没有更新就本地装完整包', '在桌面等 5 分钟',
                                               '只装 macOS')),
                                         (en, ('nothing written', 'ny update in Updater moves it to slot A', 'if none is offered, use the full ROM',
                                               'Wait 5 min on the desktop, install again', 'macOS only'))):
@@ -577,7 +577,7 @@ class Transactions(Case):
                     command = 'fastboot --set-active=b && fastboot reboot'
                     self.assertEqual((command in zh, command in en), (name == 'ON_B',) * 2)
                     self.assertNotIn('--set-active=a', said)   # the script reads slot-unbootable:a before it
-                    self.assertEqual(('重启到澎湃 OS' in zh, 'Reboot to Android' in en), ('Reboot to Android' in en_way,) * 2)
+                    self.assertEqual(('重启到安卓' in zh, 'Reboot to Android' in en), ('Reboot to Android' in en_way,) * 2)
 
     def test_only_misc_refuses_a_dual_boot_not_partitions_that_fit_no_slot(self):
         """Feedback 46f8f264 and issue #26: stock HyperOS 4 without a pending update, from slots.py's report to the installation."""
@@ -986,7 +986,7 @@ class Transactions(Case):
         )
         with self.assertRaises(ValueError) as ctx_merge:
             self.app(t_merge, 'install', 'android-macos').run()
-        self.assertIn('重启到澎湃 OS', str(ctx_merge.exception))
+        self.assertIn('重启到安卓', str(ctx_merge.exception))
         self.assertIn('3–5 分钟', str(ctx_merge.exception))
         self.assertNotIn('--set-active=b', str(ctx_merge.exception))
         self.assertEqual((t_merge.changes, t_merge.log), (0, []))
@@ -998,7 +998,7 @@ class Transactions(Case):
         )
         with self.assertRaises(ValueError) as ctx_snap_a:
             self.app(t_snap_a, 'install', 'android-macos').run()
-        self.assertIn('尚未首次进入 A 槽完成合并', str(ctx_snap_a.exception))
+        self.assertIn('还没重启装完', str(ctx_snap_a.exception))
         self.assertNotIn('--set-active=b', str(ctx_snap_a.exception))
         self.assertEqual((t_snap_a.changes, t_snap_a.log), (0, []))
 
@@ -1011,7 +1011,7 @@ class Transactions(Case):
         with self.assertRaises(ValueError) as ctx_snap_b:
             self.app(t_snap_b, 'install', 'android-macos').run()
         self.assertIn('fastboot --set-active=a && fastboot reboot', str(ctx_snap_b.exception))
-        self.assertIn('自动取消未启动的 B 槽快照', str(ctx_snap_b.exception))
+        self.assertIn('不要这次更新', str(ctx_snap_b.exception))
         self.assertEqual((t_snap_b.changes, t_snap_b.log), (0, []))
         # Without a whole slot A nobody is sent there.
         for whole in ('a:0,b:1', 'a:-,b:-'):

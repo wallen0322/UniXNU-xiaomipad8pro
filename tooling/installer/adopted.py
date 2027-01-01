@@ -26,8 +26,8 @@ WEBKIT_EXEC_ENV = ('exec-env=com.apple.WebKit.WebContent:GIGACAGE_ENABLED=no;'
                    'com.apple.WebKit.WebContent.EnhancedSecurity:GIGACAGE_ENABLED=no;'
                    'com.apple.WebKit.WebContent.CaptivePortal:GIGACAGE_ENABLED=no')
 NON_POOL_REFUSAL = (
-    '检测到旧版 v0.2.x 分卷安装（缺少 native-ufs-pool-only=1，直接更新会触发内核恐慌，未写入任何数据）：'
-    '请返回并选择“重装 macOS”，这会保留 Android/Ubuntu/Windows 和共享卷并升级为单池布局。 / '
+    '现在的 macOS 是很早的 v0.2.x 装的，直接更新会开不了机，所以没有继续（平板没有改动）。'
+    '请返回选“重装 macOS”，别的系统和共享空间都会留着。 / '
     'Old v0.2.x non-pool install (no native-ufs-pool-only=1): choose "Reinstall macOS" '
     '(keeps Android/Ubuntu/Windows/Shared).'
 )
@@ -80,7 +80,7 @@ class System:
         for module in modules:
             trust_gate.check_module(module)
         if not all(module in modules for module in theirs):
-            raise ValueError('已安装的 macOS 与这个版本带的不同，而且是用电脑装的（macOS 未改动）：请用电脑更新，或选择“重装 macOS”（会清空它） / '
+            raise ValueError('平板上的 macOS 是用电脑装的，和这个版本带的不一样（macOS 没有改动）。请用电脑更新，或者选“重装 macOS”（会清空 macOS） / '
                              'The installed macOS is not the one this version carries, and a computer installed it: update it from there, '
                              'or choose reinstall-macos, which erases it. macOS was not changed')
         signed, _ = trust_gate.signable_records(list(records))

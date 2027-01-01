@@ -414,7 +414,7 @@ def collect(reader, known, names, digests=()):
             note('android-file', file=key, without=part)
     if missing := sorted(key for key in missing if Path(key).name not in OPTIONAL):
         names = ', '.join(missing)
-        raise Refusal(f'平板的安卓系统里没有显卡启动所需的文件：{names}。请先进入安卓确认它能正常开机（进不去就刷官方完整包，切勿选择 lock），再重新安装。 / '
+        raise Refusal(f'平板的安卓系统里没有显卡启动所需的文件：{names}。请先进一次安卓，确认能正常开机（进不去就刷小米官方完整包，千万别选 lock），再重新安装。 / '
                       f'Android\'s partitions ({known["id"]}) do not hold {names}, which the display needs. Start Android once (if it does '
                       'not start, flash the official full package, never "lock"), then install again', 'android-files', missing=names,
                       set=known['id'], errors='; '.join(failed.values()))

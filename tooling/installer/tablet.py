@@ -94,83 +94,79 @@ SYSTEM_SHARED_ENTRIES = frozenset({
 # Every system update of Android goes to the slot that is not running (update_engine, GetTargetSlot): from B, any of them moves it to A.
 # ON_B: slot A was made active by hand, so the error screen has no button that starts slot B.
 ON_B = (
-    '澎湃 OS 在 B 槽，活动槽却是 A（未写入任何数据）。保留双系统：在电脑运行 fastboot --set-active=b && fastboot reboot，'
-    '在「系统更新」装一次官方更新就会换到 A 槽；没有更新才本地刷完整包。更新后在桌面等 5 分钟再安装。或只装 macOS。 / '
+    '安卓在 B 槽，平板却从 A 槽启动（平板没有改动）。想保留安卓：在电脑上运行 fastboot --set-active=b && fastboot reboot，'
+    '再在「系统更新」装一次官方更新，会换到 A 槽；没有更新就本地装完整包。更新后在桌面等 5 分钟再安装。或者只装 macOS。 / '
     'Android is in slot B, but A is active (nothing written). To keep it, on a computer: '
     'fastboot --set-active=b && fastboot reboot. Any update in Updater moves it to slot A; '
     'if none is offered, use the full ROM. Wait 5 min on the desktop, install again. Or choose macOS only.'
 )
 # {zh} and {en} are one of WAYS_BACK: the messages below name the button only when the error screen shows it.
 UPDATING = (
-    'HyperOS 系统更新尚未合并完（部分仍在 userdata，未写入任何数据）：请{zh}，'
-    '进入澎湃桌面解锁亮屏等待 3–5 分钟（让后台更新合并落盘，可在「设置 → 我的设备 → 澎湃 OS」确认无待处理更新）'
-    '后再重新进入安装器。 / '
+    '安卓的系统更新还没装完（平板没有改动）。请{zh}，进安卓桌面后解锁、保持亮屏 3–5 分钟，等更新在后台装完，再回来安装。 / '
     'Android has not finished a system update on userdata (nothing written): {en}, '
     'unlock and keep the screen awake for 3-5 min until merging finishes, then try again.'
 )
 UPDATING_SNAPSHOTTED_TO_A = (
-    'HyperOS 更新已写入待启动快照，尚未首次进入 A 槽完成合并（未写入任何数据）：请{zh}，'
-    '进入澎湃桌面解锁亮屏等待 3–5 分钟（可在「设置 → 我的设备 → 澎湃 OS」确认无待处理更新）后再重新进入安装器。 / '
+    '安卓下载好了系统更新，但还没重启装完（平板没有改动）。请{zh}，进安卓桌面后解锁、保持亮屏 3–5 分钟，等更新装完，再回来安装。 / '
     'Android has not finished a system update targeting slot A (nothing written): {en}, '
     'unlock and keep the screen awake for 3-5 min so slot A finishes merging, then try again.'
 )
 UPDATING_WITHOUT_ANDROID = (
-    '澎湃 OS 有未合并完的系统更新，但平板当前的布局不含 Android，userdata 上的更新数据已不在，无法继续合并（本次未写入任何数据）：'
-    '请返回选择不含 Android 的布局；要装双系统，请先线刷澎湃 OS 官方完整包（勿选 lock）并进入一次桌面。 / '
+    '安卓有一次更新没装完，可是平板上已经没有安卓的数据，没法接着装了（这次没有改动平板）。'
+    '请返回选“只装 macOS”。想要安卓，就先用电脑刷小米官方完整包（千万别选 lock），进一次桌面再来安装。 / '
     'An Android update never finished, and the installed layout has no Android to finish it (nothing written): '
     'choose a layout without Android, or flash the stock full ROM (never lock) and start it once before a dual boot.'
 )
 ACTIVE_B_SNAPSHOTTED_FROM_A = (
-    '澎湃 OS 后台下载了待重启更新并将活动槽位切到了 B（未写入任何数据）：请进 fastboot 运行 '
-    'fastboot --set-active=a && fastboot reboot 回到 A 槽（自动取消未启动的 B 槽快照）后再试；'
-    '或先完成更新并在系统更新本地刷入完整包移回 A 槽。 / '
+    '安卓下载了更新，改成从 B 槽启动了（平板没有改动）。不要这次更新：进 fastboot，在电脑上运行 '
+    'fastboot --set-active=a && fastboot reboot，再来安装。要这次更新：先装完，再在「系统更新」本地装完整包回到 A 槽。 / '
     'Only active slot A is supported (pending HyperOS OTA switched active slot to B; nothing written): '
     'run fastboot --set-active=a && fastboot reboot to return to A (dropping the B snapshot), '
     'or finish updating and flash full ROM to A.'
 )
 NOT_HOME = (
-    '没能让引导程序回到 A 槽，不能安装（未写入任何系统数据）：{0}。重启平板会再试一次；仍然如此，请进官方 fastboot，在电脑上运行 '
+    '没能让平板下次从 A 槽启动，所以没有安装（系统和数据都没动）：{0}。重启平板会再试一次；还是这样，就进官方 fastboot，在电脑上运行 '
     'fastboot --set-active=a && fastboot reboot。 / '
     'The bootloader could not be told to go back to slot A, so nothing is installed. A restart tries again; if it says the same, run '
     'fastboot --set-active=a && fastboot reboot in the official fastboot.'
 )
 ACTIVE_B_ANDROID_A = (
-    '当前活动槽位为 B，但澎湃 OS 位于 A 槽（未写入任何数据）：请进 fastboot 运行 '
-    'fastboot --set-active=a 切回 A 槽后再启动安装器。 / '
+    '安卓在 A 槽，平板却从 B 槽启动（平板没有改动）。请进 fastboot，在电脑上运行 '
+    'fastboot --set-active=a，再打开安装器。 / '
     'Only active slot A is supported (HyperOS is in slot A; nothing written): '
     'run fastboot --set-active=a in fastboot, then boot the installer again.'
 )
 # No --set-active here: the merge is rewriting super, which both slots share.
 ACTIVE_B_UPDATING = (
-    '当前活动槽位为 B，且澎湃 OS 系统更新尚未合并完（未写入任何数据）：合并完成前请勿切换活动槽位；请{zh}，'
-    '解锁亮屏等待 3–5 分钟至更新完成，再在「系统更新」本地刷入完整包移至 A 槽后重试。 / '
+    '平板从 B 槽启动，安卓的系统更新还没装完（平板没有改动）。装完之前别切换槽位。请{zh}，'
+    '进桌面后解锁、保持亮屏 3–5 分钟等更新装完，再在「系统更新」本地装一次完整包，让安卓换到 A 槽，然后再来安装。 / '
     'Only active slot A is supported, and an Android update is still merging (nothing written): '
     'do not switch slots yet; {en}, keep it unlocked for 3-5 min until the update finishes, '
     'then install the full ROM locally in Updater to move to slot A.'
 )
 ACTIVE_B_UNKNOWN = (
-    '活动槽为 B，无法确认澎湃 OS 在哪个槽（未写入任何数据）。保留双系统：{zh}；能进入就在「系统更新」装一次官方更新，会换到 A 槽，'
-    '没有更新才本地刷完整包。更新后在桌面等 5 分钟再安装。只装 macOS：安装脚本加 --fix-slot-a。 / '
+    '平板从 B 槽启动，看不出安卓在哪个槽（平板没有改动）。想保留安卓：{zh}；能进就在「系统更新」装一次官方更新，会换到 A 槽，'
+    '没有更新就本地装完整包。更新后在桌面等 5 分钟再安装。只装 macOS：安装脚本加 --fix-slot-a。 / '
     'Slot B is active; HyperOS slot unknown (nothing written): {en}; any update in Updater moves it to slot A; '
     'if none is offered, use the full ROM. Wait 5 min on the desktop, install again. '
     'macOS only: install script with --fix-slot-a.'
 )
 ACTIVE_B = (
-    '活动槽为 B，澎湃 OS 位于 B 槽（未写入任何数据）。保留双系统：{zh}，在「系统更新」装一次官方更新，会换到 A 槽，'
-    '没有更新才本地刷完整包。更新后在桌面等 5 分钟再安装。只装 macOS：安装脚本加 --fix-slot-a。 / '
+    '安卓在 B 槽（平板没有改动）。想保留安卓：{zh}，在「系统更新」装一次官方更新，会换到 A 槽，'
+    '没有更新就本地装完整包。更新后在桌面等 5 分钟再安装。只装 macOS：安装脚本加 --fix-slot-a。 / '
     'HyperOS is in slot B (nothing written). To keep it: {en}; any update in Updater moves it to slot A; '
     'if none is offered, use the full ROM. Wait 5 min on the desktop, install again. '
     'macOS only: install script with --fix-slot-a.'
 )
 # How to start the Android of the active slot from the error screen, by what is there; {slot} is that slot.
 WAYS_BACK = {
-    'button': ('直接点击下方「重启到澎湃 OS」', 'tap "Reboot to Android"'),
-    'power': ('点击「关机」后按电源键开机', 'tap "Power off", turn the tablet on again'),
-    'boot': ('用 fastboot 刷回同版本原厂 boot_{slot} 后重启', 'flash the stock boot_{slot} image and reboot'),
+    'button': ('点下面的「重启到安卓」', 'tap "Reboot to Android"'),
+    'power': ('点「关机」，再按电源键开机', 'tap "Power off", turn the tablet on again'),
+    'boot': ('用 fastboot 刷回同一版本的原厂 boot_{slot}，再重启', 'flash the stock boot_{slot} image and reboot'),
 }
 UPDATING_AFTER_ERASE = (
-    '上次中断的旧版安装已清空 userdata，当时未合并完的澎湃 OS 更新无法继续：请先尝试重启进入澎湃 OS；'
-    '若无法进入，请返回选择「仅安装 macOS」，或线刷澎湃 OS 官方完整包（勿选 lock）后再装双系统。 / '
+    '上次旧版安装中断时清掉了安卓的数据，安卓当时没装完的更新也接不上了。先重启试试还能不能进安卓；'
+    '进不去，就返回选“只装 macOS”，或者用电脑刷小米官方完整包（千万别选 lock）再来安装。 / '
     'Earlier interrupted install erased userdata during an unmerged Android OTA: '
     'try booting Android; if it cannot start, choose macOS-only or flash stock full ROM (never lock).'
 )
@@ -179,41 +175,40 @@ UNFINISHED = (
     'Android will not start again until its full package has been flashed'
 )
 NOT_THE_ENVIRONMENT = (
-    '当前系统不是本项目的安装环境（未写入任何数据）：请用发布包里的 install.cmd / install.sh 重新启动安装器。 / '
+    '这里不是安装器的运行环境（平板没有改动）。请按说明重新启动安装器。 / '
     'This is not the installation environment (nothing was written): start the installer again with install.cmd or install.sh '
     'of the release'
 )
 WRONG_TABLET = (
-    '这台设备不是小米平板 8 Pro（piano）（未写入任何数据）：本安装器只支持这一款，请重启退出。 / '
+    '这台不是小米平板 8 Pro，安装器只支持这一款（平板没有改动）。请重启退出。 / '
     'This is not a Xiaomi Pad 8 Pro (piano) (nothing was written): the installer supports no other tablet; restart to leave'
 )
-GPT_CHANGED = ('分区表在检查之后变了（安装程序还没有改分区表）：请关机后重新启动安装程序再试 / '
+GPT_CHANGED = ('检查完以后，平板的存储分区又变了（安装器还没动过它）。请关机，再重新打开安装器 / '
                'The partition table changed after the check (the installer has not written it yet): power off, start the installer again '
                'and retry')
-GPT_WRITTEN_WRONG = ('写入的分区表读回后与计划不一致，安装已停止：请不要拔线，直接重新运行安装程序；仍然出现时，用官方完整线刷包恢复澎湃 OS（切勿选择 lock） / '
+GPT_WRITTEN_WRONG = ('分区表写进去后核对不上，安装已停下。别拔线，直接重新运行安装器；还是这样，就用电脑刷小米官方完整包恢复安卓（千万别选 lock） / '
                      'The partition table that was written reads back differently, and the installation stopped: start the installer again; '
                      'if this comes back, flash the official full HyperOS package (never "lock")')
-READS_BACK = ('写入 EFI 分区的 {0} 读回后不一致，安装已停止：请重新启动安装程序再试 / {0} reads back differently, and the installation stopped: start '
+READS_BACK = ('启动文件 {0} 写进去后核对不上，安装已停下。请重新打开安装器再试 / {0} reads back differently, and the installation stopped: start '
               'the installer again and retry')
-NO_BACKUP = ('EFI 分区里没有原始安卓的备份（未写入任何数据）：请刷官方完整包恢复澎湃 OS（切勿选择 lock） / The ESP holds no backup of the original '
+NO_BACKUP = ('平板上没有安卓的备份，没法直接恢复（平板没有改动）。请用电脑刷小米官方完整包恢复安卓（千万别选 lock） / The ESP holds no backup of the original '
              'Android (nothing was written): flash the official full HyperOS package (never "lock")')
-NOT_FROM_BACKUP = ('{0}（未写入任何数据）：请刷官方完整包恢复澎湃 OS（切勿选择 lock） / {1} (nothing was written): flash the official full HyperOS '
+NOT_FROM_BACKUP = ('{0}，没法用它恢复（平板没有改动）。请用电脑刷小米官方完整包恢复安卓（千万别选 lock） / {1} (nothing was written): flash the official full HyperOS '
                    'package (never "lock")')
-NO_IDENTITY = ('EFI 分区里没有可读的本机标识，更新和重装都要靠它保留你的钥匙串（未写入任何数据）：请先在 macOS 里备份文件，再选择“安装”（会清空 macOS） / '
+NO_IDENTITY = ('找不到这台平板的身份文件，更新或重装后 macOS 里存的密码会失效，所以没有继续（平板没有改动）。请先在 macOS 里备份文件，再选“清空平板重装” / '
                'The EFI volume holds no readable identity of this tablet, which an update and a reinstallation keep (nothing was written). '
                'Back up your files in macOS, then choose install, which erases macOS')
 STORAGE_IN_USE = (
-    '平板存储仍被上一次操作占用（本次未写入任何数据）：请关机后重新启动安装器再试。 / '
+    '平板的存储还被上一次操作占着（这次没有改动平板）。请关机，再重新打开安装器。 / '
     'The storage is still in use by an earlier step (nothing was written this time): power off, start the installer again and retry'
 )
 DISK_HELD = (
-    '平板存储正被占用，系统内核无法换用新的分区表，安装已在清除数据之前停止（分区表和你的数据都没有改动）：请关机后重新启动安装器再试。 / '
+    '平板的存储正被占用，没法重新划分空间，所以在清空数据之前就停下了（你的数据都还在）。请关机，再重新打开安装器。 / '
     'The storage is in use, so the kernel cannot take the new partition table, and the installation stopped before erasing anything '
     '(the partition table and your data are unchanged): power off, start the installer again and retry'
 )
 NO_ANDROID_KERNEL = (
-    '未在平板（boot_a / boot_b / ESP）检测到任何澎湃 OS 启动内核（未写入任何数据）：'
-    '请返回并关闭 Android 选项以直接安装纯 macOS（或多系统），或先刷回澎湃 OS 原厂 boot.img 再装双系统。 / '
+    '平板上没找到安卓的启动文件（平板没有改动）。请返回选“只装 macOS”；想留着安卓，就先刷回小米原厂的 boot.img 再来安装。 / '
     'No Android kernel found on boot_a/boot_b/ESP: choose a layout without Android (macos), '
     'or restore the stock boot image first'
 )
@@ -401,7 +396,7 @@ class TabletInstaller(Environment):
     def check_power(self):
         battery, charging = self.power()
         need(battery is None or battery >= MIN_BATTERY or charging,
-             f'电量 {battery}% 且未在充电（本次未写入任何数据）：请接上充电器后重试（不接充电器时至少需要 {MIN_BATTERY}%）。 / '
+             f'电量只有 {battery}%，也没接充电器（平板没有改动）。接上充电器再试；不接的话，要充到 {MIN_BATTERY}% 以上。 / '
              f'Battery at {battery}% and not charging (nothing was written this time): connect a charger and try again '
              f'(at least {MIN_BATTERY}% without one)', 'battery', percent=battery)
 
@@ -427,7 +422,7 @@ class TabletInstaller(Environment):
             return
         # The kernel must see the planned ESP here. An exclusive open excludes mounted filesystems during repair.
         need(self.path(self.fb.device(ESP_NAME)).samefile(self.path(device)),
-             'EFI 分区与内核看到的不一致：请关机后重新启动安装程序再试 / The kernel sees the ESP on another partition: power off, start the '
+             '启动分区的位置对不上。请关机，再重新打开安装器 / The kernel sees the ESP on another partition: power off, start the '
              'installer again and retry', 'esp-device')
         claim = os.open(self.path(device), os.O_RDONLY | os.O_EXCL)
         try:
@@ -439,7 +434,7 @@ class TabletInstaller(Environment):
 
     def need_writable(self, root):
         if os.statvfs(root).f_flag & os.ST_RDONLY:
-            raise RuntimeError('EFI 分区变成只读，写不进去：请关机后重新启动安装程序再试 / ESP is read-only: power off, start the installer '
+            raise RuntimeError('启动分区写不进去了。请关机，再重新打开安装器 / ESP is read-only: power off, start the installer '
                                'again and retry. The kernel logged: ' +
                                self.channel.run("dmesg | grep -E 'FAT-fs|I/O error' | tail -n 3 || true"))
 
@@ -637,13 +632,13 @@ class TabletInstaller(Environment):
         want_keep = policy['default_keep'] if self.keep_shared is None else bool(self.keep_shared)
         if want_keep:
             return with_nvram(self.table), None
-        keep = '未写入任何数据，请返回并选择保留 Shared', 'nothing was written, go back and choose Keep Shared'
-        need(policy['can_merge'], f'Shared 分区无法安全合并（{keep[0]}） / ' +
+        keep = '平板没有改动，请返回选保留共享空间', 'nothing was written, go back and choose Keep Shared'
+        need(policy['can_merge'], f'共享空间没法安全清空（{keep[0]}） / ' +
              (policy['reason'] or 'shared_data cannot be merged safely on this partition layout') + f' ({keep[1]})', 'shared-merge')
-        need(policy['mount_ok'], f'Shared 分区打不开，无法确认里面有没有你的文件（{keep[0]}） / shared_data could not be mounted read-only to '
+        need(policy['mount_ok'], f'共享空间打不开，不知道里面有没有你的文件（{keep[0]}） / shared_data could not be mounted read-only to '
              f'check for user files ({keep[1]})', 'shared-mount')
         need(policy['user_bytes'] <= MAX_SHARED_MIGRATE_BYTES,
-             f'Shared 里有 {policy["user_bytes"] >> 20} MiB 你的文件，超过可自动搬移的 {MAX_SHARED_MIGRATE_BYTES >> 20} MiB（{keep[0]}，或先移走文件） / '
+             f'共享空间里有你的 {policy["user_bytes"] >> 20} MB 文件，最多只能自动搬走 {MAX_SHARED_MIGRATE_BYTES >> 20} MB（{keep[0]}，或者先自己把文件移走） / '
              f'Shared holds {policy["user_bytes"] >> 20} MiB of user files (> {MAX_SHARED_MIGRATE_BYTES >> 20} MiB safe migration '
              f'limit) ({keep[1]}, or move those files first)', 'shared-files', mib=policy['user_bytes'] >> 20)
         migrated_tar = self.work / SHARED_MIGRATED_TAR
@@ -865,7 +860,7 @@ class TabletInstaller(Environment):
         layout = self.installed_layout()
         esp = self.read_esp()
         need(layout is None or 'android' in LAYOUT_SYSTEMS.get(layout, ()) or 'android' in esp.get('menu', ()),
-             '平板上没有安装安卓 / Android is not installed on this tablet', 'no-android', layout=layout)
+             '平板上没有安卓 / Android is not installed on this tablet', 'no-android', layout=layout)
         if layout is not None:
             dev = self.path('/dev/disk/by-partlabel/boot_a')
             whole, hooked = self.inspect_boot(dev) if dev.exists() else (False, None)
@@ -1008,7 +1003,7 @@ class TabletInstaller(Environment):
         for name in TRIPLET:
             size = re.search(r'^' + name + r' (\d+)$', text, re.M)
             sha = re.search(r'^([a-f0-9]{64})\s+/dev/disk/by-partlabel/' + name + r'$', text, re.M)
-            need(size and sha, f'无法读取 {name} 分区（未写入任何数据）：请关机后重新启动安装程序再试 / Missing full-partition identity for {name} '
+            need(size and sha, f'{name} 分区读不出来（平板没有改动）。请关机，再重新打开安装器 / Missing full-partition identity for {name} '
                  '(nothing was written): power off, start the installer again and retry', 'boot-partition-read', name=name)
             result[name] = {'bytes': int(size[1]), 'sha256': sha[1]}
         return result
@@ -1111,7 +1106,7 @@ class TabletInstaller(Environment):
         5a) rooted/modified Android boot_a or boot_b (hooks Android kernel without restore-android backup), or
         5b) standalone UEFI boot_a for non-Android layouts when no Android kernel exists anywhere on the tablet."""
         info, backup = self.boot_info(), self.work / 'backup'
-        need(not backup.exists(), '本次启动已经做过一次备份：请重启平板再试 / This session has made a backup already; restart the '
+        need(not backup.exists(), '这次开机已经备份过一次了。请重启平板再试 / This session has made a backup already; restart the '
              'tablet and try again', 'backup-exists')
         backup.mkdir(parents=True)
         self.channel.run('sgdisk --backup=/run/gpt.bin ' + CFG['disk'])
@@ -1124,7 +1119,7 @@ class TabletInstaller(Environment):
             path = current / (name + '.img')
             self.channel.download('/dev/disk/by-partlabel/' + name, path)
             need(path.stat().st_size == info[name]['bytes'] and digest(path) == info[name]['sha256'],
-                 f'{name} 两次读出的内容不一致（未写入任何数据）：请关机后重新启动安装程序再试 / Incomplete {name} backup; refusing writes '
+                 f'{name} 两次读出来的内容不一样（平板没有改动）。请关机，再重新打开安装器 / Incomplete {name} backup; refusing writes '
                  '(nothing was written): power off, start the installer again and retry', 'backup-read', name=name)
         self.android_kernel_boot = None
         original = source = None
@@ -1164,7 +1159,7 @@ class TabletInstaller(Environment):
         record = {}
         for name in TRIPLET if original else ():
             path = android / (name + '.img')
-            need((original / path.name).stat().st_size == info[name]['bytes'], f'备份里的 {name} 大小不对（未写入任何数据）：请先刷官方完整包（切勿选择 lock），再重新安装 / '
+            need((original / path.name).stat().st_size == info[name]['bytes'], f'备份里的 {name} 大小不对（平板没有改动）。请先用电脑刷小米官方完整包（千万别选 lock），再重新安装 / '
                  f'The backup\'s {name} has another size (nothing was written): flash the official full package (never "lock"), then '
                  'install again', 'backup-size', name=name)
             shutil.copyfile(original / path.name, path)
@@ -1200,7 +1195,7 @@ class TabletInstaller(Environment):
             need((root / BACKUP / 'backup.json').is_file(), NO_BACKUP, 'no-backup')
             shutil.copytree(root / BACKUP, target)
         record = fields(target / 'backup.json')
-        need(record, NOT_FROM_BACKUP.format('备份的记录已损坏', 'The record of the backup is damaged'), 'backup-record')
+        need(record, NOT_FROM_BACKUP.format('备份的记录坏了', 'The record of the backup is damaged'), 'backup-record')
         return target, record
 
     @staticmethod
@@ -1282,15 +1277,15 @@ class TabletInstaller(Environment):
         already on the disk as it was saved, the stock one. The protected entries stay as they are, as an Android update
         changes their types and flags."""
         need(record['serial'] == self.args.serial and record['disk_guid'] == self.table.guid,
-             NOT_FROM_BACKUP.format('备份属于另一台平板或另一块存储', 'Backup belongs to a different tablet or disk'), 'backup-owner')
+             NOT_FROM_BACKUP.format('这份备份是别的平板的', 'Backup belongs to a different tablet or disk'), 'backup-owner')
         need(digest(backup / 'table.txt') == record['table_sha256'],
-             NOT_FROM_BACKUP.format('备份里的分区表已损坏', 'GPT backup differs from saved record'), 'backup-table')
+             NOT_FROM_BACKUP.format('备份里的分区表坏了', 'GPT backup differs from saved record'), 'backup-table')
         saved = parse((backup / 'table.txt').read_text())
         kind = validate(saved)
         kept = len(board.PROTECTED)
         place = lambda table: [(p.number, p.first, p.last, p.name, p.guid) for p in table.parts[:kept]]  # noqa: E731
         need(place(saved) == place(self.table),
-             NOT_FROM_BACKUP.format('系统分区的位置与备份时不同', 'Protected partitions differ from backup'), 'backup-partitions')
+             NOT_FROM_BACKUP.format('系统分区的位置和备份时不一样', 'Protected partitions differ from backup'), 'backup-partitions')
         saved.parts[:kept] = self.table.parts[:kept]
         target = stock(saved) if kind.endswith('macos') else saved
         if target.last != self.table.last:
@@ -1313,19 +1308,19 @@ class TabletInstaller(Environment):
             return None
         images = self.args.android_backup or backup / 'android'
         need(self.args.android_backup or record.get('android_source'),
-             NOT_FROM_BACKUP.format('备份里没有原始安卓启动镜像', 'The backup holds no original Android boot'), 'backup-no-boot')
+             NOT_FROM_BACKUP.format('备份里没有安卓的启动文件', 'The backup holds no original Android boot'), 'backup-no-boot')
         for name in TRIPLET:
             path = images / (name + '.img')
             need(path.is_file() and path.stat().st_size == record['current'][name]['bytes'],
-                 NOT_FROM_BACKUP.format(f'{path.name} 不是完整的分区镜像', f'{path.name} is not an image of the whole partition'),
+                 NOT_FROM_BACKUP.format(f'备份里的 {path.name} 不完整', f'{path.name} is not an image of the whole partition'),
                  'backup-image', name=name, bytes=path.stat().st_size if path.is_file() else 0)
             need(self.args.android_backup or digest(path) == record['android'][name]['sha256'],
-                 NOT_FROM_BACKUP.format('备份的安卓启动镜像已损坏', 'Original Android triplet backup differs'), 'backup-image', name=name)
+                 NOT_FROM_BACKUP.format('备份里的安卓启动文件坏了', 'Original Android triplet backup differs'), 'backup-image', name=name)
         vendor = images / 'vendor_boot_a.img'
         fits = self.wanted == '-' or slots.goes_with(vendor, self.wanted) or \
             digest(vendor) == digest(self.path('/dev/disk/by-partlabel/vendor_boot_a'))
         need(fits,
-             NOT_FROM_BACKUP.format('备份之后安卓更新过，备份的启动镜像与现在的系统不匹配',
+             NOT_FROM_BACKUP.format('备份之后安卓又更新过，备份里的启动文件对不上现在的系统',
                                     'Android was updated after this backup was made, and the boot images in the backup do not fit the '
                                     'updated system'), 'backup-older-than-android')
         if self.wanted == '-':
@@ -1454,8 +1449,8 @@ class TabletInstaller(Environment):
         disk = os.statvfs(root)
         blocks = 8 + sum(-(-Path(path).stat().st_size // disk.f_frsize) for path in files)   # and their directories
         name, takes, free = root.name.removeprefix('setup-'), blocks * disk.f_frsize >> 20, disk.f_bavail * disk.f_frsize >> 20
-        need(blocks <= disk.f_bavail, f'{name} 分区空间不足：新版本需要 {takes} MiB，只剩 {free} MiB；已安装的版本保持不变。请在 macOS 里删掉该分区上'
-             f'自己放的文件再试 / This version\'s files take {takes} MiB on {name}, which has {free} MiB free; the installed version stays as it '
+        need(blocks <= disk.f_bavail, f'{name} 空间不够：新版本要 {takes} MB，只剩 {free} MB。现在的系统没有动。请在 macOS 里删掉你放在 {name} 上的'
+             f'文件再试 / This version\'s files take {takes} MiB on {name}, which has {free} MiB free; the installed version stays as it '
              'is. Delete files of your own there and try again', 'room', volume=name, takes=takes, free=free)
 
     def make_room(self, root, files):
@@ -1648,13 +1643,13 @@ class TabletInstaller(Environment):
                                                  self.work / 'boot-target.img', live if whole else None)
         else:
             need('android' not in LAYOUT_SYSTEMS.get(layout_name, ()),
-                 '上次写 boot_a 时中断了，EFI 分区里也没有原始备份：请用 fastboot 刷回官方包里的 boot.img，再重新安装 / '
+                 '上次写启动分区时断了，平板上也没有备份。请用 fastboot 刷回官方包里的 boot.img，再重新安装 / '
                  'Writing boot_a was cut short, and the EFI volume holds no backup of the original one: write the '
                  'stock boot image with fastboot and try again', 'boot-cut-short')
             target = hook['seal_standalone_boot'](self.outputs['uefi'], self.work / 'boot-target.img',
                                                   avb_sources=refs, capacity=capacity)
         need(Path(target).stat().st_size == capacity,
-             f'新的启动镜像与 boot_a 分区大小不一致（boot_a 未改动）：请保存日志并反馈 / Hooked boot_a image ({Path(target).stat().st_size} B) differs '
+             f'新的启动文件和 boot_a 分区大小不一样（boot_a 没有改动）。请把日志发给开发者 / Hooked boot_a image ({Path(target).stat().st_size} B) differs '
              f'from boot_a ({capacity} B) (boot_a was not changed): save the log and report it', 'boot-size')
         self.fb.flash('boot_a', target)
 
@@ -1753,10 +1748,10 @@ class TabletInstaller(Environment):
         resumed = self.resumed = self.state is not None
         if keep and not resumed:
             need(self.installed_layout() is not None and esp.get('identity'),
-                 '没有找到可重装的 macOS（未写入任何数据）：请选择“安装” / macOS is not installed here; choose install (nothing was written)',
+                 '没找到可以重装的 macOS（平板没有改动）。请选“清空平板重装” / macOS is not installed here; choose install (nothing was written)',
                  'no-macos', layout=self.installed_layout())
             self.args.layout = self.args.layout or self.installed_layout()
-            need(self.args.layout == self.installed_layout(), '重装 macOS 会保留现有分区：请返回重新选择 / Reinstalling macOS keeps the '
+            need(self.args.layout == self.installed_layout(), '重装 macOS 不能改各系统的空间大小。请返回重新选 / Reinstalling macOS keeps the '
                  'installed layout: go back and choose again', 'layout-changed')
         need(self.args.layout in LAYOUT_SYSTEMS, 'Choose a layout')
         need(self.region in account_recipe.REGIONS, 'Choose a region')
@@ -2030,8 +2025,8 @@ class TabletInstaller(Environment):
                 free = sorted((blocks * PAGE for _, blocks in system.free_runs()), reverse=True) + [0, 0]
                 total, first, second = (f'{size * 10 // GIB / 10} GiB' for size in (sum(free), *free[:2]))
                 raise Refusal(
-                    f'这个版本要更换 macOS，需要两块各 {change["gib"]} GiB 的连续空间；现在共剩 {total}，最大的两块是 {first} 和 {second}。请在 macOS 里'
-                    f'删掉一些文件再更新，未写入任何数据 / This version changes macOS{" " + change["from"] if change["from"] else ""} to {change["to"]}, which takes two '
+                    f'这次会更新 macOS，要有两块 {change["gib"]} GB 的空闲空间。现在共剩 {total}，最大的两块是 {first} 和 {second}。请在 macOS 里'
+                    f'删掉一些文件再更新（平板没有改动） / This version changes macOS{" " + change["from"] if change["from"] else ""} to {change["to"]}, which takes two '
                     f'unbroken pieces of {change["gib"]} GiB of free space. This disk has {total} free, the largest pieces '
                     f'{first} and {second}: free some space in macOS. Nothing was written', 'macos-space', needs=change['gib'],
                     free=sum(free) // GIB)
@@ -2045,7 +2040,7 @@ class TabletInstaller(Environment):
         change = self.new_macos()
         self.assembly()['preflight']()
         self.args.layout = self.installed_layout()
-        need(self.args.layout is not None, '没有找到已安装的 macOS（未写入任何数据）：请选择“安装” / macOS is not installed here '
+        need(self.args.layout is not None, '没找到装好的 macOS（平板没有改动）。请选“清空平板重装” / macOS is not installed here '
              '(nothing was written): choose install', 'no-macos')
         self.check_slot('android' in LAYOUT_SYSTEMS[self.args.layout], keep=True)
         with self.esp() as root:

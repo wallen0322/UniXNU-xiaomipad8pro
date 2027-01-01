@@ -109,7 +109,7 @@ class Table:
 
 def refused(zh, en):
     """The text of a partition table that is refused: what was found and one way out that works in every such state."""
-    return (f'{zh}（未写入任何数据）：请用官方完整线刷包恢复澎湃 OS（切勿选择 lock），开机一次后再试。 / '
+    return (f'{zh}（平板没有改动）。请用电脑刷小米官方完整包恢复安卓（千万别选 lock），开机一次再来安装。 / '
             f'{en} (nothing was written): flash the official full HyperOS package (never "lock"), start it once, then try again')
 
 
@@ -128,7 +128,7 @@ def geometry(sectors, sector, last):
     return f'{sectors} sectors of {sector} bytes, the last usable one {last}'
 
 
-TABLE_UNREAD = ('没有读到完整的分区表（未写入任何数据）：请关机后重新启动安装程序再试 / The partition table could not be read in full: Missing '
+TABLE_UNREAD = ('分区表没读全（平板没有改动）。请关机，再重新打开安装器 / The partition table could not be read in full: Missing '
                 'partition identity (nothing was written). Power off, start the installer again and retry')
 
 
@@ -289,7 +289,7 @@ def plan(table, layout, sizes=None):
     need(sizes.keys() <= allowed, f'Layout {layout} has no size for {", ".join(sorted(sizes.keys() - allowed))}')
     wanted.update(sizes)
     for system, gib in wanted.items():
-        need(type(gib) is int and gib >= LEAST_GIB[system], f'{system} 至少需要 {LEAST_GIB[system]} GiB（未写入任何数据）：请调大 / '
+        need(type(gib) is int and gib >= LEAST_GIB[system], f'{system} 至少要 {LEAST_GIB[system]} GB（平板没有改动）。请调大一点 / '
              f'{system} needs at least {LEAST_GIB[system]} GiB (nothing was written): give it more', 'system-room', system=system, gib=gib)
     user = replace(table.part('userdata'), last=pad.USERDATA_FIRST + wanted['android'] * pad.GIB - 1)
     esp_first = pad.align8(user.last + 1)
@@ -298,7 +298,7 @@ def plan(table, layout, sizes=None):
     end = (usable_last(table) + 1 - pad.TAIL_MIN) // ALIGN * ALIGN   # what the reserved tail leaves, on the partition grid
     macos_blocks = end - after - macos_first
     need(macos_blocks >= LEAST_GIB['macos'] * pad.GIB,
-         f'macOS 至少需要 {LEAST_GIB["macos"]} GiB，按现在的大小只剩 {max(0, macos_blocks) // pad.GIB} GiB（未写入任何数据）：请把其他系统调小 / '
+         f'macOS 至少要 {LEAST_GIB["macos"]} GB，现在只剩 {max(0, macos_blocks) // pad.GIB} GB（平板没有改动）。请把别的系统调小一点 / '
          f'macOS needs at least {LEAST_GIB["macos"]} GiB; these sizes leave it {max(0, macos_blocks) // pad.GIB} '
          '(nothing was written): make the other systems smaller', 'macos-room', gib=max(0, macos_blocks) // pad.GIB)
     parts = table.parts[:KEPT] + [user]

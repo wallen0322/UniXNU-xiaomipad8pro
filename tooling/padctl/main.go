@@ -172,7 +172,7 @@ func run(args []string) error {
 }
 
 func status(c *config.Config, o options) error {
-	t, err := programs.Find(o.serial)
+	t, err := find(c, o)
 	if err != nil {
 		if len(link.Ports()) == 1 {
 			fmt.Println("平板在：安装器\n传文件：padctl push。进 fastbootd：padctl fastboot")
@@ -211,6 +211,9 @@ func status(c *config.Config, o options) error {
 	}
 	slot, seen, err := look(c, t)
 	if err != nil {
+		return err
+	}
+	if err := returned(c, t); err != nil {
 		return err
 	}
 	fmt.Printf("系统：%s\n槽位：%s\n", seen[slot].System, slot)

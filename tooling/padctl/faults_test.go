@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"padctl/internal/fastboot"
 	"padctl/internal/journal"
 )
 
@@ -44,6 +45,9 @@ const (
 
 type files map[string]string
 
+// An installation that stopped after the change of slot.
+const opened = `{"tablet":"KEY","route":"other-slot","installer_sha256":"x","steps":[{"step":"switching","at":"2026-12-01T00:00:00Z"},{"step":"switched","at":"2026-12-01T00:00:01Z"}]}`
+
 // pad is a stand-in tablet with a folder for the computer's side.
 type pad struct {
 	t    *testing.T
@@ -66,7 +70,11 @@ func stand(t *testing.T, change files) pad {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { command.Process.Kill(); command.Wait() })
+	t.Cleanup(func() {
+		command.Process.Kill()
+		command.Wait()
+		exec.Command("chmod", "-R", "u+w", home).Run() // a case may take it away
+	})
 	for end := time.Now().Add(20 * time.Second); p.read("port") == ""; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("the stand-in did not start: ", said.String())
@@ -171,6 +179,9 @@ func TestInstallFaults(t *testing.T) {
 		{"b is barred: as after an update", files{"barred-b": "yes"}, true, "证明不了 b 槽能启动", list{intoD, dToB, boot}, journal.Handed},
 		{"b never started", files{"started-b": "no"}, true, "从内存启动", list{intoD, dToB, boot}, journal.Handed},
 		{"b does not answer", files{"vars/slot-unbootable:b": ""}, true, "从内存启动", list{intoD, dToB, boot}, journal.Handed},
+		{"a has lost its mark", files{"started-a": "no"}, true, "从内存启动", list{intoD, dToB, boot}, journal.Handed},
+		{"macOS alone", files{"vars/partition-size:userdata": "0x400000000"}, true, "看着只有 macOS", list{intoD, dToB, boot}, journal.Handed},
+		{"an old change of slot, and Android runs", files{"mac/backup/1/install.json": opened}, true, "可以拔线", list{intoD, flash, toB, again}, journal.Handed},
 		{"no slot count", files{"vars/slot-count": ""}, true, "从内存启动", list{intoD, dToB, boot}, journal.Handed},
 		{"b was never seen", files{"mac/backup/slots.json": "{}"}, true, "没见过平板从 b 槽启动", list{intoB, boot}, journal.Handed},
 		{"an old record", files{"mac/backup/slots.json": `{"KEY":{"a":"` + six + `","b":"` + five + `"}}`}, true, "启动次数", list{intoB, boot}, journal.Handed},
@@ -181,7 +192,6 @@ func TestInstallFaults(t *testing.T) {
 		{"another tablet", files{"product": "erhai"}, false, "不是这款平板", nil, ""},
 		{"Android is in b", files{"active": "b"}, false, "安卓现在在 b 槽", nil, ""},
 		{"a is barred", files{"barred-a": "yes"}, false, "现在还不能安装", list{intoD}, ""},
-		{"a has not started well", files{"started-a": "no"}, false, "现在还不能安装", list{intoD}, ""},
 		{"an update is being merged", files{"vars/snapshot-update-status": "merging"}, false, "现在还不能安装", list{intoD}, ""},
 		{"an update waits for its restart", files{"vars/snapshot-update-status": "snapshotted"}, false, "现在还不能安装", list{intoD}, ""},
 		{"an update it does not tell", files{"vars/snapshot-update-status": ""}, false, "现在还不能安装", list{intoD}, ""},
@@ -197,6 +207,7 @@ func TestInstallFaults(t *testing.T) {
 		// The change of slot.
 		{"it is refused", files{"before-set_active": "no 'not now'"}, false, "槽位没有改动", list{intoD, flash, toB}, journal.Undone},
 		{"it is done by half", files{"before-set_active": "[ $v = a ] || { echo no >started-b; no 'boot lun'; }"}, false, "已换回 a 槽", list{intoD, flash, toB, toA}, journal.Undone},
+		{"the record cannot be written any more", files{"before-set_active": "chmod a-w mac/backup/2*"}, false, "已经换到 b", list{intoD, flash, toB}, journal.Switching},
 		{"it is said to be done and is not", files{"before-set_active": "[ $v = a ] || { echo b >told; exit 0; }"}, false, "已换回 a 槽", list{intoD, flash, toB, toA}, journal.Undone},
 		{"the cable goes, and it was done", files{"before-set_active": "echo b >active; echo b >told; echo no >started-b; " + gone}, false, "运行 padctl back", list{intoD, flash, toB}, journal.Switching},
 		{"half, and the way back fails", files{"before-set_active": "echo no >started-b; no 'boot lun'"}, false, "别关机别重启", list{intoD, flash, toB, toA}, journal.Undoing},
@@ -218,7 +229,7 @@ func TestInstallFaults(t *testing.T) {
 			if step := p.step(); step != c.step {
 				t.Errorf("the record stands at %q, want %q", step, c.step)
 			}
-			if p.read("active") == "b" != (c.step == journal.Switching || c.step == journal.Switched && c.name == "the restart fails" || c.change["active"] == "b") {
+			if p.read("active") == "b" != (c.step == journal.Switching || c.step == journal.Switched && (c.name == "the restart fails") || c.change["active"] == "b") {
 				t.Error("the active slot is", p.read("active"))
 			}
 		})
@@ -230,7 +241,27 @@ func TestBack(t *testing.T) {
 	t.Run("no record", func(t *testing.T) {
 		t.Parallel()
 		p := stand(t, files{"mode": "fastbootd", "active": "b", "told": "b", "started-b": "no"})
+		p.expect("back", false, "什么都没做")
+		p.put("started-b", "yes")
 		p.expect("back", true, "槽位没换", again)
+	})
+	t.Run("an update since, which waits for its restart", func(t *testing.T) {
+		t.Parallel()
+		at := files{"active": "b", "told": "b", "started-b": "no", "mac/backup/1/install.json": opened, "vars/snapshot-update-status": "snapshotted", "mode": "fastbootd"}
+		p := stand(t, at)
+		p.expect("back", false, "让它装完")
+		// Android was seen on the way: the record is closed, and no longer a reason for anything.
+		p = stand(t, files{"mac/backup/1/install.json": opened})
+		p.expect("status", true, "可以运行 padctl install")
+		if p.step() != journal.Returned {
+			t.Error(p.step())
+		}
+		for name, text := range at {
+			if name != "mac/backup/1/install.json" {
+				p.put(name, text)
+			}
+		}
+		p.expect("back", false, "什么都没做")
 	})
 	t.Run("another tablet", func(t *testing.T) {
 		t.Parallel()
@@ -292,6 +323,28 @@ func TestBack(t *testing.T) {
 		p.expect("install --yes", false, "先运行 padctl back")
 		p.expect("back", true, "已切回 a 槽", toA, again)
 	})
+	t.Run("b does not say how it stands", func(t *testing.T) {
+		p := cut(t)
+		p.put("mode", "fastbootd")
+		for _, mark := range []string{"vars/slot-successful:b", "vars/slot-unbootable:b"} {
+			p.put(mark, "")
+			p.expect("back", false, "什么都没做")
+			p.expect("status", false, "先运行 padctl back")
+			os.Remove(filepath.Join(p.home, mark))
+		}
+	})
+	t.Run("this computer does not see the bootloader", func(t *testing.T) {
+		p := cut(t)
+		for _, command := range []string{"back", "status", "install --yes"} {
+			p.expect(command, false, "fastboot set_active a")
+		}
+	})
+	t.Run("the way back is said to be done and is not", func(t *testing.T) {
+		p := cut(t)
+		p.put("mode", "fastbootd")
+		p.put("before-set_active", "echo a >told; exit 0")
+		p.expect("back", false, "没有重启平板", toA)
+	})
 	t.Run("a is barred now", func(t *testing.T) {
 		p := cut(t)
 		p.put("mode", "fastbootd")
@@ -331,8 +384,16 @@ func TestBack(t *testing.T) {
 		p := cut(t)
 		p.put("mode", "fastbootd")
 		os.RemoveAll(filepath.Join(p.home, "mac/backup"))
-		p.expect("back", true, "槽位没换", again)
+		p.expect("back", false, "什么都没做")
 	})
+}
+
+// What the other languages of this repository hold of the same facts.
+func TestMacOnly(t *testing.T) {
+	raw, err := os.ReadFile("../persist/layout_pad2.py")
+	if err != nil || !strings.Contains(string(raw), fmt.Sprintf("USERDATA_GIB_MIN, USERDATA_GIB_MAX = %d,", fastboot.MacOnly)) {
+		t.Error("layout_pad2.py has another least size for Android", err)
+	}
 }
 
 // What is copied, and that a second run takes a folder of its own.

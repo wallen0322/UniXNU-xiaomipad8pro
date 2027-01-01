@@ -16,7 +16,7 @@ import (
 	"padctl/internal/tablet"
 )
 
-// Making a slot the active one writes the partition tables of several disks and the boot LUN, one after the other (boot HAL of
+// Making a slot the active one writes the partition tables of several disks and then the boot LUN, one after the other (boot HAL of
 // OS4.0.5.0.XPYCNXM and OS4.0.6.0.XPYCNXM). Cut off in the middle, the tablet may stop in the bootloader's fastboot until the rest is done. So each
 // change is written down before it is asked for, and what a later run does about it goes by that and by the slots' marks, never by one alone.
 
@@ -37,10 +37,15 @@ func leave(t *tablet.Tablet, record *journal.Record, before fastboot.State) erro
 	case err != nil:
 		return errors.Join(failure, fmt.Errorf("换槽的结果没读到：%w\n%s", err, halfway))
 	case failure == nil && turned(now) && now.Current == config.Target:
-		return record.Mark(journal.Switched)
+		if err := record.Mark(journal.Switched); err != nil {
+			return fmt.Errorf("%w\n槽位已经换到 %s，平板还没重启。腾出电脑的磁盘空间，插好线运行 padctl back", err, config.Target)
+		}
+		return nil
 	case failure != nil && reflect.DeepEqual(now, before):
-		// The marks are the first thing that is written.
-		return errors.Join(failure, record.Mark(journal.Undone), errors.New("槽位没有改动，平板重启后照常进安卓。离开 fastbootd：padctl back"))
+		// The table of the disk with the boot, ABL and trusted-system partitions is written in one go, and the boot LUN after it: neither has
+		// been. The disk before it may have been, with vm-bootsys and vbmeta_system. The bootloader finds those by their names, and the next
+		// change of slot goes by each pair's own marks, so that is no reason to write to the tables once more.
+		return errors.Join(failure, record.Mark(journal.Undone), errors.New("启动用的槽位没有改动，平板重启后照常进安卓。离开 fastbootd：padctl back"))
 	}
 	if failure == nil {
 		failure = errors.New("平板说槽位换了，标记却对不上")
@@ -49,10 +54,14 @@ func leave(t *tablet.Tablet, record *journal.Record, before fastboot.State) erro
 	if err := home(t, record, now); err != nil {
 		return errors.Join(failure, err, errors.New(halfway))
 	}
-	return errors.Join(failure, errors.New("已换回 "+config.Home+" 槽，平板重启后照常进安卓。离开 fastbootd：padctl back"))
+	return errors.Join(failure, errors.New("已换回 "+config.Home+" 槽。"+unmarked+"。离开 fastbootd：padctl back"))
 }
 
-const halfway = "槽位可能只换了一半：别关机别重启，插好线运行 padctl back"
+const (
+	halfway = "槽位可能只换了一半：别关机别重启，插好线运行 padctl back"
+	// What set_active costs the slot it makes active. Without the mark the bootloader starts it seven times (tooling/installer/boot_slot.py).
+	unmarked = "换回来会清掉它的启动标记，没有标记只能启动 7 次：先进安卓桌面停几分钟，安卓会补上"
+)
 
 // home makes Android's slot the active one again, for the installation in RECORD. STATE is what the tablet says now.
 func home(t *tablet.Tablet, record *journal.Record, state fastboot.State) error {
@@ -60,6 +69,9 @@ func home(t *tablet.Tablet, record *journal.Record, state fastboot.State) error 
 	a := state.Slots[config.Home]
 	if a.Barred != fastboot.No || a.Started != fastboot.Yes && !record.Had(journal.Undoing) {
 		return fmt.Errorf("%s 槽没有能启动的标记（启动过 %q，停用 %q），槽位没有改动", config.Home, a.Started, a.Barred)
+	}
+	if state.Fastbootd && state.Update != "none" {
+		return fmt.Errorf("平板有一次系统更新没完成（%q），换槽会毁掉它：槽位没有改动。在平板屏幕上选重启，让它装完", state.Update)
 	}
 	if err := record.Mark(journal.Undoing); err != nil {
 		return err
@@ -74,21 +86,52 @@ func home(t *tablet.Tablet, record *journal.Record, state fastboot.State) error 
 	if now.Current != config.Home || now.Slots[config.Home].Barred != fastboot.No {
 		return fmt.Errorf("换回 %s 槽后，平板说当前槽位是 %q", config.Home, now.Current)
 	}
-	return record.Mark(journal.Undone)
+	// fastbootd only repeats the slot it was told. That the mark is gone shows that the tables were written.
+	if state.Fastbootd && a.Started == fastboot.Yes && now.Slots[config.Home].Started != fastboot.No {
+		return fmt.Errorf("平板说换回了 %s 槽，它的启动标记却没有变", config.Home)
+	}
+	if err := record.Mark(journal.Undone); err != nil {
+		return fmt.Errorf("槽位已换回 %s，但%w", config.Home, err)
+	}
+	return nil
 }
 
-// mine is whether the installation in RECORD may be why the other slot is, wholly or in part, the active one.
-func mine(record *journal.Record, state fastboot.State) bool {
-	if record == nil || record.Route != journal.Slot || !record.Had(journal.Switching) || record.Step() == journal.Undone {
-		return false
+// trace is what an installation may have left of its change of slot.
+type trace int
+
+const (
+	settled trace = iota // nothing: the tablet may restart
+	begun                // the other slot is, wholly or in part, the active one because of it
+	unclear              // the tablet does not say enough to tell
+)
+
+// left is what the installation in RECORD has left on a tablet that says STATE.
+func left(record *journal.Record, state fastboot.State) trace {
+	if record == nil || record.Route != journal.Slot || !record.Had(journal.Switching) {
+		return settled
 	}
-	other := state.Slots[config.Target]
-	if state.Current == config.Target {
-		// A system that has started well there is an Android that moved in since. The installer never gets that mark, and bars the slot itself.
-		return other.Started == fastboot.No && (record.Open() || other.Barred == fastboot.Yes)
+	switch record.Step() {
+	case journal.Undone, journal.Returned:
+		return settled
 	}
-	// Android's slot is the current one. When the other one is barred, the bootloader has gone back by itself, and nothing is left to do.
-	return record.Open() && turned(state)
+	other, there := state.Slots[config.Target], state.Current == config.Target
+	switch {
+	case !there && state.Current != config.Home:
+		return unclear
+	case !there && !record.Open():
+		return settled // the installer has run, and the tablet is back
+	case other.Started == fastboot.Yes:
+		// The installer never gets that mark. An Android that moved in since has it, and so has a slot whose marks were not written at all.
+		return settled
+	case other.Started != fastboot.No || other.Barred == fastboot.Silent:
+		return unclear
+	case there && (record.Open() || other.Barred == fastboot.Yes):
+		return begun
+	case !there && other.Barred == fastboot.No:
+		return begun
+	}
+	// Back by the bootloader itself, which bars the slot it leaves; or there, by an update since.
+	return settled
 }
 
 // unfinished is an error when the tablet must not restart before padctl back has run.
@@ -101,23 +144,45 @@ func unfinished(c *config.Config, t *tablet.Tablet) error {
 	if err != nil {
 		return err
 	}
-	if mine(record, state) {
+	if left(record, state) != settled {
 		return errors.New("上次安装停在换槽的半路：先运行 padctl back")
 	}
 	return nil
 }
 
+// returned closes what an installation left open, when an Android runs on T: the bootloader has started it, from whichever slot, and a slot
+// that is changed from now on is changed by that Android.
+func returned(c *config.Config, t *tablet.Tablet) error {
+	record, err := journal.Last(c.Install.Backup, t.Key())
+	if err != nil || record == nil || !record.Open() {
+		return err
+	}
+	return record.Mark(journal.Returned)
+}
+
+// find finds the tablet. When there is none to be seen, it says what to do about an installation that has stopped while it changed the slot.
+func find(c *config.Config, o options) (*tablet.Tablet, error) {
+	t, err := programs.Find(o.serial)
+	if errors.Is(err, tablet.ErrNone) {
+		if record, _ := journal.Last(c.Install.Backup, ""); record != nil && record.Open() {
+			return nil, fmt.Errorf("%w\n\n上次安装停在换槽上。平板屏幕上有 FASTBOOT 字样而这台电脑读不到它时，把它接到另一台电脑（Windows 可以），"+
+				"依次运行：\n  fastboot set_active %s\n  fastboot reboot\n%s", err, config.Home, unmarked)
+		}
+	}
+	return t, err
+}
+
 // back leaves a fastboot for the system the tablet starts. It changes the active slot only to undo what an installation on this very tablet,
 // written down on this computer, did to it.
 func back(c *config.Config, o options) error {
-	t, err := programs.Find(o.serial)
+	t, err := find(c, o)
 	if err != nil {
 		return err
 	}
 	switch t.Mode {
 	case tablet.Android:
 		fmt.Println("平板已经在安卓里")
-		return nil
+		return returned(c, t)
 	case tablet.Menu:
 		return errors.New("平板在启动菜单里：直接在屏幕上选 HyperOS")
 	}
@@ -132,16 +197,27 @@ func back(c *config.Config, o options) error {
 	if err != nil {
 		return fmt.Errorf("%w\n什么都没做", err)
 	}
-	switch {
-	case state.Current != config.Home && state.Current != config.Target:
+	if state.Current != config.Home && state.Current != config.Target {
 		return fmt.Errorf("平板没说清当前槽位（%q），什么都没做", state.Current)
-	case mine(record, state):
+	}
+	b := state.Slots[config.Target]
+	switch left(record, state) {
+	case unclear:
+		return fmt.Errorf("上次安装停在换槽上，平板又没说清 %s 槽的标记（启动过 %q，停用 %q）：什么都没做。重新插线再试", config.Target, b.Started, b.Barred)
+	case begun:
 		if err := home(t, record, state); err != nil {
 			return fmt.Errorf("%w\n没有重启平板", err)
 		}
-		fmt.Printf("已切回 %s 槽\n", config.Home)
-	case state.Current != config.Home:
-		fmt.Printf("槽位没换，仍是 %s：这台 Mac 没有把它换过去的安装记录，或者那里已经是能正常启动的系统\n", state.Current)
+		fmt.Printf("已切回 %s 槽。%s\n", config.Home, unmarked)
+	default:
+		if state.Current == config.Home {
+			break
+		}
+		if b.Started != fastboot.Yes {
+			return fmt.Errorf("当前是 %s 槽，里面的系统还没有正常启动过，这台电脑又没有把它换过去的安装记录：什么都没做。\n"+
+				"在别的电脑上装的，回那台运行 padctl back。是系统更新在等重启，就在平板屏幕上选重启", state.Current)
+		}
+		fmt.Printf("槽位没换，仍是 %s：那里是能正常启动的系统\n", state.Current)
 	}
 	fmt.Println("正在重启")
 	return t.Restart()
@@ -149,7 +225,7 @@ func back(c *config.Config, o options) error {
 
 // enter brings the tablet into fastbootd, from Android or from the installer that runs on it, with macOS alone the one that stays there.
 func enter(c *config.Config, o options) error {
-	t, err := programs.Find(o.serial)
+	t, err := find(c, o)
 	if err == nil {
 		switch t.Mode {
 		case tablet.Fastbootd:
@@ -160,6 +236,9 @@ func enter(c *config.Config, o options) error {
 		case tablet.Android:
 			if name, err := t.Property("ro.product.device"); err != nil || !strings.EqualFold(name, c.Tablet.Product) {
 				return errors.Join(err, fmt.Errorf("连着的是 %q，不是 %s：什么都没做", name, c.Tablet.Product))
+			}
+			if err := returned(c, t); err != nil {
+				return err
 			}
 		case tablet.Bootloader:
 			if name, err := t.Get("product"); err != nil || !strings.EqualFold(name, c.Tablet.Product) {

@@ -65,6 +65,16 @@ func Wait(limit time.Duration) (*Link, error) {
 	}
 }
 
+// OpenWithin opens the port at PATH, which may take up to LIMIT to appear: the installer makes it when it has started.
+func OpenWithin(path string, limit time.Duration) (*Link, error) {
+	for end := time.Now().Add(limit); ; time.Sleep(time.Second) {
+		l, err := Open(path)
+		if err == nil || time.Now().After(end) {
+			return l, err
+		}
+	}
+}
+
 // Open opens the serial port at PATH as a raw line.
 func Open(path string) (*Link, error) {
 	// Without O_NONBLOCK the open would wait for a carrier, which this port never has.

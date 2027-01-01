@@ -165,6 +165,9 @@ var hex = regexp.MustCompile(`^(0[xX])?[0-9a-fA-F]+$`)
 
 const silent = "平板没回答"
 
+// MacOnly is how many GiB an installation of macOS alone leaves for Android's data (tooling/persist/layout_pad2.py USERDATA_GIB_MIN).
+const MacOnly = 16
+
 // Judge checks what an installation from scratch needs: this product, unlocked, with a whole Android in HOME, the active slot.
 //
 // In fastbootd the installer goes into the boot partition of TARGET, which is then made the active slot: XBL, ABL and the trusted system come
@@ -204,10 +207,20 @@ func (s State) Judge(product, home, target string) []Finding {
 	half := "标着不能启动，里面可能是没装完的系统更新：先回 HyperOS 把更新装完"
 	if s.Fastbootd {
 		add(OK, "模式", "fastbootd")
-		expect("槽位 "+home+" 能启动", string(s.Slots[home].Started), "yes", "先回安卓桌面等几分钟")
 		expect("槽位 "+home+" 停用", string(s.Slots[home].Barred), "no", half)
 		expect("系统更新", s.Update, "none", "先回 HyperOS 等更新合并完")
 		slotOnly = true
+		expect("槽位 "+home+" 能启动", string(s.Slots[home].Started), "yes", "没有正常启动过的标记。安卓进桌面几分钟后会补上")
+		// Coming back from the other slot by set_active takes HOME's mark of a good start away, and only Android sets it again: without an
+		// Android the bootloader would start HOME seven times and then stop.
+		switch data, err := s.Bytes("userdata"); {
+		case err != nil:
+			add(Unknown, "装着安卓", silent)
+		case data <= MacOnly<<30:
+			add(Stop, "装着安卓", "看着只有 macOS。万一要把槽位换回来，启动标记没有安卓能补")
+		default:
+			add(OK, "装着安卓", "yes")
+		}
 		expect("槽位数", s.Count, "2", "不是 A/B 两个槽位")
 		// The same mark is there after an update that is complete: Android then marks the slot it came from (AOSP update_engine,
 		// cleanup_previous_update_action.cc). Nothing fastbootd answers tells the two apart.

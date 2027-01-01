@@ -63,7 +63,8 @@ type Tablet struct {
 	Mode     Mode
 }
 
-var errNone = errors.New("没找到平板：在安卓里打开 USB 调试，用能传数据的线连到 Mac")
+// ErrNone is no tablet on the cable, in Android or in a fastboot this computer sees.
+var ErrNone = errors.New("没找到平板：在安卓里打开 USB 调试，用能传数据的线连到 Mac")
 
 // Find finds the one tablet there is, or the one with SERIAL.
 func (p Programs) Find(serial string) (*Tablet, error) {
@@ -107,7 +108,7 @@ func (p Programs) Find(serial string) (*Tablet, error) {
 	case len(found) == 0 && refused != nil:
 		return nil, refused
 	case len(found) == 0:
-		return nil, errNone
+		return nil, ErrNone
 	}
 	t := found[0]
 	if t.Mode != Bootloader {

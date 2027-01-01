@@ -32,6 +32,7 @@ const (
 	Switched  Step = "switched"  // its marks show it
 	Undoing   Step = "undoing"   // the slot of Android and macOS is being made the active one again
 	Undone    Step = "undone"    // its marks show it
+	Returned  Step = "returned"  // an Android has been seen running afterwards
 	Running   Step = "running"   // the installer has answered from this tablet, and the next start goes to the slot of Android and macOS
 	Saved     Step = "saved"     // what is copied from the tablet is on the computer, and was read back there
 	Handed    Step = "handed"    // the installer has its files: the rest happens on the tablet
@@ -159,7 +160,7 @@ func (r *Record) Seal(names map[string]string) error {
 	return r.Keep(sums, []byte(strings.Join(list, "")))
 }
 
-// Last is the newest installation on TABLET under PARENT, nil when there is none. A record that cannot be read is an error: what it says may
+// Last is the newest installation on TABLET under PARENT, or on any tablet when that is "", nil when there is none. A record that cannot be read is an error: what it says may
 // be what matters.
 func Last(parent, tablet string) (*Record, error) {
 	paths, err := filepath.Glob(filepath.Join(parent, "*", file))
@@ -174,9 +175,10 @@ func Last(parent, tablet string) (*Record, error) {
 		}
 		r := &Record{folder: filepath.Dir(path)}
 		if err := json.Unmarshal(raw, r); err != nil || len(r.Steps) == 0 || r.Tablet == "" {
-			return nil, fmt.Errorf("安装记录 %s 读不懂", path)
+			return nil, fmt.Errorf("安装记录 %s 读不懂。别删它：删了就没法知道槽位换没换过。确定那次安装停在换槽上时，"+
+				"在平板的 FASTBOOT 里依次运行 fastboot set_active a 和 fastboot reboot", path)
 		}
-		if r.Tablet == tablet && (last == nil || r.Steps[0].At.After(last.Steps[0].At)) {
+		if (tablet == "" || r.Tablet == tablet) && (last == nil || r.Steps[0].At.After(last.Steps[0].At)) {
 			last = r
 		}
 	}

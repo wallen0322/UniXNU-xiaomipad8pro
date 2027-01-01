@@ -42,7 +42,7 @@ func install(c *config.Config, o options) error {
 		return err
 	}
 	fmt.Printf("安装文件完整：%d 个\n", len(files))
-	t, err := programs.Find(o.serial)
+	t, err := find(c, o)
 	if err != nil {
 		return err
 	}
@@ -55,6 +55,9 @@ func install(c *config.Config, o options) error {
 		}
 		slot, seen, err := look(c, t)
 		if err != nil {
+			return err
+		}
+		if err := returned(c, t); err != nil {
 			return err
 		}
 		if slot != config.Home {
@@ -278,7 +281,7 @@ func hand(c *config.Config, files []link.File, port string, installer *image.Ima
 	var l *link.Link
 	var err error
 	if port != "" {
-		l, err = link.Open(port)
+		l, err = link.OpenWithin(port, installerStart)
 	} else {
 		l, err = link.Wait(installerStart)
 	}

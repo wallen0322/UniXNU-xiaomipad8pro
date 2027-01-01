@@ -77,6 +77,7 @@ func TestJudge(t *testing.T) {
 		{"an update being merged", with(change{"snapshot-update-status": "merging"}), false, "merging"},
 		{"an update waiting for its restart", with(change{"snapshot-update-status": "snapshotted"}), false, "snapshotted"},
 		{"boot_b is no partition of its own", with(change{"is-logical:boot_b": "yes"}), false, "停止 boot_b"},
+		{"macOS alone: no Android to mark a again", with(change{"partition-size:userdata": "0x400000000"}), false, "[不换槽] 装着安卓"},
 		{"mccding's macOS on it", with(change{"partition-size:macos": "0x4000000000"}), true, "macos 256.0 GiB"},
 		{"lenzhang's macOS on it", with(change{"partition-size:macos_data": "4000000000"}), true, "macos_data 256.0 GiB"},
 
@@ -92,7 +93,7 @@ func TestJudge(t *testing.T) {
 	}
 	// What decides it and is not answered stops: nothing is taken to be fine.
 	for v := range with(nil) {
-		if strings.HasPrefix(v, "partition-size:") {
+		if v == "partition-size:boot_b" {
 			continue // boot_b's is compared with the image by the caller
 		}
 		if all, said := judge(t, with(change{v: ""})); v != "is-userspace" && Ready(all) {
@@ -100,12 +101,13 @@ func TestJudge(t *testing.T) {
 		}
 	}
 	// What is wrong with b alone leaves the start from memory. Anything else stops that too.
-	for v, said := range map[string]string{"slot-unbootable:b": "yes", "slot-successful:b": "yes", "slot-count": "", "is-logical:boot_b": ""} {
+	for v, said := range map[string]string{"slot-unbootable:b": "yes", "slot-successful:b": "yes", "slot-count": "", "is-logical:boot_b": "",
+		"slot-successful:a": "yes", "partition-size:userdata": ""} {
 		if all, _ := judge(t, with(change{v: said})); Ready(all) || !ReadyFromMemory(all) {
 			t.Error(v, "stops a start from memory")
 		}
 	}
-	for v, said := range map[string]string{"slot-unbootable:a": "yes", "slot-successful:a": "yes", "snapshot-update-status": "merging", "unlocked": "", "product": "erhai", "current-slot": "b"} {
+	for v, said := range map[string]string{"slot-unbootable:a": "yes", "snapshot-update-status": "merging", "unlocked": "", "product": "erhai", "current-slot": "b"} {
 		if all, _ := judge(t, with(change{v: said})); ReadyFromMemory(all) {
 			t.Error(v, "does not stop a start from memory")
 		}

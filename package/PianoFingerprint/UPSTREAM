@@ -1,0 +1,15 @@
+Adapted from hlf1997 (tanmingyu), mccding/Snapdragon8Elite-Hackintosh PR #18
+https://github.com/mccding/Snapdragon8Elite-Hackintosh/pull/18
+Head e28f14af660187f85a032ca170c13844d96a4a14 (fingerprint: integrate Touch ID & Password System Settings pane).
+
+drivers/PianoFingerprint/ and tests, tooling/fingerprint/ (C sources for
+the transport, protocol, database, IPC, broker and CLI), the kext descriptor
+and build wrapper. Upstream SPDX-License-Identifier: BSD-2-Clause-Patent.
+See LICENSE for the source license text and upstream MIT notice.
+
+Local changes use VM-owned low-address buffers, shared SCM, RPMh and the
+local QTEE bridge. The lock broker serves PianoUnlock with a fresh match.
+Enrollment is local and bound to one account. The optional sudo PAM module
+and PianoAdmin Authorization Services plug-in are local additions. No settings
+overlays, virtual keyboard, proprietary firmware or device data are included.
+See docs/drivers/fingerprint.md for installation, limits and tests.

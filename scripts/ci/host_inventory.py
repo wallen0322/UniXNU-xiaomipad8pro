@@ -28,6 +28,7 @@ package('NativeGopDisplay', 'gop_color_block gop_dp_head gop_frame_info gop_gpu_
 package('PianoDpu', 'dpu_dp_scanout dpu_dp_smmu dpu_flip_ring dpu_initial_mode dpu_vblank_client '
         'dpu_idle dpu_mode_switch dpu_panel dpu_slice_interactions dpu_snapshot')
 package('PianoCdsp', 'cdsp_plan rpmh')
+package('PianoFingerprint', 'fingerprint')
 package('PianoIR', 'enc', 'c')
 package('PianoIR', 'ir gpi setpower')
 package('PianoPolicy', 'sched')
@@ -174,7 +175,7 @@ def native(path, tmp):
             sources.append('package/PianoDpu/DpuDpScanout.cpp')
     elif suite == 'bootmenu-guard':
         includes.extend(['firmware/bootmenu/guard', 'package/include'])
-    elif suite in ('ramblock-gpt', 'PianoSleep'):
+    elif suite in ('ramblock-gpt', 'PianoSleep', 'PianoFingerprint'):
         includes.append('package/include')
     elif suite == 'benchmarks-modes':
         flags.extend(['-framework', 'CoreFoundation', '-framework', 'CoreGraphics', '-framework', 'IOKit'])

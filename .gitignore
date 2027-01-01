@@ -1,6 +1,10 @@
 # Never committed: signing keys, calibration, MACs, passwords, ECID/chip seeds.
 /private/*
 !/private/.keep
+piano-fp-private/
+qtee-storage/
+gfpia.mdt
+**/init/payload-*.bin
 *.pem
 *.key
 *.psk

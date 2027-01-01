@@ -1724,10 +1724,10 @@ def _worker_run(spec):
             self.checked = []
 
         def run(self, command, timeout=600, quiet=False):
-            m = re.fullmatch(r'if piano-self-image (\S+); then echo present; fi', command)
+            m = re.fullmatch(r'if piano-self-image (\S+)( --from (\S+))?; then echo present; fi', command)
             if m:
                 target_dir = shlex.split(m[1])[0]
-                done = run_packed_self_image([target_dir])
+                done = run_packed_self_image([target_dir, *(['--from', str(self.path(m[3]))] if m[2] else [])])
                 return 'present' if done.returncode == 0 else ''
             if command.startswith('piano-self-image '):
                 words = shlex.split(command)[1:]

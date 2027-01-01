@@ -105,8 +105,8 @@ same day) are listed at the bottom.
 
 ## Wireless
 
-- **Wi-Fi caps at 20 MHz on modern (VHT) routers despite an 80/160 MHz link mode** (verified 2026-12-01). Speeds
-  are far below the radio's potential; connecting itself works.
+- **Wi-Fi stayed at 20 MHz on modern (VHT) routers despite an 80/160 MHz link mode** (verified 2026-12-01). Fixed in
+  the source since (`6f70d77da`, `177e68ab1`); the speed still has to be measured on a tablet.
 - **LAN access needs a per-app grant in Settings ▸ Privacy & Security ▸ Local Network** (verified 2026-12-01).
   Without the grant, local connections fail; with it, peers work.
 

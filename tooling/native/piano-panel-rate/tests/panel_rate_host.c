@@ -7,6 +7,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOKit/IOKitLib.h>
+#include <notify.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +25,12 @@ static CGDisplayReconfigurationCallBack callback;
 static void *callbackContext;
 static CFRunLoopTimerCallBack fire;
 static int armed;
+static int notifications;
+static uint32_t t_notify(const char *name)
+{
+    if (!strcmp(name, "com.unixnu.piano-panel-rate.settled")) ++notifications;
+    return NOTIFY_STATUS_OK;
+}
 
 // WindowServer's store. set: the combination's configuration is there; ours: WindowServer made it itself.
 struct kept { char key[16]; int set, ours; double rate; };
@@ -184,6 +191,7 @@ static kern_return_t t_drop(io_object_t o) { (void)o; return 0; }
 #define IOIteratorNext t_next
 #define IORegistryEntryCreateCFProperty t_property
 #define IOObjectRelease t_drop
+#define notify_post t_notify
 #define main agent_main
 #include "../piano-panel-rate.c"
 #undef main
@@ -218,9 +226,11 @@ static void take(double rate)
 }
 static void rest(void)
 {
+    int before = notifications;
     CHECK(armed);
     armed = 0;
     fire(NULL, NULL);
+    CHECK(notifications == before + 1);
     CHECK(open_ == 0);
 }
 static int noted(void)

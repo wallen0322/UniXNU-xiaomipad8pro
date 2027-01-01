@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Host unit tests for PianoMonitor Unified Liquid Glass Control Center Core,
-// ProMotion 60/120/144Hz mode matching, Touch/OSK/Unlock state bridges, and
+// Fixed 60/90/120/144 Hz mode matching, Touch/OSK/Unlock state bridges, and
 // 6-Screen First-Boot "hello / 你好" Touch Onboarding guardrails & navigation.
 
 import CoreGraphics
@@ -15,7 +15,7 @@ struct OnboardingAndControlCenterTests {
     testProMotionModeSelection()
     testTouchOskAndUnlockModels()
     testReduceTransparencyBridge()
-    print("PASS onboarding guardrails, 6-step navigator, ProMotion presets, Touch/OSK/Unlock core, Reduce Transparency bridge")
+    print("PASS onboarding guardrails, 6-step navigator, fixed refresh presets, Touch/OSK/Unlock core, Reduce Transparency bridge")
   }
 
   static func testOnboardingGuardrails() {
@@ -183,6 +183,31 @@ struct OnboardingAndControlCenterTests {
     precondition(PianoProMotionCore.nearestPreset(forRefreshHz: 90.02) == .smooth90)
     precondition(PianoProMotionCore.nearestPreset(forRefreshHz: 119.98) == .balanced120)
     precondition(PianoProMotionCore.nearestPreset(forRefreshHz: 144.0) == .max144)
+    for invalid in [0.0, -1, Double.nan, Double.infinity, 999] {
+      let reading = PianoRefreshReading(configuredHz: invalid, measuredMilliHz: invalid * 1000)
+      precondition(reading == PianoRefreshReading() && reading.preset == nil)
+    }
+    let setting = PianoRefreshReading(configuredHz: 120)
+    precondition(setting.preset == .balanced120 && setting.measuredHz == nil && !setting.measurement.contains("120"))
+    let still = PianoRefreshReading(configuredHz: 120, measuredMilliHz: 30_000)
+    precondition(still.preset == .balanced120 && still.measuredHz == 30 && still.summary.contains("30 Hz"))
+    let measured = PianoRefreshReading(measuredMilliHz: 119_980)
+    precondition(measured.measurement.contains("120 Hz") && measured.preset == nil)
+    precondition(PianoProMotionCore.nearestPreset(forRefreshHz: 30) == nil)
+    precondition(PianoProMotionCore.nearestPreset(forRefreshHz: 100) == nil)
+    let lit = "state=lit display=on armed=1 hz=120 selected_hz=120 adaptive=1"
+    precondition(PianoPanelScan(lit).active == false)
+    precondition(PianoPanelScan(lit + " still_armed=1").active == true)
+    let manual = PianoPanelScan("state=lit display=on armed=0 hz=144 selected_hz=144 adaptive=0 still_armed=0")
+    precondition(manual.active == false && manual.selectedHz == 144 && manual.hz == 144)
+    var idle = PianoRefreshReading(configuredHz: 120, measuredMilliHz: 119_980)
+    idle.scan = PianoPanelScan("state=still hz=30 target=120 selected_hz=120 adaptive=1 still_armed=1 display=on armed=1")
+    precondition(idle.preset == .balanced120 && idle.scan.active == true && idle.current?.contains("30 Hz") == true)
+    precondition(idle.measurement.contains("120 Hz") && idle.setting == "120 Hz")
+    for state in ["state=off why=no worker", "state=lit display=off armed=1 hz=30", "state=lit display=on armed=0 hz=120",
+                  "state=broken display=on armed=1 hz=120", "state=lit display=on armed=1 selected_hz=120 hz=nan"] {
+      precondition(PianoPanelScan(state).hz == nil)
+    }
 
     let modes: [PianoDisplayModeCandidate] = [
       // 1600x1068 HiDPI (2.0x of 3200x2136)

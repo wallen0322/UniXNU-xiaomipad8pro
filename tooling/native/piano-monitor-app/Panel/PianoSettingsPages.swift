@@ -57,7 +57,13 @@ struct PianoDisplayPage: View {
   @ObservedObject var store: PianoControlCenterStore
 
   var body: some View {
-    PianoGroup(header: PianoL10n.s(en: "Refresh rate", zh: "刷新率")) {
+    PianoGroup(header: PianoL10n.s(en: "Refresh rate", zh: "刷新率"), footer: store.refreshReading.summary) {
+      if store.adaptiveAvailable {
+        PianoSwitchRow(id: "settings.adaptiveRefresh", title: PianoL10n.s(en: "Adaptive 30–120 Hz", zh: "自适应 30–120 Hz"),
+                       note: store.adaptiveNote, isOn: store.adaptiveChosen, enabled: store.refreshWish == nil) { store.setAdaptiveRefresh($0) }
+        PianoLine()
+      }
+      if store.refreshPresets.isEmpty { PianoNote(text: PianoRefreshPreset.unavailableText) }
       ForEach(store.refreshPresets) { p in
         if p != store.refreshPresets.first { PianoLine() }
         PianoChoiceRow(id: "settings.rate.\(p.rawValue)", title: "\(p.rawValue) Hz", note: p.plainNote, chosen: store.refreshPreset == p) { store.selectRefreshPreset(p) }

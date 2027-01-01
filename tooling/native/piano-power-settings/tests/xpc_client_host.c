@@ -16,6 +16,7 @@ int main(int argc, char **argv)
     rc = ps_client_call(argv[1], argv[2], argc > 3 ? argv[3] : NULL, argc > 4 ? argv[4] : NULL, &r);
   printf("ok=%d\nerror=%s\n", r.ok, r.error);
   for (int k = 0; k < PS_NKEYS; ++k) printf("%s=%s\n", ps_key_names[k], r.value[k]);
+  printf("adaptiveSupported=%d\nadaptiveActive=%d\n", r.adaptiveSupported, r.adaptiveActive);
   printf("kernel=%d\nrequests=%llu\nserved=%lld\nbootflag=%lld\nbfstatus=%lld\n", r.kernel, (unsigned long long)r.requests,
          (long long)r.served, (long long)r.bootflag, (long long)r.bfstatus);
   return rc ? 1 : 0;

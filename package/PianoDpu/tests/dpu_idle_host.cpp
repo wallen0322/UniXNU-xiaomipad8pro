@@ -2,6 +2,7 @@
 // The display-off worker, GPU burst accounting, frame budgets and M3
 // transactions. The lit path is tested with the flipper in full_still_1227.h.
 //   c++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I.. dpu_idle_host.cpp -o /tmp/dpu_idle_host && /tmp/dpu_idle_host
+#include "DpuCadence.h"
 #include "DpuIdle.h"
 #include "DpuModeSwitch.h"
 #include "DpuFlip.h"
@@ -40,6 +41,72 @@ void family()
   for (unsigned hz : {0u, 9u, 29u, 90u, 121u, 144u, 1000u}) CHECK(!m::vfpRate(hz) && !m::familyMode(hz).hz);
   CHECK(idle::valid(settings(15)) && !idle::valid(settings(16)) && !idle::valid(settings(1, 29)));
   CHECK(!idle::valid(settings(1, 30, 99)) && idle::valid(settings(1, 30, 100)));
+}
+
+void videoCadence()
+{
+  idle::Cadence c;
+  constexpr uint64_t start = uint64_t(UINT32_MAX) - 500000;
+  for (unsigned fps : {24u, 25u, 30u, 48u, 50u, 60u}) {
+    const unsigned target = fps <= 30 ? 2 * fps : fps;
+    c.reset();
+    CHECK(!c.hz());
+    // A 120 Hz compositor, then the same content on its matched panel
+    // rate. Cross the 32-bit time wrap and the entire sample ring.
+    for (unsigned i = 0; i <= 3 * fps; ++i) {
+      const uint64_t tick = (i * 120 + fps / 2) / fps;
+      c.shown(start + (i < fps ? tick * 1000000 / 120 : uint64_t(i) * 1000000 / fps));
+      CHECK(c.hz() == (i < fps ? 0 : target));
+    }
+    c.expire(start + 3000000 + c.kExpireUs - 1);
+    CHECK(c.hz() == target);
+    c.expire(start + 3000000 + c.kExpireUs);
+    CHECK(!c.hz());
+
+    // Three one-tick delays with catch-up frames, then a fast UI.
+    for (unsigned i = 0; i <= fps; ++i) {
+      const unsigned late = i == 3 || i == 11 || i == 19;
+      c.shown(uint64_t(i * 120 / fps + late) * 1000000 / 120);
+    }
+    CHECK(c.hz() == target);
+    for (unsigned i = 1; i <= 4; ++i) c.shown(1000000 + i * 8333);
+    CHECK(!c.hz());
+    c.reset();
+    for (unsigned i = 0; i <= fps; ++i) c.shown(uint64_t(i) * 1000000 / fps);
+    CHECK(c.hz() == target);
+    c.shown(1000000 + c.kExpireUs);   // no timer callback during a long pause
+    CHECK(!c.hz());
+  }
+
+  for (unsigned fps : {24u, 30u, 60u}) {
+    c.reset();
+    for (unsigned i = 0; i <= 10 * fps; ++i) {
+      const uint64_t tick = (uint64_t(i) * 120 * 1001 + fps * 500) / (fps * 1000);
+      c.shown(tick * 1000000 / 120);
+      if (i >= fps) CHECK(c.hz() == (fps == 24 ? 48 : 60));
+    }
+  }
+
+  for (unsigned fps : {15u, 20u, 27u, 40u, 49u, 55u, 72u, 90u, 120u}) {
+    c.reset();
+    for (unsigned i = 0; i < 3 * fps; ++i) {
+      c.shown(uint64_t(i) * 1000000 / fps);
+      CHECK(!c.hz());
+    }
+  }
+  // Bursts spaced 8.33 / 25 ms average exactly 60 fps. Reject them
+  // both on a cold start and immediately after a good 60 fps lock.
+  for (bool warm : {false, true}) {
+    c.reset();
+    if (warm) {
+      for (unsigned i = 0; i < 60; ++i) c.shown(uint64_t(i) * 1000000 / 60);
+    }
+    for (unsigned i = 0; i <= 180; ++i) {
+      c.shown(1000000 + uint64_t(i * 2 - (i & 1)) * 1000000 / 120);
+      if (!warm || i >= 4) CHECK(!c.hz());
+    }
+    c.reset();
+  }
 }
 
 void litHasOneOwner()
@@ -656,6 +723,7 @@ int main()
 {
   pianodpu::testram::bind();   // the probed PA domain, before any page is offered to a window
   family();
+  videoCadence();
   litHasOneOwner();
   darkThenOnBeforeBacklight();
   darkIdleMode();

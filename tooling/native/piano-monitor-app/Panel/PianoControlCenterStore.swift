@@ -160,9 +160,20 @@ final class PianoControlCenterStore: ObservableObject {
   @Published var touchModeSeq: UInt32 = 0
   @Published var oskMode: PianoOskLayoutMode = .docked
   @Published var unlockStatus: PianoUnlockSnapshot = PianoUnlockSnapshot()
-  @Published var refreshPreset: PianoRefreshPreset = .balanced120
+  @Published private(set) var refreshReading = PianoRefreshReading()
+  @Published var adaptiveRefresh: PianoAdaptiveRefresh?
+  var adaptiveActive: Bool { refreshReading.scan.active == true }
+  var adaptiveChosen: Bool { (refreshReading.scan.adaptive ?? adaptiveRefresh?.active ?? false) || adaptiveRefresh?.requested == true }
+  var refreshPreset: PianoRefreshPreset? { adaptiveActive ? nil : refreshReading.preset }
+  var adaptiveAvailable: Bool { adaptiveRefresh != nil && (adaptiveChosen || refreshPresets.contains(.balanced120)) }
+  var adaptiveNote: String {
+    if refreshWish != nil { return PianoL10n.s(en: "Changing…", zh: "正在切换…") }
+    if adaptiveChosen && !adaptiveActive {
+      return PianoL10n.s(en: "Activation unconfirmed. Turn off to clear.", zh: "未确认生效，关闭可清除选择。")
+    }
+    return PianoL10n.s(en: "30 Hz at rest, up to 120 Hz during use", zh: "静止时 30 Hz，操作时最高 120 Hz")
+  }
   @Published var refreshPresets: [PianoRefreshPreset] = []   // the panel's rates at the current size: one button each
-  @Published var measuredRefreshHz: Double = 120.0
   @Published private(set) var refreshWish: PianoRefreshPreset?     // asked for, and not answered yet
   @Published private(set) var refreshProblem: String?              // why the last wish did not take
   @Published private(set) var touchProblem: String?
@@ -195,6 +206,7 @@ final class PianoControlCenterStore: ObservableObject {
   var onSetChargeLimit: ((Bool) -> Void)?
   var onSetAutoDeepSleep: ((Bool) -> Void)?
   var onSetAutoBrightness: ((Bool) -> Void)?
+  var onSetAdaptiveRefresh: ((Bool) -> Bool)?
   var onSetTorchLevel: ((Int32) -> Void)?
   var onSetLidSleep: ((Bool) -> Void)?
   var onSetPowerKeyDisplayOff: ((Bool) -> Void)?
@@ -221,7 +233,8 @@ final class PianoControlCenterStore: ObservableObject {
   var writeAutoRotate: (Bool) -> Void = PianoAutoRotateBridge.setEnabled
   var applyRate: (PianoRefreshPreset) -> Bool = PianoProMotionBridge.applyPreset
   var rateRefused: (PianoRefreshPreset) -> Bool = PianoProMotionBridge.panelRefused
-  var readRate: (Double) -> Double = { PianoProMotionBridge.readCurrentRefreshHz(fallbackLiveHz: $0) }
+  var readRate: () -> PianoRefreshReading = PianoProMotionBridge.readCurrentRefreshHz
+  var readScan: () -> PianoPanelScan = { PianoPanelScan(MonitorRead.sysctlString("machdep.piano_dpu_idle_state")) }
   var readRates: () -> [PianoRefreshPreset] = PianoProMotionBridge.availablePresets
   var answerTime = Duration.milliseconds(600)   // the driver and PianoTouch have answered by then
   static let torchChoiceKey = "TorchLevel"
@@ -327,7 +340,7 @@ final class PianoControlCenterStore: ObservableObject {
     case PianoAutoRotateBridge.notifyName:
       autoRotateOn = readAutoRotate()
     case PianoProMotionBridge.notifyName:
-      syncRefreshRate(fallbackLiveHz: measuredRefreshHz)
+      syncRefreshRate()
     case PianoUnlockBridge.notifyName:
       refreshUnlockStatusAsync()
     default:
@@ -342,7 +355,7 @@ final class PianoControlCenterStore: ObservableObject {
     autoRotateOn = readAutoRotate()
     keepAwakeOn = keepAwake?.isOn() ?? false
     syncSmoothFirst()
-    syncRefreshRate(fallbackLiveHz: measuredRefreshHz)
+    syncRefreshRate()
     refreshUnlockStatusAsync()
   }
 
@@ -362,12 +375,18 @@ final class PianoControlCenterStore: ObservableObject {
     }
   }
 
-  func syncRefreshRate(fallbackLiveHz: Double) {
-    let hz = readRate(fallbackLiveHz)
-    measuredRefreshHz = hz
-    refreshPreset = PianoProMotionCore.nearestPreset(forRefreshHz: hz)
+  func syncRefreshRate() {
+    var reading = readRate()
+    reading.scan = readScan()
+    if refreshReading != reading { refreshReading = reading }
     let rates = readRates()
     if refreshPresets != rates { refreshPresets = rates }
+  }
+
+  /// The normal sampling clock only needs the driver's small state line.
+  func samplePanelScan() {
+    let scan = readScan()
+    if scan != refreshReading.scan { refreshReading.scan = scan }
   }
 
   /// The panel opens: its first page, and nothing left over from the last time.
@@ -425,12 +444,54 @@ final class PianoControlCenterStore: ObservableObject {
     onOpenTouchLock?(preferredMode)
   }
 
-  /// showHUD: a refusal is said in the capsule too, where no tile shows it (the guide).
+  func setAdaptiveRefresh(_ enabled: Bool) {
+    if enabled {
+      guard adaptiveAvailable && refreshPresets.contains(.balanced120) else { return }
+      changeRefreshPreset(.balanced120, adaptive: true, showHUD: false)
+    } else {
+      refreshCheck?.cancel()
+      refreshWish = nil
+      refreshProblem = nil
+      _ = writeAdaptiveRefresh(false)
+      syncRefreshRate()
+    }
+  }
+
+  /// Only the existing power service can persist and apply this setting.
+  /// A request that was saved but not applied is not a successful switch.
+  private func writeAdaptiveRefresh(_ enabled: Bool) -> Bool {
+    let accepted = onSetAdaptiveRefresh?(enabled) == true
+    samplePanelScan()
+    let confirmed = enabled ? adaptiveActive : refreshReading.scan.adaptive != true
+    guard accepted && confirmed else {
+      refreshProblem = enabled
+        ? PianoL10n.s(en: "Could not enable adaptive refresh", zh: "未能开启自适应刷新率")
+        : PianoL10n.s(en: "Could not disable adaptive refresh", zh: "未能关闭自适应刷新率")
+      return false
+    }
+    return true
+  }
+
   func selectRefreshPreset(_ preset: PianoRefreshPreset, showHUD: Bool = false) {
+    changeRefreshPreset(preset, adaptive: false, showHUD: showHUD)
+  }
+
+  /// Confirm a 120 Hz base before enabling. A manual choice must clear the
+  /// saved policy first, even if the requested fixed rate is also 120 Hz.
+  private func changeRefreshPreset(_ preset: PianoRefreshPreset, adaptive: Bool, showHUD: Bool) {
     refreshCheck?.cancel()
+    refreshWish = nil
     refreshProblem = nil
+    let previous = refreshReading.preset
+    let restoreAdaptive = !adaptive && adaptiveActive
+    if !adaptive && adaptiveChosen && !writeAdaptiveRefresh(false) {
+      if showHUD, let problem = refreshProblem {
+        hud.show(PianoHUDContent(icon: "exclamationmark.triangle.fill", title: problem, subtitle: ""))
+      }
+      return
+    }
     guard applyRate(preset) else {   // no such mode at this size, or macOS refused: show the rate in force
-      refreshPresetRefused(preset, showHUD)
+      refreshPresetRefused(preset, showHUD, restoreAdaptive: restoreAdaptive)
       return
     }
     refreshWish = preset
@@ -440,24 +501,51 @@ final class PianoControlCenterStore: ObservableObject {
       try? await Task.sleep(for: time)
       guard let self, !Task.isCancelled else { return }
       if self.rateRefused(preset) {
-        self.refreshPresetRefused(preset, showHUD)
+        self.refreshPresetRefused(preset, showHUD, restoreAdaptive: restoreAdaptive)
         return
       }
       self.refreshWish = nil
-      self.syncRefreshRate(fallbackLiveHz: 0)
+      self.syncRefreshRate()
+      if adaptive {
+        let reading = self.refreshReading
+        guard let configured = reading.configuredHz, abs(configured - 120) < 1,
+              reading.scan.selectedHz == 120, reading.scan.hz == 120 else {
+          self.refreshProblem = PianoL10n.s(en: "120 Hz not confirmed. Adaptive refresh stayed off.", zh: "未确认 120 Hz，自适应未开启。")
+          return
+        }
+        // A rejected policy write should not leave the user at our temporary
+        // 120 Hz base. Only restore when the driver still confirms it is off.
+        if !self.writeAdaptiveRefresh(true), !self.adaptiveChosen, self.refreshReading.scan.adaptive == false,
+           let previous, previous != preset {
+          if !self.applyRate(previous) {
+            self.refreshProblem = PianoL10n.s(en: "Adaptive refresh failed and the previous rate could not be restored",
+                                               zh: "自适应开启失败，原刷新率未能恢复")
+          }
+          self.syncRefreshRate()
+        }
+      }
       self.onStateMutated?()
     }
   }
 
-  private func refreshPresetRefused(_ preset: PianoRefreshPreset, _ showHUD: Bool) {
+  private func refreshPresetRefused(_ preset: PianoRefreshPreset, _ showHUD: Bool, restoreAdaptive: Bool) {
     refreshWish = nil
-    syncRefreshRate(fallbackLiveHz: 0)
-    refreshProblem = PianoL10n.s(en: "\(preset.rawValue) Hz was refused", zh: "屏幕不接受 \(preset.rawValue) Hz")
+    syncRefreshRate()
+    // CoreGraphics may still report the refused rate until piano-panel-rate
+    // reconciles it. Only resume a policy that was running on the same base.
+    let scan = refreshReading.scan
+    let restored = !restoreAdaptive || adaptiveActive ||
+      (scan.selectedHz == 120 && scan.hz == 120 && scan.adaptive == false && writeAdaptiveRefresh(true))
+    refreshProblem = restored
+      ? PianoL10n.s(en: "\(preset.rawValue) Hz was refused", zh: "屏幕不接受 \(preset.rawValue) Hz")
+      : PianoL10n.s(en: "\(preset.rawValue) Hz was refused and adaptive refresh was not restored",
+                    zh: "屏幕不接受 \(preset.rawValue) Hz，自适应未恢复")
     if showHUD {
       hud.show(PianoHUDContent(
         icon: "exclamationmark.triangle.fill",
         title: PianoL10n.s(en: "\(preset.rawValue) Hz not available", zh: "无法切换到 \(preset.rawValue)Hz"),
-        subtitle: PianoL10n.s(en: "The display keeps its current rate", zh: "屏幕保持当前刷新率")
+        subtitle: restored ? PianoL10n.s(en: "The display keeps its current rate", zh: "屏幕保持当前刷新率")
+                           : PianoL10n.s(en: "Adaptive refresh was not restored", zh: "自适应未恢复")
       ))
     }
     onStateMutated?()

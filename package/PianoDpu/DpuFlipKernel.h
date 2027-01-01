@@ -37,9 +37,21 @@ bool flipVsyncWait(uint32_t us);
 bool flipStillHold();
 void flipStillResume(unsigned hz);
 bool prepareStillTiming(unsigned ctl, unsigned hz);
+bool prepareAdaptiveTiming(unsigned ctl, unsigned hz, unsigned target);
 void flipActivity();
+void flipInteraction();
+bool flipAdaptiveShown(uint64_t nowUs, bool &retime);
+void flipAdaptiveService();
+int flipAdaptiveSwitch(bool on);
+struct AdaptiveState {
+  bool enabled, armed;
+  unsigned scanHz;  // zero while scanning at the base timing
+  unsigned sampledHz;
+  uint32_t frames[2];
+  uint64_t elapsedUs;
+};
+AdaptiveState flipAdaptiveState();
 IOReturn steadyFunction(bool on);
-bool flipStillActive();
 void flipStillAllow(bool on);   // piano-dpu-still, before the first resume
 bool flipStillAllowed();
 bool flipStillSwitch(bool on);  // live; false: the panel is paused or a long frame did not end

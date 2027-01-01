@@ -393,6 +393,10 @@ class FakePad:
                 new = None
         else:
             new = {'0': '1', '1': '0', 'on': 'off', 'off': 'on', True: False, False: True}[old]
+        if c.value == 'system.AdaptiveRefresh' and new == 'on':
+            self.v['panel_hz'] = '120'
+        if c.value == 'panel_hz':
+            self.v['system.AdaptiveRefresh'] = 'off'
         if new is None:
             self.v.pop(c.value, None)
         else:
@@ -414,7 +418,7 @@ class FakePad:
             self.boxes[id] ^= 1
         elif c.do in ('toggle', 'choose') and ':' not in c.value:
             self.set(c)
-            if self.popover:   # a choice goes back to the tiles
+            if self.popover and c.value != 'system.AdaptiveRefresh':   # a choice goes back to the tiles
                 self.popover = 'panel'
         elif id.startswith('touchlock.first.'):
             self.v['lock.defaultMode'] = c.want
@@ -577,6 +581,14 @@ def operate(*faults, password=None, only=(), **values):
 
 
 class Runner(unittest.TestCase):
+    def test_adaptive_and_fixed_rates_preserve_the_earlier_choice(self):
+        for control in ('tile.adaptiveRefresh', 'settings.adaptiveRefresh'):
+            rows, pad = operate(only=[control], panel_hz='144')
+            self.assertEqual((rows[control][0], rows['END'][0], pad.v['panel_hz']), ('PASS', 'PASS', '144'))
+            self.assertEqual(operate('gone:' + control, only=[control])[0][control][0], 'SKIP')
+        rows, pad = operate(only=['rate.60'], **{'system.AdaptiveRefresh': 'on'})
+        self.assertEqual((rows['END'][0], pad.v['system.AdaptiveRefresh'], pad.v['panel_hz']), ('PASS', 'on', '120'))
+
     def wrong(self, rows, *allowed):
         return {k: v for k, v in rows.items() if v[0] not in ('PASS', 'SKIP', *allowed)}
 

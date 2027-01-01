@@ -33,8 +33,8 @@ static int entries(const char *dir)
 int main(void)
 {
   // keys, values, defaults
-  CHECK(PS_NKEYS == 5 && PS_NPOLICY == 2 && PS_NVALUES == 2 && PS_AUTO_BRIGHTNESS == PS_NPOLICY &&
-        PS_CHARGE_LIMIT == PS_NPOLICY + 1 && PS_AUTO_DEEP_SLEEP == PS_NPOLICY + 2);
+  CHECK(PS_NKEYS == 6 && PS_NPOLICY == 2 && PS_NVALUES == 2 && PS_AUTO_BRIGHTNESS == PS_NPOLICY &&
+        PS_CHARGE_LIMIT == PS_NPOLICY + 1 && PS_AUTO_DEEP_SLEEP == PS_NPOLICY + 2 && PS_ADAPTIVE_REFRESH == PS_NPOLICY + 3);
   CHECK(!strcmp(ps_key_names[PS_LID_BATTERY], "LidCloseOnBattery") && ps_key_index("LidCloseOnPower") < 0 &&
         !strcmp(ps_key_names[PS_POWER_KEY], "PowerKeyShortPress") && !strcmp(ps_key_names[PS_AUTO_BRIGHTNESS], "AutomaticBrightness") &&
         !strcmp(ps_key_names[PS_CHARGE_LIMIT], "ChargeLimit") &&
@@ -65,7 +65,7 @@ int main(void)
   const struct ps_settings d = ps_defaults();
   CHECK(d.v[PS_LID_BATTERY] == PS_SLEEP && d.v[PS_POWER_KEY] == PS_DISPLAY_OFF &&
         d.v[PS_AUTO_BRIGHTNESS] == PS_AUTO_ON && d.v[PS_CHARGE_LIMIT] == PS_CHG_OFF &&
-        d.v[PS_AUTO_DEEP_SLEEP] == PS_AUTO_ON);   // a missing key charges to 100 % and auto-sleeps on screen off
+        d.v[PS_AUTO_DEEP_SLEEP] == PS_AUTO_ON && d.v[PS_ADAPTIVE_REFRESH] == PS_AUTO_OFF);
   // PianoBacklight: on with automatic mode requested (every boot) writes nothing; off is written, also after a boot (requested 1 again);
   // without automatic mode only "off" waits (a retry), "on" is the driver's own default anyway
   CHECK(ps_backlight_decide(PS_AUTO_ON, 1) == PS_BL_NONE && ps_backlight_decide(PS_AUTO_OFF, 0) == PS_BL_NONE);
@@ -138,6 +138,12 @@ int main(void)
         r.key == PS_AUTO_DEEP_SLEEP && r.value == PS_AUTO_OFF);
   CHECK(ps_request_parse("set", "AutoDeepSleepOnDisplayOff", "on", &r) == PS_REQ_OK && r.value == PS_AUTO_ON);
   CHECK(ps_request_parse("set", "AutoDeepSleepOnDisplayOff", "sleep", &r) == PS_REQ_BAD_VALUE);
+  CHECK(ps_request_parse("set", "AdaptiveRefresh", "on", &r) == PS_REQ_OK && r.key == PS_ADAPTIVE_REFRESH && r.value == PS_AUTO_ON);
+  CHECK(ps_request_parse("set", "AdaptiveRefresh", "off", &r) == PS_REQ_OK && r.key == PS_ADAPTIVE_REFRESH && r.value == PS_AUTO_OFF);
+  CHECK(ps_request_parse("set", "AdaptiveRefresh", "1", &r) == PS_REQ_BAD_VALUE);
+  CHECK(ps_request_parse("set", "AdaptiveRefresh", "On", &r) == PS_REQ_BAD_VALUE);
+  CHECK(ps_request_parse("set", "AdaptiveRefresh", "sleep", &r) == PS_REQ_BAD_VALUE);
+  CHECK(ps_request_parse("set", "AdaptiveRefresh", NULL, &r) == PS_REQ_BAD_VALUE);
   CHECK(ps_request_parse("set", "ChargeLimit", "displayOff", &r) == PS_REQ_BAD_VALUE);
   CHECK(ps_request_parse("set", "ChargeLimit", NULL, &r) == PS_REQ_BAD_VALUE);
   CHECK(ps_request_parse("set", "LidCloseOnBattery", "off", &r) == PS_REQ_BAD_VALUE);
@@ -239,7 +245,7 @@ int main(void)
   CFRelease(dict);
   {
     CHECK(ps_plist_set(path, PS_POWER_KEY, PS_SLEEP) == 0 && ps_plist_set(path, PS_AUTO_BRIGHTNESS, PS_AUTO_OFF) == 0 &&
-          ps_plist_set(path, PS_CHARGE_LIMIT, PS_CHG_ON) == 0);
+          ps_plist_set(path, PS_CHARGE_LIMIT, PS_CHG_ON) == 0 && ps_plist_set(path, PS_ADAPTIVE_REFRESH, PS_AUTO_ON) == 0);
     dict = ps_plist_read(path, &st);
     s = ps_plist_settings(dict, &bad);
     CFStringRef k4 = ps_cf("AutomaticBrightness");
@@ -251,10 +257,16 @@ int main(void)
     char t5[16] = "";
     CHECK(v5 && CFGetTypeID(v5) == CFStringGetTypeID() && CFStringGetCString(v5, t5, sizeof t5, kCFStringEncodingUTF8) && !strcmp(t5, "on"));
     CHECK(bad == 0 && s.v[PS_AUTO_BRIGHTNESS] == PS_AUTO_OFF && s.v[PS_POWER_KEY] == PS_SLEEP && s.v[PS_CHARGE_LIMIT] == PS_CHG_ON);
+    CHECK(ps_given(&s, PS_ADAPTIVE_REFRESH) && s.v[PS_ADAPTIVE_REFRESH] == PS_AUTO_ON);
     CFRelease(k4);
     CFRelease(k5);
     CFRelease(dict);
   }
+  write_file(path, "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>AdaptiveRefresh</key><true/></dict></plist>");
+  dict = ps_plist_read(path, &st);
+  s = ps_plist_settings(dict, &bad);
+  CHECK(st == PS_PLIST_OK && bad == 1 && !ps_given(&s, PS_ADAPTIVE_REFRESH) && s.v[PS_ADAPTIVE_REFRESH] == PS_AUTO_OFF);
+  CFRelease(dict);
   write_file(path, "this is not a plist");
   dict = ps_plist_read(path, &st);
   CHECK(st == PS_PLIST_BAD && CFDictionaryGetCount(dict) == 0);

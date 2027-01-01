@@ -562,13 +562,20 @@ final class MonitorModel {
     applyPowerSetting(key: "AutoDeepSleepOnDisplayOff", value: enabled ? "on" : "off")
   }
 
-  private func applyPowerSetting(key: String, value: String) {
+  func setAdaptiveRefresh(_ enabled: Bool) -> Bool {
+    guard applyPowerSetting(key: "AdaptiveRefresh", value: enabled ? "on" : "off") else { return false }
+    return powerSettings.adaptiveRefresh == PianoAdaptiveRefresh(requested: enabled, active: enabled)
+  }
+
+  @discardableResult
+  private func applyPowerSetting(key: String, value: String) -> Bool {
     let reply = writeSetting(key, value)
     if reply.ok {
       powerSettings = reply
     } else {
       powerSettings.error = reply.error.isEmpty ? "请求未完成" : reply.error
     }
+    return reply.ok
   }
 
   private func tick() {
@@ -592,6 +599,11 @@ final class MonitorModel {
 
 /* ---- the OS switch's boot flag (firmware/selector/bootflag.h) through the piano-power-settings daemon ---- */
 
+struct PianoAdaptiveRefresh: Equatable, Sendable {
+  var requested: Bool
+  var active: Bool
+}
+
 struct PowerSettingsSnapshot: Equatable, Sendable {
   var ok = false
   var error = ""
@@ -601,6 +613,7 @@ struct PowerSettingsSnapshot: Equatable, Sendable {
   var autoBrightness = true
   var chargeLimit = false
   var autoDeepSleep = true
+  var adaptiveRefresh: PianoAdaptiveRefresh?    // absent with an older service or an unsupported driver
   var backlightRequested: Int = -1
   var displayOffRequests: UInt64 = 0
   var displayOffServed: Int64 = -1
@@ -674,6 +687,14 @@ enum BootFlagClient {
         }
         if let v = xpc_dictionary_get_string(a, "AutoDeepSleepOnDisplayOff") {
           s.autoDeepSleep = String(cString: v) != "off"
+        }
+        if xpc_dictionary_get_bool(a, "adaptiveSupported"),
+           let active = xpc_dictionary_get_value(a, "adaptiveActive"), xpc_get_type(active) == XPC_TYPE_BOOL,
+           let v = xpc_dictionary_get_string(a, "AdaptiveRefresh") {
+          let choice = String(cString: v)
+          if choice == "on" || choice == "off" {
+            s.adaptiveRefresh = PianoAdaptiveRefresh(requested: choice == "on", active: xpc_bool_get_value(active))
+          }
         }
         s.backlightRequested = xpc_dictionary_get_value(a, "backlight") != nil
           ? Int(xpc_dictionary_get_int64(a, "backlight")) : -1

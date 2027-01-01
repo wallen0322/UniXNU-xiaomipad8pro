@@ -67,6 +67,8 @@ final class Tablet {
   var touch = PianoTouchMode.direct, touchAnswers = true
   var osk = PianoOskLayoutMode.docked, rotate = true, hz = 120.0, refuses: Int?, wanted = 120
   var settings = PowerSettingsSnapshot(ok: true, kernelOk: true)
+  var adaptiveWrites: [String] = []
+  var rejectAdaptive = false, still = false
   var sample = Sample(), power = ErhaiPowerSample(), thermal = ProcessInfo.ThermalState.nominal
   var lock: [String: Any] = ["authdbEnabled": false, "pinEnabled": false, "patternEnabled": false]
   var native = false
@@ -110,7 +112,13 @@ final class Tablet {
     store.lowerOsk = {}
     store.readAutoRotate = { [unowned self] in rotate }
     store.writeAutoRotate = { [unowned self] in rotate = $0 }
-    store.readRate = { [unowned self] _ in hz }
+    store.readRate = { [unowned self] in PianoRefreshReading(configuredHz: hz, measuredMilliHz: hz * 1000) }
+    store.readScan = { [unowned self] in
+      guard let adaptive = settings.adaptiveRefresh else { return PianoPanelScan() }
+      let idle = adaptive.active && still
+      return PianoPanelScan("state=\(idle ? "still" : "lit") hz=\(idle ? 30 : Int(hz)) selected_hz=\(Int(hz)) display=on armed=1 " +
+                            "adaptive=\(adaptive.active ? 1 : 0) still_armed=\(adaptive.active ? 1 : 0)")
+    }
     store.readRates = { [.power60, .smooth90, .balanced120, .max144] }
     store.applyRate = { [unowned self] p in wanted = p.rawValue; if refuses != p.rawValue { hz = Double(p.rawValue) }; return true }
     store.rateRefused = { [unowned self] p in refuses == p.rawValue }
@@ -135,6 +143,10 @@ final class Tablet {
     case "PowerKeyShortPress": settings.powerKeyDisplayOff = value == "displayOff"
     case "AutomaticBrightness": settings.autoBrightness = value == "on"
     case "ChargeLimit": settings.chargeLimit = value == "on"
+    case "AdaptiveRefresh":
+      adaptiveWrites.append(value)
+      if rejectAdaptive { return PowerSettingsSnapshot(ok: false, error: "busy") }
+      settings.adaptiveRefresh = PianoAdaptiveRefresh(requested: value == "on", active: value == "on")
     default: settings.autoDeepSleep = value == "on"
     }
     return settings
@@ -147,7 +159,7 @@ final class Tablet {
     s.memory.valid = true; s.memory.totalBytes = 16 << 30; s.memory.usedBytes = 9 << 30
     s.power = power
     s.thermal = thermal
-    store.reading = PianoReading(sample: sample, samples: s, hz: hz)
+    store.reading = PianoReading(sample: sample, samples: s, refresh: PianoRefreshReading(configuredHz: hz))
   }
 }
 
@@ -251,6 +263,7 @@ struct PanelUITests {
       return Pictures(folder: URL(fileURLWithPath: arguments[2]), wallpaper: arguments.count > 3 ? NSImage(contentsOfFile: arguments[3]) : nil).all(arguments[1])
     }
     panel()
+    adaptive()
     pages()
     pen()
     lockPage()
@@ -302,6 +315,26 @@ struct PanelUITests {
     store.panelOpens()
     s.settle()
     check(s.node("tile.rate").label.contains("60 Hz"), "the panel opens on its first page, with the rate in force")
+    let readRate = store.readRate, readRates = store.readRates
+    store.readRate = { PianoRefreshReading(configuredHz: 120) }
+    store.syncRefreshRate()
+    s.settle()
+    check(s.node("tile.rate").label.contains("实测未知") && store.refreshPreset == .balanced120, "the setting is not a measurement")
+    store.readRate = { PianoRefreshReading() }
+    store.syncRefreshRate()
+    s.press("tile.rate")
+    check(!s.node("rate.120").on && !s.node("rate.60").on, "a missing setting clears the previous checkmark")
+    s.press("rate.90")
+    s.settle(0.2)
+    check(t.wanted == 90 && store.refreshPreset == nil && s.node("tile.rate").label.contains("实测未知"), "a request is not a reading")
+    store.readRates = { [] }
+    store.syncRefreshRate()
+    s.press("tile.rate")
+    check(!s.nodes().contains { $0.id.hasPrefix("rate.") }, "no invented choices")
+    s.press("panel.back")
+    store.readRate = readRate
+    store.readRates = readRates
+    store.syncRefreshRate()
 
     // The other tiles; the panel stays open for all of them
     s.press("tile.autoRotate")
@@ -321,6 +354,79 @@ struct PanelUITests {
     s.press("panel.settings")
     check(opened.last == .help, "a new version leads to the updates")
     print("PASS panel: names, sizes, read-back, refusals, sub-pages, what closes it")
+  }
+
+  @MainActor static func adaptive() {
+    let t = Tablet(), store = t.store
+    let panel = Stage(PianoPanelView(store: store), nil)
+    panel.press("tile.rate")
+    check(!panel.nodes().contains { $0.id == "tile.adaptiveRefresh" }, "unsupported policy stays hidden")
+    t.settings.adaptiveRefresh = PianoAdaptiveRefresh(requested: false, active: false)
+    t.hz = 144
+    t.services.setPanelOpen(true)
+    panel.settle()
+    panel.press("tile.rate")
+    t.refuses = 120
+    panel.press("tile.adaptiveRefresh")
+    panel.settle(0.2)
+    check(t.adaptiveWrites.isEmpty && t.hz == 144 && store.refreshProblem != nil, "no policy write after a refused base mode")
+    t.refuses = nil
+    t.rejectAdaptive = true
+    panel.press("tile.adaptiveRefresh")
+    panel.settle(0.2)
+    check(t.adaptiveWrites == ["on"] && t.hz == 144 && store.refreshProblem != nil, "a denied activation restores the previous rate")
+    t.rejectAdaptive = false
+    panel.press("tile.adaptiveRefresh")
+    panel.settle(0.2)
+    check(t.adaptiveWrites == ["on", "on"] && t.hz == 120 && panel.node("tile.adaptiveRefresh").on && !panel.node("rate.120").on,
+          "adaptive selects 120 first and does not tick a fixed rate")
+    t.still = true
+    var samples = PianoSamples()
+    t.services.update(&samples)
+    check(store.reading.speed.contains { $0.title == "当前扫描频率" && $0.value == "30 Hz" }, "the selected rate and scan stay distinct")
+    panel.press("panel.back")
+    check(panel.node("tile.rate").label.contains("自适应 30 Hz") && store.refreshReading.setting == "120 Hz", "live still scan")
+    t.still = false
+    t.services.update(&samples)
+    panel.settle()
+    check(panel.node("tile.rate").label.contains("自适应 120 Hz"), "live recovery")
+    t.rejectAdaptive = true
+    store.selectRefreshPreset(.max144)
+    check(t.hz == 120 && store.adaptiveActive && store.refreshProblem != nil, "a failed disable prevents a competing manual change")
+    t.rejectAdaptive = false
+    let applyRate = store.applyRate
+    store.applyRate = { _ in false }
+    store.selectRefreshPreset(.max144)
+    check(store.adaptiveActive && t.adaptiveWrites.suffix(2) == ["off", "on"] && store.refreshProblem != nil,
+          "macOS rejected the fixed mode, restore adaptive")
+    store.applyRate = applyRate
+    t.refuses = 144
+    store.selectRefreshPreset(.max144)
+    panel.settle(0.2)
+    check(store.adaptiveActive && t.adaptiveWrites.suffix(2) == ["off", "on"] && store.refreshProblem != nil,
+          "the panel kept 120 Hz, restore adaptive")
+    store.selectRefreshPreset(.max144)
+    t.hz = 90   // another choice in System Settings won before the refusal arrived
+    panel.settle(0.2)
+    check(!store.adaptiveChosen && t.hz == 90 && t.adaptiveWrites.last == "off", "respect a newer fixed rate")
+    t.refuses = nil
+    store.setAdaptiveRefresh(true)
+    panel.settle(0.2)
+    check(store.adaptiveActive, "adaptive can be selected again")
+    t.page.section = .display
+    let settings = Stage(PianoSettingsView(model: t.page, store: store) {}, PianoSettingsView.size)
+    settings.press("settings.adaptiveRefresh")
+    check(!store.adaptiveChosen && settings.node("settings.rate.120").on, "turning off keeps fixed 120")
+    settings.press("settings.adaptiveRefresh")
+    settings.settle(0.2)
+    settings.press("settings.rate.144")
+    settings.settle(0.2)
+    check(!store.adaptiveChosen && t.hz == 144 && t.adaptiveWrites.suffix(2) == ["on", "off"], "manual 144 clears the saved policy")
+    store.setAdaptiveRefresh(true)
+    store.selectRefreshPreset(.power60)
+    settings.settle(0.2)
+    check(!store.adaptiveChosen && t.hz == 60 && t.adaptiveWrites.last == "off", "a cancelled request cannot re-enable adaptive")
+    t.services.setPanelOpen(false)
   }
 
   @MainActor static func pages() {
@@ -514,7 +620,7 @@ struct PanelUITests {
     print("PASS touch lock: not set, on, switched off, no service, which lock screen, PIN, face")
   }
 
-  /// The fast clock runs only for the panel and for the page of readings.
+  /// The fast clock runs only for the panel and the pages with live readings.
   @MainActor static func clock() {
     let t = Tablet(), services = t.services, page = services.settings.model
     t.monitor.setClosedInterval(5)
@@ -522,6 +628,7 @@ struct PanelUITests {
     services.setPanelOpen(true); check(t.monitor.samplingInterval == 1 && services.watching && t.host.calls.isEmpty, "panel open")
     services.setPanelOpen(false); check(t.monitor.samplingInterval == 5 && !services.watching, "closed again")
     page.section = .touch; page.seen = true; check(t.monitor.samplingInterval == 5, "a page without readings")
+    page.section = .display; check(t.monitor.samplingInterval == 1, "live display scan")
     page.section = .energy; check(t.monitor.samplingInterval == 1, "the readings")
     page.seen = false; check(t.monitor.samplingInterval == 5, "covered or closed")
     page.section = .boot; page.seen = true; check(t.host.calls == ["boot?"], "the systems are read when their page shows: \(t.host.calls)")
@@ -539,6 +646,9 @@ struct PanelUITests {
     let t = Tablet()
     func now(_ change: (Tablet) -> Void) -> PianoReading { change(t); t.read(); return t.store.reading }
     var r = now { _ in }
+    check(r.speed.contains { $0.title == "刷新率设置" && $0.value == "120 Hz" }, "the speed page labels the selected mode")
+    r = now { $0.hz = 0 }
+    check(r.speed.contains { $0.title == "刷新率设置" && $0.value == "未知" }, "missing setting")
     check(r.supply == .resting && r.supplyText == "充电器直接供电，电池不充" && r.heat == .normal && r.heatSentence == nil, r.supplyText)
     r = now { $0.power.charging = true; $0.power.percent = 62; $0.power.timeToFullMin = 75 }
     check(r.supply == .charging && r.supplyText == "正在充电，约 1 小时 15 分钟充满", r.supplyText)

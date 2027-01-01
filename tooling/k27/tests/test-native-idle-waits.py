@@ -124,11 +124,13 @@ struct Controller {{
 struct {{
     SliceOwner owner = SliceOwner::idle;
     bool wake = false;
+    uint64_t adaptiveDueMs = 0;
     Controller idle;
     Controller policy;
 }} gS;
 struct {{ int refresh = 0; bool nightShift = false; }} gA;
 struct {{ uint64_t due = 0; }} gNightShiftReplay;
+struct {{ unsigned hz = 0; }} gTimingHeld;
 constexpr int kRefreshAuto = 1;
 constexpr bool gRefreshBroken = false, gAsleep = false, gPanelUnsafe = false, gDisplayOff = false;
 constexpr bool gEnginesStopped = false;
@@ -450,6 +452,12 @@ int main() {
     minute("DPU slices with no deadline", 600000, sliceWait, 570000);
     event("DPU mode/power request", sliceWait, [] { gS.wake = true; });
     gS.wake = false;
+    fakeClock = Clock{};
+    gS.adaptiveDueMs = fakeClock.now + 250;
+    sliceWait();
+    assert(fakeClock.now == gS.adaptiveDueMs && fakeClock.timeouts == 1);
+    gS.adaptiveDueMs = 0;
+    ++tests;
     fakeClock = Clock{};
     gA.nightShift = true;
     gNightShiftReplay.due = 450;

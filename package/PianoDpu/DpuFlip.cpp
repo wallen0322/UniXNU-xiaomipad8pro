@@ -949,9 +949,61 @@ void flipActivity()
     gHw.withIntrLock([] { gFlipper.still.activity(); });
 }
 
-// PianoTouch and PianoKeyboard, in their non-sleeping delivery contexts: input is activity like a submitted picture. Re-arm the
-// frame-start interrupt and count twelve quiet frames anew; the long frame under way ends at its own boundary, never cut short.
-extern "C" void piano_dpu_display_input(void) { flipActivity(); }
+// Input takes priority over a stable video cadence. No sleeping or CTL flush
+// in the PianoTouch / PianoKeyboard delivery path.
+void flipInteraction()
+{
+  if (__atomic_load_n(&gServing, __ATOMIC_ACQUIRE))
+    gHw.withIntrLock([] { gFlipper.still.interaction(); });
+}
+extern "C" void piano_dpu_display_input(void) { flipInteraction(); }
+
+bool flipAdaptiveShown(uint64_t nowUs, bool &retime)
+{
+  bool watch = false;
+  retime = false;
+  if (__atomic_load_n(&gServing, __ATOMIC_ACQUIRE)) gHw.withIntrLock([&] {
+    auto &s = gFlipper.still;
+    watch = s.shown(nowUs);
+    retime = watch && (s.cadence.hz() ? s.cadence.hz() : idle::kStillHz) != s.periodHz;
+  });
+  return watch;
+}
+
+void flipAdaptiveService()
+{
+  IOLock *lock = flipTransactionLock();
+  if (!lock) return;
+  IOLockLock(lock);
+  if (!gPanelPaused && !gFlipper.quarantined() && gFlipper.state == flip::State::ready)
+    gFlipper.still.service(nowUs(), prepareAdaptiveTiming);
+  IOLockUnlock(lock);
+}
+
+AdaptiveState flipAdaptiveState()
+{
+  AdaptiveState state{};
+  gHw.withIntrLock([&] {
+    const auto &s = gFlipper.still;
+    state = {s.adaptive, s.armed(), s.longFrame() ? s.periodHz : 0u,
+             s.sample.hz, {s.sample.frames[0], s.sample.frames[1]}, s.sample.us};
+  });
+  return state;
+}
+
+int flipAdaptiveSwitch(bool on)
+{
+  IOLock *lock = flipTransactionLock();
+  if (!lock) return EAGAIN;
+  IOLockLock(lock);
+  int err = 0;
+  if (gPanelPaused || gFlipper.state != flip::State::ready || (on && !gFlipper.still.mode)) err = EAGAIN;
+  else if (on && gFlipper.still.mode != modes::kInheritedModeHz) err = EBUSY;
+  else if (on && gFlipper.still.allowed) err = EALREADY;
+  else if (!gFlipper.still.selectAdaptive(on, prepareStillTiming)) err = EIO;
+  IOLockUnlock(lock);
+  return err;
+}
 
 IOReturn steadyFunction(bool on)
 {
@@ -960,18 +1012,22 @@ IOReturn steadyFunction(bool on)
   return kIOReturnSuccess;
 }
 
-bool flipStillActive() { return gFlipper.still.longFrame(); }
 bool flipStillHold() { return gFlipper.still.hold(); }
-void flipStillAllow(bool on) { gFlipper.still.allowed = on; }
-bool flipStillAllowed() { return gFlipper.still.allowed; }
+void flipStillAllow(bool on) { gHw.withIntrLock([&] { gFlipper.still.allowed = on; }); }
+bool flipStillAllowed()
+{
+  bool allowed = false;
+  gHw.withIntrLock([&] { allowed = gFlipper.still.allowed; });
+  return allowed;
+}
 bool flipStillSwitch(bool on)
 {
   IOLock *lock = flipTransactionLock();
   if (!lock) return false;
   IOLockLock(lock);
-  const bool ok = !gPanelPaused && !gFlipper.quarantined() && gFlipper.still.hold();
+  const bool ok = !gPanelPaused && !gFlipper.quarantined() && !gFlipper.still.adaptive && gFlipper.still.hold();
   if (ok) {
-    gFlipper.still.allowed = on;
+    flipStillAllow(on);
     if (gFlipper.still.mode) flipStillResume(gFlipper.still.mode);
   }
   IOLockUnlock(lock);

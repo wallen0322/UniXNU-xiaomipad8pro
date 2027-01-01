@@ -88,9 +88,11 @@ void IOLockWakeup(IOLock *lock, void *, bool) { CHECK(lock->held); ++wakeups; }
 IOLock *flipTransactionLock() { return &flip; }
 bool flipClearCursor() { return true; }
 bool flipStillHold() { CHECK(flip.held); return true; }
-void flipStillResume(unsigned) { CHECK(flip.held); }
+unsigned resumedHz = UINT32_MAX;
+void flipStillResume(unsigned hz) { CHECK(flip.held); resumedHz = hz; }
 bool flipDirectBusy() { return false; }
 namespace idle {
+constexpr unsigned kHighHz = 120;
 enum class Reason { wake };
 enum class Outcome { refused };
 struct Failure { const char *why; Outcome outcome; Reason reason; unsigned from, to; uint64_t atMs; };
@@ -145,9 +147,10 @@ int main(int argc, char **argv)
       if (name == "wake-scanning") CHECK(starts == 0 && failedLogs == 0 && sleeps == 0 && busyAttempts == 100);
     }
   } else {
-    gHz = appliedHz = 60;
-    busyAttempts = 1;
     const bool legacy = name == "legacy-refresh", idle = name == "idle-refresh";
+    const unsigned from = idle ? 30 : 60;
+    gHz = appliedHz = from;
+    busyAttempts = 1;
     const unsigned target = name == "initial-mode" ? 144 : 120;
     const auto transition = [&] {
       if (legacy) return doSwitch(target, "test");
@@ -161,7 +164,9 @@ int main(int argc, char **argv)
       return status == kIOReturnSuccess;
     };
     CHECK(!transition());
-    CHECK(stores == 0 && gHz == 60 && appliedHz == 60 && !flip.held && !state.held && failedLogs == 1);
+    CHECK(stores == 0 && gHz == from && appliedHz == from && !flip.held && !state.held && failedLogs == 1);
+    if (idle) CHECK(resumedHz == 0);  // still dark, not a manual choice
+    if (name == "runtime-mode") CHECK(resumedHz == from);
     if (legacy) CHECK(gRefreshRetryMs > nowMs());
     CHECK(transition());
     CHECK(stores == 1 && gHz == target && appliedHz == target && !flip.held && failedLogs == 1);

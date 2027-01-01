@@ -7,7 +7,7 @@
 //   1. Welcome "hello / 你好"
 //   2. Touch & Virtual Trackpad 4-finger switch
 //   3. Floating / Split / Docked Keyboard & Spacebar cursor
-//   4. 120/144Hz ProMotion & Battery 80% / Screen-Off Auto-Sleep
+//   4. Fixed refresh presets & Battery 80% / Screen-Off Auto-Sleep
 //   5. PIN / Pattern Lock Screen
 //   6. Dual-Boot & One-Click Wireless OTA
 // Adapted from GuangYiDing/OPPO-Pad-Mini-macOS-Release tools/tablet/OPDTouchControl/Onboarding/.
@@ -867,7 +867,7 @@ private struct PianoKeyboardStepView: View {
   }
 }
 
-// MARK: - Screen 4: 120/144Hz ProMotion & 80% Battery / Screen-Off Auto-Sleep
+// MARK: - Screen 4: Fixed refresh presets & 80% Battery / Screen-Off Auto-Sleep
 
 private struct PianoDisplayPowerStepView: View {
   @ObservedObject var store: PianoControlCenterStore
@@ -878,11 +878,10 @@ private struct PianoDisplayPowerStepView: View {
   var body: some View {
     VStack(spacing: 18) {
       VStack(spacing: 6) {
-        Text(PianoL10n.s(en: "144Hz ProMotion & Smart Battery Care", zh: "高刷视界与智慧续航"))
+        Text(PianoL10n.s(en: "Refresh Rate & Battery", zh: "刷新率与电池"))
           .font(.system(size: 25, weight: .bold, design: .rounded))
           .pianoStaggered(0)
-        Text(PianoL10n.s(en: "3.2K panel presets plus 80% bypass charging and 15-second screen-off deep sleep",
-                         zh: "3.2K 原生高刷档位实时生效，配合 80% 旁路供电与熄屏 15 秒自动深睡"))
+        Text(PianoL10n.s(en: "Fixed refresh presets", zh: "固定刷新率档位") + " · " + store.refreshReading.summary)
           .font(.system(size: 13.5))
           .foregroundStyle(.secondary)
           .multilineTextAlignment(.center)
@@ -891,11 +890,12 @@ private struct PianoDisplayPowerStepView: View {
 
       // One card for each rate the panel has
       HStack(spacing: 12) {
+        if store.refreshPresets.isEmpty { PianoNote(text: PianoRefreshPreset.unavailableText) }
         ForEach(store.refreshPresets) { p in
           let sel = store.refreshPreset == p
           Button {
             store.selectRefreshPreset(p, showHUD: true)
-            onFeedback(p.fullTitle, p.subtitle, p.symbolName)
+            if store.refreshWish == p { onFeedback(p.requestTitle, p.subtitle, p.symbolName) }
           } label: {
             VStack(spacing: 8) {
               ZStack {

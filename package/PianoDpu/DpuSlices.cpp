@@ -467,6 +467,8 @@ struct Shared {
   idle::RateClock rateClock;
   idle::Stats idleStats;
   bool idleInFlight = false;   // a transaction is running: a display-on caller waits for it too (it may commit a low rate)
+  bool adaptiveDirty = false;
+  uint64_t adaptiveDueMs = 0;   // movie stopped without another swap
 } gS;
 
 // Owned by the worker, or by the synchronous mode caller while the worker is parked.
@@ -1129,7 +1131,8 @@ IdleOutcome doIdleSwitch(unsigned hz, idle::Reason why)
     return IdleOutcome::failed;
   }
   if (hz > from && voteScanoutDdr(hz) != kIOReturnSuccess) {
-    flipStillResume(from);
+    // A failed wake vote leaves the dark timing in place until the retry.
+    flipStillResume(from == idle::kHighHz ? from : 0);
     IOLockUnlock(flipLock);
     IOLockLock(gLock);
     gS.idleInFlight = false;
@@ -1447,7 +1450,7 @@ int idleStateSysctl(struct sysctl_oid *, void *, int, struct sysctl_req *req)
 {
   if (req->newptr) return EPERM;
   // The text is longer than a 2 KiB kernel stack frame allows beside the idle statistics: allocate it.
-  constexpr size_t kTextBytes = 1800;
+  constexpr size_t kTextBytes = 2048;
   char *text = static_cast<char *>(IOMalloc(kTextBytes));
   if (!text) return ENOMEM;
   size_t n = 0;
@@ -1460,11 +1463,16 @@ int idleStateSysctl(struct sysctl_oid *, void *, int, struct sysctl_req *req)
     const idle::Settings s = gS.idle.settings();
     const idle::Controller::Decision d = gS.idle.decide(now);
     const idle::Stats st = gS.idleStats;
-    const bool still = flipStillActive();
+    const AdaptiveState avr = flipAdaptiveState();
+    const bool still = avr.scanHz == idle::kStillHz;
     add("state=%s bits=%u hz=%u target=%u selected_hz=%u still=%u idle_hz=%u dark_hz=%u idle_ms=%u display=%s armed=%u",
         gIdleRefusal ? "refused" : gS.idle.broken() ? "broken" : still ? "still" : "lit", s.bits,
-        still ? idle::kStillHz : gS.idle.hz(), d.hz, gS.idle.hz(), unsigned(still), idle::kStillHz, s.darkHz, s.idleMs,
+        avr.scanHz ? avr.scanHz : gS.idle.hz(), d.hz, gS.idle.hz(), unsigned(still), idle::kStillHz, s.darkHz, s.idleMs,
         gS.idle.displayOn() ? "on" : "off", unsigned(gS.idle.armed()));
+    add(" adaptive=%u still_armed=%u", unsigned(avr.enabled), unsigned(avr.armed));
+    if (avr.elapsedUs)
+      add(" avr_sample_hz=%u avr_frames=%u/%u avr_us=%llu", avr.sampledHz, avr.frames[0], avr.frames[1],
+          (unsigned long long)avr.elapsedUs);
     uint32_t exits[6];
     flipStillExits(exits);
     add(" still_allowed=%u still_exits=%u late=%u boundary=%u max_reads=%u lines=%u/%u", unsigned(flipStillAllowed()), exits[0], exits[1], exits[2], exits[3],
@@ -1514,9 +1522,31 @@ int stillSysctl(struct sysctl_oid *oidp, void *, int, struct sysctl_req *req)
   return flipStillSwitch(value) ? 0 : EBUSY;
 }
 
+int adaptiveSysctl(struct sysctl_oid *oidp, void *, int, struct sysctl_req *req)
+{
+  int value = flipAdaptiveState().enabled;
+  const int err = sysctl_handle_int(oidp, &value, 0, req);
+  if (err || !req->newptr) return err;
+  if (!kauth_cred_issuser(kauth_cred_get())) return EPERM;
+  if (value != 0 && value != 1) return EINVAL;
+  if (!gLock || gIdleRefusal) return ENXIO;
+  if (value) {
+    IOLockLock(gLock);
+    const bool ready = gS.modeReady && gS.nativeReady && gS.idle.displayOn() && !gS.idleInFlight;
+    const bool selected = gS.idle.hz() == idle::kHighHz;
+    const bool armed = gS.idle.armed() && !gS.idle.broken();
+    IOLockUnlock(gLock);
+    if (!ready) return EAGAIN;
+    if (!selected) return EBUSY;
+    if (!armed) return EAGAIN;
+  }
+  // The flip transaction rechecks the actual mode. Never wait for it under gLock.
+  return flipAdaptiveSwitch(value);
+}
+
 void registerIdleSysctls()
 {
-  static struct sysctl_oid oids[5];
+  static struct sysctl_oid oids[6];
   static bool registered = false;
   if (registered) return;
   registered = true;
@@ -1554,6 +1584,17 @@ void registerIdleSysctls()
   s.oid_descr = "PianoDpu lit still frames at 30 Hz (0 or 1)";
   s.oid_version = SYSCTL_OID_VERSION;
   sysctl_register_oid(&s);
+  struct sysctl_oid &a = oids[5];
+  bzero(&a, sizeof a);
+  a.oid_parent = &sysctl__machdep_children;
+  a.oid_number = OID_AUTO;
+  a.oid_kind = int(CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_OID2);
+  a.oid_name = "piano_dpu_adaptive";
+  a.oid_handler = adaptiveSysctl;
+  a.oid_fmt = "I";
+  a.oid_descr = "PianoDpu adaptive refresh on the built-in 120 Hz mode (0 or 1)";
+  a.oid_version = SYSCTL_OID_VERSION;
+  if (!gIdleRefusal && gA.nativeRefresh) sysctl_register_oid(&a);
   struct sysctl_oid &o = oids[3];
   bzero(&o, sizeof o);
   o.oid_parent = &sysctl__machdep_children;
@@ -2064,6 +2105,7 @@ void serve()
     if (autoRefresh && d0.nextMs && d0.nextMs < due) due = d0.nextMs;
     if (autoRefresh && d0.hz != gHz && gRefreshRetryMs > now && gRefreshRetryMs < due) due = gRefreshRetryMs;
     if (colorRetry && gNightShiftReplay.due && gNightShiftReplay.due < due) due = gNightShiftReplay.due;
+    if (gS.adaptiveDueMs && gS.adaptiveDueMs < due) due = gS.adaptiveDueMs;
     bool idleNow = false;   // the idle refresh wants another rate now (idleStep below), or at its next decision time
     if (!gIdleRefusal && !gAsleep && !gEnginesStopped && !gPanelUnsafe && !gTimingHeld.hz && gS.idle.armed()) {
       const idle::Controller::Decision di = gS.idle.decide(now);
@@ -2088,6 +2130,10 @@ void serve()
       IOLockSleep(gLock, &gS, THREAD_UNINT);
     gS.owner = SliceOwner::worker;
     gS.wake = false;
+    const bool expired = gS.adaptiveDueMs && gS.adaptiveDueMs <= nowMs();
+    const bool retime = gS.adaptiveDirty || expired;
+    gS.adaptiveDirty = false;
+    if (expired) gS.adaptiveDueMs = 0;
     const int want = gS.panelWant;
     gS.panelWant = -1;
     const int nightShiftPower = gS.nightShiftPower;
@@ -2182,6 +2228,8 @@ void serve()
       IOLockUnlock(gLock);
     }
     idleStep();   // after the colour: a display wake's Night Shift replay comes first, then the rate the backlight waits for
+    if (retime && !gAsleep && !gEnginesStopped && !gPanelUnsafe && !gTimingHeld.hz && !gDisplayOff)
+      flipAdaptiveService();
     if (nowMs() >= nextAlive) {
       nextAlive = nowMs() + 600000;
       IOLockLock(gLock);
@@ -2328,8 +2376,13 @@ void dpuSlicesReadArgs() { readSliceArgs(); }
 
 bool pianodpu::prepareStillTiming(unsigned ctl, unsigned hz)
 {
-  const bool ok = idle::prepareStill(gIo, ctl, hz);
-  note("still: %u Hz mode, continuous AVR %s", hz, ok ? "ready" : "not latched");
+  return prepareAdaptiveTiming(ctl, hz, idle::kStillHz);
+}
+
+bool pianodpu::prepareAdaptiveTiming(unsigned ctl, unsigned hz, unsigned target)
+{
+  const bool ok = idle::prepareStill(gIo, ctl, hz, target);
+  note("still: %u Hz mode, %u Hz continuous AVR %s", hz, target, ok ? "ready" : "not latched");
   return ok;
 }
 
@@ -2477,7 +2530,7 @@ bool dpuSlicesPlatformFunction(const OSSymbol *name, void *p1, void *p2, void *p
     return true;
   }
   if (name->isEqualTo("PianoDpuInput")) {   // PianoPerfInput.h: an input report (p1 = its source)
-    flipActivity();
+    flipInteraction();
     if (gIdleRefusal) {
       *result = kIOReturnUnsupported;
       return true;
@@ -2494,7 +2547,7 @@ bool dpuSlicesPlatformFunction(const OSSymbol *name, void *p1, void *p2, void *p
   }
   if (name->isEqualTo("PianoDpuIdleDisplay")) {   // NativeGopDisplay: off after the backlight, on before it
     const bool on = p1 != nullptr;
-    if (on) flipActivity();
+    flipInteraction();
     if (gIdleRefusal) {
       *result = kIOReturnUnsupported;
       return true;
@@ -2540,13 +2593,23 @@ bool dpuSlicesPlatformFunction(const OSSymbol *name, void *p1, void *p2, void *p
     return true;
   }
   if (name->isEqualTo("PianoDpuSwap")) {
-    flipActivity();
     const bool cursorOnly = (uintptr_t(p1) & kPianoDpuSwapCursorOnly) != 0;
+    if (cursorOnly) flipInteraction();
+    else if (gIdleRefusal) flipActivity();
     IOLockLock(gLock);
     if (cursorOnly) ++gS.cursorSwapCalls;
     else ++gS.swapCalls;
     if (!gIdleRefusal) {
       const uint64_t t = nowUs();
+      bool retime = false;
+      if (!cursorOnly && flipAdaptiveShown(t, retime)) {
+        const bool schedule = !gS.adaptiveDueMs;
+        gS.adaptiveDueMs = (t + idle::Cadence::kExpireUs + 999) / 1000;
+        if (retime || schedule) {
+          gS.adaptiveDirty = gS.wake = true;
+          IOLockWakeup(gLock, &gS, false);
+        }
+      }
       const bool raise = cursorOnly ? gS.idle.cursor(t / 1000)
                                     : gS.idle.frame(t / 1000);
       if (raise) {

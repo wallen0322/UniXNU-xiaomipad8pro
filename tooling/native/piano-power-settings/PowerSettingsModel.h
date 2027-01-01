@@ -26,10 +26,11 @@
 // automatic mode (values on | off, applied to its piano-backlight-auto property, see ps_backlight_decide); PS_CHARGE_LIMIT is
 // PianoPower's charge limit (values on | off, applied through its 6-key setProperties transaction, see ps_charge_decide);
 // PS_AUTO_DEEP_SLEEP is piano-sleepd's screen-off auto deep sleep on battery (values on | off, default on).
-enum ps_key { PS_LID_BATTERY, PS_POWER_KEY, PS_AUTO_BRIGHTNESS, PS_CHARGE_LIMIT, PS_AUTO_DEEP_SLEEP, PS_NKEYS };
+// PS_ADAPTIVE_REFRESH is PianoDpu's adaptive policy for the 120 Hz mode (values on | off, default off).
+enum ps_key { PS_LID_BATTERY, PS_POWER_KEY, PS_AUTO_BRIGHTNESS, PS_CHARGE_LIMIT, PS_AUTO_DEEP_SLEEP, PS_ADAPTIVE_REFRESH, PS_NKEYS };
 #define PS_NPOLICY 2
 enum ps_value { PS_SLEEP = 0, PS_DISPLAY_OFF = 1, PS_NVALUES };
-enum ps_auto_value { PS_AUTO_ON = 0, PS_AUTO_OFF = 1 };   // the two values of PS_AUTO_BRIGHTNESS and PS_AUTO_DEEP_SLEEP
+enum ps_auto_value { PS_AUTO_ON = 0, PS_AUTO_OFF = 1 };   // automatic brightness, auto deep sleep and adaptive refresh
 enum ps_charge_value { PS_CHG_ON = 0, PS_CHG_OFF = 1 };   // the two values of PS_CHARGE_LIMIT
 
 struct ps_settings {
@@ -38,7 +39,7 @@ struct ps_settings {
 };
 
 static const char *const ps_key_names[PS_NKEYS] = {"LidCloseOnBattery", "PowerKeyShortPress", "AutomaticBrightness", "ChargeLimit",
-                                                   "AutoDeepSleepOnDisplayOff"};
+                                                   "AutoDeepSleepOnDisplayOff", "AdaptiveRefresh"};
 static const char *const ps_value_names[PS_NVALUES] = {"sleep", "displayOff"};
 static const char *const ps_auto_names[2] = {"on", "off"};
 static const char *const ps_charge_names[2] = {"on", "off"};   // PS_CHARGE_LIMIT: the same words as the brightness
@@ -51,13 +52,14 @@ static const char *const ps_sysctl_names[PS_NPOLICY] = {"machdep.piano_policy_li
 #define PS_BACKLIGHT_REQUESTED "piano-backlight-auto-requested"
 #define PS_SYSCTL_SERVED "machdep.piano_policy_display_sleep_served"
 #define PS_SYSCTL_STATUS "machdep.piano_policy"
+#define PS_SYSCTL_ADAPTIVE "machdep.piano_dpu_adaptive"
 #define PS_PROPERTY_REQUESTS "piano-policy-display-sleep-requests"
 
 static inline struct ps_settings ps_defaults(void)
 {
   // ChargeLimit defaults off: a missing key (every install before it existed) charges to 100 %, exactly the behaviour before.
   // AutoDeepSleepOnDisplayOff defaults on: battery screen-off sleeps after piano-sleepd's 15 s grace period unless busy.
-  struct ps_settings s = {{PS_SLEEP, PS_DISPLAY_OFF, PS_AUTO_ON, PS_CHG_OFF, PS_AUTO_ON}, 0};
+  struct ps_settings s = {{PS_SLEEP, PS_DISPLAY_OFF, PS_AUTO_ON, PS_CHG_OFF, PS_AUTO_ON, PS_AUTO_OFF}, 0};
   return s;
 }
 
@@ -361,7 +363,7 @@ static inline const char *ps_status_text(enum ps_request_status s)
     case PS_REQ_OK: return "";
     case PS_REQ_BAD_OP: return "unknown operation (get or set)";
     case PS_REQ_BAD_KEY: return "unknown setting";
-    case PS_REQ_BAD_VALUE: return "unknown value (sleep or displayOff; on or off for AutomaticBrightness and ChargeLimit)";
+    case PS_REQ_BAD_VALUE: return "unknown value (sleep or displayOff for cover and power key, on or off for other settings)";
     case PS_REQ_DENIED: return "not allowed (administrator or root only)";
   }
   return "?";
@@ -376,6 +378,7 @@ static inline const char *ps_describe(int key, int value)
     case PS_AUTO_BRIGHTNESS: return value == PS_AUTO_ON ? "the light sensor adjusts the brightness (the keys and the slider trim it)" : "the brightness stays where the keys and the slider put it";
     case PS_CHARGE_LIMIT: return value == PS_CHG_ON ? "charging stops at 80 % and the adapter powers the system directly (charging resumes at 75 %)" : "the battery charges to 100 % (the default)";
     case PS_AUTO_DEEP_SLEEP: return value == PS_AUTO_ON ? "on battery, turning the display off puts the tablet to deep sleep after 15 s unless busy" : "turning the display off leaves the system awake until macOS's own idle timer";
+    case PS_ADAPTIVE_REFRESH: return value == PS_AUTO_ON ? "adaptive refresh in the 120 Hz mode" : "use the selected display mode";
   }
   return "";
 }

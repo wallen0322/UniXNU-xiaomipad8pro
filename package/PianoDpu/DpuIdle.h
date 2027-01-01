@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The slices worker owns the display-off rate and its verified return to
 // 120 Hz. While lit, DpuStill.h owns the porch on every compatible timing.
-// No elapsed-time decision here can race its frame-start interrupt.
+// The optional adaptive policy uses DpuCadence.h and the same IRQ gate.
 #pragma once
 #include <stdint.h>
 #include <string.h>

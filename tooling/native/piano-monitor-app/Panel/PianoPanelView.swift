@@ -27,7 +27,7 @@ extension PianoRefreshPreset {
     case .power60: PianoL10n.s(en: "Uses the least power", zh: "最省电")
     case .smooth90: PianoL10n.s(en: "Smoother, little more power", zh: "更顺一些，耗电不多")
     case .balanced120: PianoL10n.s(en: "For every day", zh: "日常使用")
-    case .max144: PianoL10n.s(en: "Smoothest, uses more power", zh: "最流畅，更耗电")
+    case .max144: PianoL10n.s(en: "Higher power use", zh: "耗电较多")
     }
   }
 }
@@ -61,6 +61,14 @@ struct PianoPanelView: View {
         }
       }
       case .rate: choices(PianoL10n.s(en: "Refresh Rate", zh: "刷新率")) {
+        PianoNote(text: store.refreshReading.summary).padding(.vertical, 8)
+        if store.adaptiveAvailable {
+          PianoSwitchRow(id: "tile.adaptiveRefresh", title: PianoL10n.s(en: "Adaptive 30–120 Hz", zh: "自适应 30–120 Hz"),
+                         note: store.adaptiveNote, isOn: store.adaptiveChosen, enabled: store.refreshWish == nil) { store.setAdaptiveRefresh($0) }
+          PianoLine()
+        }
+        if let problem = store.refreshProblem { PianoNote(text: problem, color: PianoPanelColor.warning) }
+        if store.refreshPresets.isEmpty { PianoNote(text: PianoRefreshPreset.unavailableText) }
         ForEach(store.refreshPresets) { p in
           if p != store.refreshPresets.first { PianoLine() }
           PianoChoiceRow(id: "rate.\(p.rawValue)", title: "\(p.rawValue) Hz", note: p.plainNote, chosen: store.refreshPreset == p) {
@@ -152,7 +160,7 @@ struct PianoPanelView: View {
 
   private var rateState: String {
     if store.refreshWish != nil { return PianoL10n.s(en: "Changing…", zh: "正在切换…") }
-    return store.refreshProblem ?? String(format: "%.0f Hz", store.measuredRefreshHz)
+    return store.refreshProblem ?? store.refreshReading.current ?? store.refreshReading.measurement
   }
 
   private var torch: some View {

@@ -25,7 +25,7 @@ struct PianoReading: Equatable {
 
   init() {}
 
-  init(sample s: Sample, samples: PianoSamples, hz: Double) {
+  init(sample s: Sample, samples: PianoSamples, refresh: PianoRefreshReading) {
     let p = samples.power, b = s.battery
     percent = p.valid.boolValue ? Int(p.percent) : b.pct.map { Int($0) }
     let online = p.valid.boolValue ? p.online.boolValue : b.external ?? false
@@ -64,7 +64,9 @@ struct PianoReading: Equatable {
     let m = samples.memory
     add(&speed, t("Memory", "内存"), m.valid.boolValue
       ? String(format: "%.1f / %.0f GB", Double(m.usedBytes) / 1_073_741_824, Double(m.totalBytes) / 1_073_741_824) : nil)
-    add(&speed, t("Display", "屏幕"), hz >= 1 ? String(format: "%.0f Hz", hz) : nil)
+    // selected_hz describes the selected mode, separate from the panel's measured timing.
+    add(&speed, t("Refresh setting", "刷新率设置"), refresh.setting)
+    add(&speed, t("Current scan", "当前扫描频率"), refresh.scan.hz.map { String(format: "%.0f Hz", $0) })
 
     add(&battery, t("Battery temperature", "电池温度"), s.battMC.map { celsius($0 / 1000) })
     add(&battery, t("Health", "健康度"), p.healthValid.boolValue ? String(format: "%.0f%%", p.healthPct) : nil)

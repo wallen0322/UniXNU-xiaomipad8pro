@@ -51,7 +51,7 @@ if probe_match "host-test hooks" grep -E 'PIANO_PS_|pps-host' "$out/installed-st
 for s in machdep.piano_policy_lid_sleep_batt machdep.piano_policy_powerkey_action \
          machdep.piano_policy_display_sleep_served piano-policy-display-sleep-requests /usr/bin/pmset com.unixnu.piano.power-settings \
          /Library/Preferences/com.unixnu.piano.plist /bin/launchctl AppleARMBacklight piano-backlight-auto piano-backlight-auto-requested \
-         AutomaticBrightness AutoDeepSleepOnDisplayOff \
+         AutomaticBrightness AutoDeepSleepOnDisplayOff AdaptiveRefresh adaptiveSupported adaptiveActive machdep.piano_dpu_adaptive \
          ChargeLimit PianoPower PianoCharge ChargeLimitEnabled ChargeConfigRevision ChargeTestInhibitSeconds HealthEnabled ConfigRevision \
          machdep.piano_bootflag piano-bootflag-write=1 bootflag-set "reserved for the Windows tile (once-/default-Windows), not offered yet"; do
   grep -qxF "$s" "$out/installed-strings" || fail "the installed build lacks $s"
@@ -145,10 +145,13 @@ echo 1 > "$SC/machdep.piano_policy_lid_sleep_batt"
 
 # the Mach service
 get=$(client get) || fail "get: $get"
-for l in ok=1 LidCloseOnBattery=sleep PowerKeyShortPress=displayOff AutomaticBrightness=on kernel=1; do
+for l in ok=1 LidCloseOnBattery=sleep PowerKeyShortPress=displayOff AutomaticBrightness=on kernel=1 \
+         AdaptiveRefresh=off adaptiveSupported=0 adaptiveActive=0; do
   grep -qxF "$l" <<< "$get" || { printf '%s\n' "$get"; fail "get: no $l"; }
 done
 echo '  ok    service get: the defaults, kernel 1'
+if client set AdaptiveRefresh on > /dev/null; then fail 'an older kernel accepted adaptive refresh'; fi
+[ ! -e "$PL" ] || fail 'unsupported adaptive refresh left a preference'
 set1=$(client set LidCloseOnBattery displayOff) || fail "set: $set1"
 grep -qxF 'LidCloseOnBattery=displayOff' <<< "$set1" || fail 'set: the reply does not show the new value'
 [ "$(sc lid_sleep_batt)" = 0 ] || fail 'set: the sysctl is not 0'
@@ -163,7 +166,7 @@ client set PowerKeyShortPress sleep > /dev/null || fail 'set key'
 echo '  ok    service set: both settings, each its own sysctl'
 before=$(shasum "$PL")
 for bad in 'set Nope sleep' 'set LidCloseOnPower sleep' 'set LidCloseOnBattery hibernate' 'set LidCloseOnBattery' 'delete LidCloseOnBattery sleep' \
-           'set AutomaticBrightness sleep' 'set LidCloseOnBattery off'; do
+           'set AutomaticBrightness sleep' 'set LidCloseOnBattery off' 'set AdaptiveRefresh 1' 'set AdaptiveRefresh On'; do
   # shellcheck disable=SC2086
   res=$(client $bad || true)
   grep -qxF 'ok=0' <<< "$res" || { printf '%s\n' "$res"; fail "refused request accepted: $bad"; }
@@ -449,6 +452,8 @@ start_daemon "$L9" "$SERVICE" 4242 "$out/pmset"
 res=$(client bootflag || true); grep -q '^error=not allowed' <<< "$res" || { printf '%s\n' "$res"; fail 'a non-admin boot-flag read was not refused'; }
 res=$(client bootflag-set 1 || true); grep -qxF 'ok=0' <<< "$res" && grep -q '^error=not allowed' <<< "$res" || fail 'a non-admin boot-flag write was accepted'
 [ "$(bval)" = 0 ] || fail 'a refused boot-flag write changed the byte'
+res=$(client set AdaptiveRefresh on || true)
+grep -q '^error=not allowed' <<< "$res" || fail 'adaptive refresh skipped the administrator check'
 stop_daemon "$L9"
 echo '  ok    a peer that is neither root nor admin: the boot-flag read and write both refused, the byte untouched'
 
@@ -524,5 +529,64 @@ sleep 0.6
 [ "$(chcalls)" = $((n + 1)) ] || fail 'the new daemon kept writing after PianoPower agreed'
 echo '  ok    a boot with the kext back at its default: the choice is applied once at start, then quiet'
 stop_daemon "$L11"
+
+echo '8. adaptive refresh: only at 120 Hz, restored after login, revoked by a native change'
+wait_for 'the L11 daemon is gone' bash -c "! launchctl print gui/$UID_/$L11 > /dev/null 2>&1 && ! launchctl print user/$UID_/$L11 > /dev/null 2>&1"
+AD=$SC/machdep.piano_dpu_adaptive
+HZ=$SC/test-selected-hz
+echo 0 > "$AD"; echo 144 > "$HZ"; echo 501 > "$UIDF"
+L12=com.unixnu.test.pps12.$$
+SERVICE=com.unixnu.test.adaptive.$$
+start_daemon "$L12" "$SERVICE" 80 "$out/pmset"
+wait_for 'the adaptive daemon answers' client get
+before=$(shasum "$PL")
+res=$(client set AdaptiveRefresh on || true)
+grep -qxF 'ok=0' <<< "$res" && grep -q '120 Hz' <<< "$res" || fail '144 Hz accepted adaptive refresh'
+[ "$(cat "$HZ")" = 144 ] && [ "$(cat "$AD")" = 0 ] && [ "$(shasum "$PL")" = "$before" ] || fail 'refusal changed state'
+client set AdaptiveRefresh off > /dev/null || fail 'off should work in a manual mode'
+echo 120 > "$HZ"
+# A missing parent directory forces the atomic plist save to fail after the driver accepted the change.
+if PIANO_PS_PLIST="$out/no-parent/settings.plist" PIANO_PS_SYSCTL_DIR="$SC" "$out/pps" --set AdaptiveRefresh on >/dev/null 2>&1; then
+  fail 'failed preference save reported success'
+fi
+[ "$(cat "$AD")" = 0 ] || fail 'failed preference save did not roll back the driver'
+res=$(client set AdaptiveRefresh on) || fail '120 Hz enable'
+for l in AdaptiveRefresh=on adaptiveSupported=1 adaptiveActive=1; do
+  grep -qxF "$l" <<< "$res" || fail "missing $l"
+done
+ad_pref() { /usr/libexec/PlistBuddy -c 'Print :AdaptiveRefresh' "$PL"; }
+[ "$(ad_pref)" = on ] && [ "$(cat "$AD")" = 1 ] || fail 'enable is not persisted and active'
+notifyutil -p "$SERVICE.settled"
+sleep 0.6
+[ "$(ad_pref)" = on ] && [ "$(cat "$AD")" = 1 ] || fail 'a notification changed an active policy'
+echo 144 > "$HZ"; echo 0 > "$AD"   # the driver disabled it on the user's manual switch
+notifyutil -p "$SERVICE.settled"
+ad_off() { [ "$(ad_pref)" = off ]; }
+wait_for 'the native mode change clears the saved preference without a client request' ad_off
+echo 120 > "$HZ"
+client set LidCloseOnBattery sleep > /dev/null || fail 'unrelated apply'
+[ "$(cat "$AD")" = 0 ] || fail 'an unrelated apply re-enabled the policy'
+client set AdaptiveRefresh on > /dev/null || fail 'second enable'
+res=$(client set AdaptiveRefresh off) || fail 'disable'
+grep -qxF 'AdaptiveRefresh=off' <<< "$res" && grep -qxF 'adaptiveActive=0' <<< "$res" || fail 'disable reply'
+client set AdaptiveRefresh on > /dev/null || fail 'enable for boot'
+stop_daemon "$L12"
+wait_for 'the L12 daemon is gone' bash -c "! launchctl print gui/$UID_/$L12 > /dev/null 2>&1 && ! launchctl print user/$UID_/$L12 > /dev/null 2>&1"
+echo 0 > "$UIDF"; echo 0 > "$AD"; echo 144 > "$HZ"
+L13=com.unixnu.test.pps13.$$
+SERVICE=com.unixnu.test.adaptive.boot.$$
+start_daemon "$L13" "$SERVICE" 80 "$out/pmset"
+wait_for 'the restarted daemon answers' client get
+sleep 0.5
+[ "$(ad_pref)" = on ] && [ "$(cat "$AD")" = 0 ] || fail 'the login screen discarded or applied the policy'
+echo 501 > "$UIDF"; echo 0 > "$HZ"   # worker not ready
+notifyutil -p "$SERVICE.settled"
+wait_for 'driver startup is retried' logged 'AdaptiveRefresh pending'
+echo 120 > "$HZ"
+wait_for 'policy restored after the 120 Hz desktop arrives' grep -qx 1 "$AD"
+echo 0 > "$AD"   # rapid switch away and back before the agent can post
+res=$(client get)
+grep -qxF 'AdaptiveRefresh=off' <<< "$res" && grep -qxF 'adaptiveActive=0' <<< "$res" || fail 'stale on after fast change'
+stop_daemon "$L13"
 
 echo 'run-power-settings-host: ok'

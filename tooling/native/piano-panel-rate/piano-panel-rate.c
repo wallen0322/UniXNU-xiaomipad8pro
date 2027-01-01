@@ -12,6 +12,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOKit/IOKitLib.h>
+#include <notify.h>
 #include <stdlib.h>
 
 #define OWN CFSTR("com.unixnu.piano-panel-rate")
@@ -176,6 +177,8 @@ static void settled(CFRunLoopTimerRef timer, void *context)
         CGDisplayModeRelease(now);
     }
     if (displays) CFRelease(displays);
+    // Wake the power service after login or a display change. No rate or choice travels over Darwin notify.
+    notify_post("com.unixnu.piano-panel-rate.settled");
 }
 
 // macOS tells a reconfiguration display by display and in more than one step: a second after the last word it is over.

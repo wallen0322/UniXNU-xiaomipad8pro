@@ -66,6 +66,12 @@ final class PianoServices: NSObject, @preconcurrency PianoPanelServices {
     store.onSetChargeLimit = { [weak self] on in self?.change { $0.setChargeLimit(on) } }
     store.onSetAutoDeepSleep = { [weak self] on in self?.change { $0.setAutoDeepSleep(on) } }
     store.onSetAutoBrightness = { [weak self] on in self?.change { $0.setAutoBrightness(on) } }
+    store.onSetAdaptiveRefresh = { [weak self] on in
+      guard let self else { return false }
+      let applied = monitor.setAdaptiveRefresh(on)
+      changed()
+      return applied
+    }
     store.onSetLidSleep = { [weak self] on in self?.change { $0.setLidSleepOnBattery(on) } }
     store.onSetPowerKeyDisplayOff = { [weak self] on in self?.change { $0.setPowerKeyDisplayOff(on) } }
     store.onSetTorchLevel = { [weak self] ma in self?.setTorchLevel(ma) }
@@ -109,7 +115,7 @@ final class PianoServices: NSObject, @preconcurrency PianoPanelServices {
   var barText: String { clocks.text }
   var barWidthSample: String { clocks.widthSample }
   var sampling: Bool { monitor.samplingInterval != nil }
-  var watching: Bool { panelOpen || settings.model.seen && settings.model.section == .energy }
+  var watching: Bool { panelOpen || settings.model.seen && (settings.model.section == .energy || settings.model.section == .display) }
   var updateOffered: Bool { tabletUpdate.state.available != nil }
   var panelController: NSViewController { hosting }
   func fitPanel(_ available: CGFloat) {
@@ -270,8 +276,16 @@ final class PianoServices: NSObject, @preconcurrency PianoPanelServices {
     if settings.model.seen, settings.model.section == .touch { settings.model.pen.refresh() }
     sync()
     guard watching else { return }   // the bar's samples leave out what its item does not show
-    let hz = MonitorRead.sysctlString("machdep.piano_dpu_idle_state").flatMap(Self.selectedHz) ?? 0
-    let reading = PianoReading(sample: s, samples: samples.pointee, hz: hz)
+    let before = store.refreshReading.scan
+    store.samplePanelScan()
+    let scan = store.refreshReading.scan
+    if before.selectedHz != scan.selectedHz { store.syncRefreshRate() }
+    if before.adaptive != scan.adaptive && scan.adaptive != nil {
+      monitor.refreshPowerSettings()   // a manual switch in System Settings can stop the policy
+      sync()
+    }
+    if !panelOpen && settings.model.section == .display { return }
+    let reading = PianoReading(sample: s, samples: samples.pointee, refresh: store.refreshReading)
     if store.reading != reading { store.reading = reading }
   }
 
@@ -287,20 +301,12 @@ final class PianoServices: NSObject, @preconcurrency PianoPanelServices {
     set(\.lidSleepOnBattery, p.lidSleepOnBattery)
     set(\.powerKeyDisplayOff, p.powerKeyDisplayOff)
     set(\.autoBrightnessOn, p.autoBrightness)
+    set(\.adaptiveRefresh, p.ok ? p.adaptiveRefresh : nil)
     set(\.autoDeepSleepOn, p.autoDeepSleep)
     set(\.torchAvailable, torchService != 0 && torchLevelMa >= 0)
     set(\.torchLevelMa, max(0, torchLevelMa))
     set(\.updateAvailableVersion, tabletUpdate.state.available)
     set(\.updateFailure, tabletUpdate.state.failure)
-  }
-
-  /// selected_hz= of machdep.piano_dpu_idle_state: the chosen rate, not the 30 Hz of a still picture (hz=). Absent while the
-  /// driver's idle refresh is off.
-  static func selectedHz(_ text: String) -> Double? {
-    for word in text.split(separator: " ") where word.hasPrefix("selected_hz=") {
-      if let hz = Double(word.dropFirst("selected_hz=".count)), hz >= 1 { return hz }
-    }
-    return nil
   }
 
   static func merge(_ b: BatteryState, into power: inout ErhaiPowerSample) {

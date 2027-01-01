@@ -835,7 +835,7 @@ class Flipper {
     if (!(en & 1u)) return fail(en, 1);
     // AVR leaves VSYNC_PERIOD_F0 at the selected timing. Its porch
     // can carry both counters past that period during cursor admission.
-    const unsigned total = (still.longFrame() ? idle::kStillClocks : period) / h;
+    const unsigned total = (still.longFrame() ? still.longClocks() : period) / h;
     // A line counter reads 0..total inclusive: at the frame boundary it reads total (live pad1 2026-12-13: "bond: read 00000906
     // expected 00000906", 316 cursor refusals, each a forced copy and a visible cursor flash). total is line 0 of the next frame.
     const unsigned ra = intf(1, kIntfLineCount), rb = intf(2, kIntfLineCount);
@@ -966,7 +966,7 @@ class Flipper {
   uint32_t latchIrqWaitUs()
   {
     if (!hw.irqLive()) return 0;
-    const uint32_t live = intfFramePeriodUs(still.longFrame() ? idle::kStillClocks : intf(1, kIntfVsyncPeriod));
+    const uint32_t live = intfFramePeriodUs(still.longFrame() ? still.longClocks() : intf(1, kIntfVsyncPeriod));
     const uint32_t period = live ? live : framePeriodUs ? framePeriodUs : measuredFramePeriodUs;
     // Allow a full frame and time for interrupt delivery. The latch deadline
     // can still end this wait early, with no evidence against the IRQ.

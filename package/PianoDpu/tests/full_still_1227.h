@@ -77,7 +77,8 @@ struct Panel : Rig {
       for (unsigned i = 1; i <= 2; ++i) {
         const unsigned l = i - 1;
         const unsigned clocks = dpu.rd(intfReg(i, kIntfAvrControl)) ? live[l] : dpu.rd(intfReg(i, kIntfVsyncPeriod));
-        VERIFY(clocks && clocks % h == 0 && (clocks == h * base || clocks == longClocks));
+        VERIFY(clocks && clocks % h == 0 && (clocks == h * base || clocks == longClocks ||
+            (h == 576 && base == 2310 && (clocks == pixelHz / 48 || clocks == pixelHz / 50 || clocks == pixelHz / 60))));
         lines[l] = clocks / h;
       }
       VERIFY(lines[0] == lines[1]);
@@ -133,7 +134,15 @@ struct Panel : Rig {
   }
   bool longScan() { return rd(intfReg(1, kIntfAvrControl)) == 1 && rd(intfReg(2, kIntfAvrControl)) == 1; }
   bool normal() { return !rd(intfReg(1, kIntfAvrControl)) && !rd(intfReg(2, kIntfAvrControl)); }
-  void input() { hw.withIntrLock([&] { f.still.activity(); }); }
+  void input() { hw.withIntrLock([&] { f.still.interaction(); }); }
+  bool adaptive(bool on)
+  {
+    return f.still.selectAdaptive(on, [&](unsigned ctl, unsigned hz) { return idle::prepareStill(*this, ctl, hz); });
+  }
+  void service()
+  {
+    f.still.service(hw.now, [&](unsigned ctl, unsigned hz, unsigned target) { return idle::prepareStill(*this, ctl, hz, target); });
+  }
 };
 
 void modesAndInput()
@@ -333,6 +342,180 @@ void lineBoundary()
   VERIFY(off.f.still.hold());
 }
 
+void missedEdge()
+{
+  for (unsigned fault = 0; fault < 3; ++fault) {
+    Panel p;
+    p.start(120);
+    p.advance(12);
+    p.line(5000);
+    // The line still reports live, yet no interrupt arrives.
+    p.hw.deliver = false;
+    p.dpu.rightStalled = fault == 1;
+    p.delayed = fault == 2;
+    VERIFY(p.hw.irqLive() && p.longScan());
+    VERIFY(p.f.still.hold() == (fault == 0));
+    VERIFY(p.normal() == (fault == 0) && !p.cuts);
+    if (fault) {
+      p.dpu.rightStalled = p.delayed = false;
+      VERIFY(p.f.still.hold() && p.normal() && !p.cuts);
+    }
+  }
+}
+
+void adaptiveSelection()
+{
+  Panel p;
+  auto &s = p.f.still;
+  p.start(120);
+  VERIFY(!p.adaptive(true)); // legacy still enabled
+  s.allowed = false;
+  p.start(120);
+  p.advance(120);
+  VERIFY(p.normal() && !s.armed());
+  VERIFY(p.adaptive(true) && s.adaptive && s.armed());
+  for (unsigned i = 0; i < 4; ++i) {
+    p.advance(idle::kAdaptiveQuietFrames - 1);
+    VERIFY(p.normal());
+    p.input();
+  }
+  p.advance(idle::kAdaptiveQuietFrames);
+  VERIFY(p.longScan() && p.lines[0] == 9240);
+  const unsigned idleIrqs = p.irqStarts;
+  p.advance(29);
+  VERIFY(idleIrqs == p.irqStarts);
+  p.line(7000);
+  p.input();
+  VERIFY(p.longScan());
+  p.advance(1);
+  VERIFY(p.normal() && !p.cuts);
+  VERIFY(s.sample.hz == 30 && s.sample.frames[0] == 30 && s.sample.frames[1] == 30 && s.sample.us == 30 * 33333);
+  s.pen(true);
+  p.advance(120);
+  VERIFY(p.normal());
+  s.pen(false);
+  p.advance(90);
+  VERIFY(p.longScan() && s.hold());
+  s.resume(0, [](unsigned, unsigned) { return false; });
+  VERIFY(s.adaptive && !s.armed() && p.normal());
+  s.prepared = false;
+  p.start(120);
+  VERIFY(s.adaptive && s.armed() && p.normal());
+  p.advance(90);
+  VERIFY(p.longScan() && p.adaptive(false) && p.normal() && !s.adaptive);
+  // A failed disable must leave the old policy able to run when both links recover.
+  VERIFY(p.adaptive(true));
+  p.advance(idle::kAdaptiveQuietFrames);
+  p.line(5000);
+  p.hw.deliver = false;
+  p.dpu.rightStalled = true;
+  VERIFY(!p.adaptive(false) && s.adaptive && p.longScan() && !p.cuts);
+  p.dpu.rightStalled = false;
+  p.hw.deliver = true;
+  p.advance(1);
+  VERIFY(p.normal() && s.armed() && !p.cuts);
+  p.advance(idle::kAdaptiveQuietFrames);
+  VERIFY(p.longScan() && p.adaptive(false) && p.normal() && !s.adaptive && !p.cuts);
+  for (unsigned hz : {144u, 60u, 90u}) {
+    VERIFY(p.adaptive(true));
+    p.advance(90);
+    VERIFY(p.longScan() && s.hold());
+    p.start(hz);
+    VERIFY(!s.adaptive && !s.armed() && !p.adaptive(true));
+    p.advance(110);
+    VERIFY(p.normal() && !p.cuts && p.lines[0] * p.h == p.pixelHz / hz);
+    p.start(120);
+    VERIFY(!s.adaptive && !s.armed());
+  }
+  for (unsigned fault = 0; fault < 3; ++fault) {
+    Panel q(fault != 0);
+    q.f.still.allowed = false;
+    q.start(120);
+    if (fault == 1) q.refuse = intfReg(2, kIntfAvrVtotal);
+    if (fault == 2) q.dpu.latchNever = true;
+    VERIFY(!q.adaptive(true) && !q.f.still.armed() && !q.f.still.adaptive && q.normal());
+  }
+  for (bool quiet : {false, true}) {
+    Panel q;
+    q.f.still.allowed = false;
+    q.start(120);
+    VERIFY(q.adaptive(true));
+    if (quiet) q.advance(90);
+    q.f.still.beginFlip();
+    q.hw.irqDead = true;
+    q.f.still.endFlip();
+    VERIFY(!q.f.still.adaptive && !q.f.still.armed() && q.normal() && !q.cuts);
+  }
+}
+
+void adaptiveMovies()
+{
+  for (unsigned fps : {24u, 25u, 30u, 48u, 50u, 60u}) {
+    Panel p;
+    auto &s = p.f.still;
+    s.allowed = false;
+    p.start(120);
+    VERIFY(p.adaptive(true));
+    const unsigned hz = fps <= 30 ? fps * 2 : fps;
+    const unsigned before = p.dpu.flushWrites;
+    // Quantize the first second to the real 120 Hz frame starts.
+    for (unsigned n = 0; n <= fps; ++n) {
+      if (n) p.advance(n * 120 / fps - (n - 1) * 120 / fps);
+      s.shown(p.hw.now);
+    }
+    VERIFY(p.normal() && s.cadence.hz() == hz);
+    p.service();
+    p.advance(1);
+    VERIFY(p.longScan() && p.live[0] == p.pixelHz / hz && p.live[1] == p.live[0]);
+    VERIFY(p.lines[0] * p.h == p.pixelHz / hz && s.longClocks() == p.pixelHz / hz && p.f.bondedDirect());
+    for (unsigned i = 0; i < fps; ++i) {
+      if (i || hz != fps) p.advance(i ? hz / fps : 1);
+      s.afterFlush();
+      s.shown(p.hw.now);
+      p.service();
+      VERIFY(p.longScan() && s.cadence.hz() == hz);
+    }
+    VERIFY(p.dpu.flushWrites == before + 1);
+    if (fps <= 30) {
+      p.line(p.base + 300);
+      p.input();
+      VERIFY(p.longScan());
+      p.advance(1);
+      VERIFY(p.normal() && !p.cuts);
+    } else p.hw.advance(idle::Cadence::kExpireUs);
+    p.service();
+    VERIFY(p.normal() && !p.cuts && s.armed() && s.periodHz == 30);
+    VERIFY(s.sample.hz == hz && s.sample.frames[0] == s.sample.frames[1] &&
+           (s.sample.frames[0] * 1000000ull + s.sample.us / 2) / s.sample.us == hz);
+    p.advance(idle::kAdaptiveQuietFrames);
+    VERIFY(p.longScan() && p.lines[0] == 9240 && p.adaptive(false) && p.normal());
+  }
+  Panel p;
+  VERIFY(!idle::prepareStill(p, 0, 144, 48) && !idle::prepareStill(p, 0, 120, 24));
+  VERIFY(!slices::storeAllowed(intfReg(2, kIntfAvrVtotal), p.pixelHz / 48 + 1, true));
+  for (bool fail : {false, true}) {
+    Panel q;
+    auto &s = q.f.still;
+    s.allowed = false;
+    q.start(120);
+    VERIFY(q.adaptive(true));
+    for (unsigned i = 0; i <= 24; ++i) {
+      q.advance(5);
+      s.shown(q.hw.now);
+    }
+    s.service(q.hw.now, [&](unsigned ctl, unsigned hz, unsigned target) {
+      if (fail) q.refuse = intfReg(2, kIntfAvrVtotal);
+      else q.input();  // touched between the cadence decision and the CTL latch
+      return idle::prepareStill(q, ctl, hz, target);
+    });
+    q.advance(2);
+    VERIFY(q.normal() && s.adaptive == !fail && s.armed() == !fail);
+    q.service();
+    q.advance(90);
+    VERIFY(q.longScan() == !fail && !q.cuts);
+  }
+}
+
 void unavailable()
 {
   for (unsigned problem = 0; problem < 5; ++problem) {
@@ -368,5 +551,8 @@ static void testFullStill()
   run("pen and resume", penAndResume);
   run("boundaries", boundaries);
   run("line boundary", lineBoundary);
+  run("missed edge", missedEdge);
+  run("adaptive selection", adaptiveSelection);
+  run("adaptive movies", adaptiveMovies);
   run("unavailable", unavailable);
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import Foundation
+import XPC
 
 private struct Inventory: BootTargetProbing {
   let mask: UInt32
@@ -210,6 +211,7 @@ struct Actions {
         case "PowerKeyShortPress": stored.powerKeyDisplayOff = (value != "sleep")
         case "AutomaticBrightness": stored.autoBrightness = (value != "off")
         case "ChargeLimit": stored.chargeLimit = (value == "on")
+        case "AdaptiveRefresh": stored.adaptiveRefresh = PianoAdaptiveRefresh(requested: value == "on", active: value == "on")
         case "AutoDeepSleepOnDisplayOff": stored.autoDeepSleep = (value != "off")
         default: break
         }
@@ -307,11 +309,22 @@ struct Actions {
     }
     precondition(PianoOskLayoutMode.fromUserInfo(PianoOskModeBridge.lowerUserInfo) == nil)
     print("PASS on-screen keyboard: shown, then lowered once; layout kept; command bits exact")
-    // The panel's rate comes from the driver's selected_hz, not from the 30 Hz of a still picture
-    precondition(PianoServices.selectedHz("state=still bits=3 hz=30 target=120 selected_hz=120 still=1") == 120)
-    precondition(PianoServices.selectedHz("state=off why=no worker") == nil && PianoServices.selectedHz("selected_hz=0") == nil)
-    print("PASS panel rate from the display driver")
+    // An old or incomplete service reply cannot advertise adaptive refresh.
+    let reply = xpc_dictionary_create(nil, nil, 0)
+    xpc_dictionary_set_bool(reply, "ok", true)
+    precondition(BootFlagClient.parsePowerSettings(reply).adaptiveRefresh == nil)
+    xpc_dictionary_set_string(reply, "AdaptiveRefresh", "on")
+    xpc_dictionary_set_bool(reply, "adaptiveSupported", true)
+    precondition(BootFlagClient.parsePowerSettings(reply).adaptiveRefresh == nil)
+    xpc_dictionary_set_bool(reply, "adaptiveActive", false)
+    precondition(BootFlagClient.parsePowerSettings(reply).adaptiveRefresh == PianoAdaptiveRefresh(requested: true, active: false))
+    xpc_dictionary_set_bool(reply, "adaptiveSupported", false)
+    precondition(BootFlagClient.parsePowerSettings(reply).adaptiveRefresh == nil)
+    precondition(policyModel.setAdaptiveRefresh(true) && writes.last! == ("AdaptiveRefresh", "on"))
+    precondition(policyModel.setAdaptiveRefresh(false) && writes.last! == ("AdaptiveRefresh", "off"))
     failWrite = true
+    precondition(!policyModel.setAdaptiveRefresh(true) && policyModel.powerSettings.adaptiveRefresh?.active == false)
+    print("PASS adaptive refresh capability, acknowledgement and refusal")
     policyModel.setLidSleepOnBattery(true)
     precondition(!policyModel.powerSettings.lidSleepOnBattery && policyModel.powerSettings.error == "not allowed")
     print("PASS integrated Cover & Power Button settings round-trip and refusal")

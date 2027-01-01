@@ -92,7 +92,7 @@ inline bool storeAllowed(uint64_t pa, uint32_t v, bool modeTiming = false, int p
     if (pa == intfReg(i, kIntfConfig) || pa == intfReg(i, kIntfProgFetch)) return true;
     if (modeTiming) {
       if (pa == intfReg(i, kIntfAvrMode)) return v == 0;
-      if (pa == intfReg(i, kIntfAvrVtotal)) return v == idle::kStillClocks;
+      if (pa == intfReg(i, kIntfAvrVtotal)) return idle::avrPeriod(v);
       if (pa == intfReg(i, kIntfConfig2)) return (v & kIntfDynamicRefresh) == kIntfDynamicRefresh;
       const uint32_t timing[] = {kIntfHsyncCtl, kIntfVsyncWidth, kIntfDispVStart, kIntfDispVEnd, kIntfProgDrStart};
       for (uint32_t off : timing)

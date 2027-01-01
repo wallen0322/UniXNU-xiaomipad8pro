@@ -40,7 +40,7 @@ ANSWERS = {'touch_mode': 'machdep.piano_touch_mode', 'panel_hz': 'machdep.piano_
            'keep_awake': "pmset -g assertions 'PianoMonitor Keep Awake'", 'monitor_pid': 'pgrep PianoMonitor', 'smooth': 'com.apple.universalaccess reduceTransparency',
            'reports': '~/Desktop/piano-feedback-*.tar.gz', 'clip': 'the clipboard', 'front': 'the frontmost app'}
 DEFAULTS = {'system.LidCloseOnBattery': 'sleep', 'system.PowerKeyShortPress': 'displayOff', 'system.AutomaticBrightness': 'on', 'system.ChargeLimit': 'off',
-            'system.AutoDeepSleepOnDisplayOff': 'on', 'osk.LayoutMode': 'docked', 'rotated.Locked': False, 'smooth': '0',
+            'system.AutoDeepSleepOnDisplayOff': 'on', 'system.AdaptiveRefresh': 'off', 'osk.LayoutMode': 'docked', 'rotated.Locked': False, 'smooth': '0',
             'pref.BarNetDualStacked': False, 'pref.closedPollIntervalSeconds': 5.0, 'pref.TorchLevel': 100, 'piano.preferNativeAquaLockScreen': False}
 DOMAINS = {'com.unixnu.piano': 'piano', 'com.unixnu.piano-monitor': 'pref', 'com.unixnu.piano.TouchKeyboard': 'osk',
            'com.unixnu.piano-panel-rate': 'rate', 'com.unixnu.piano-rotated': 'rotated', 'system': 'system'}
@@ -80,6 +80,7 @@ def skip(id, why):
 
 RESTARTS = 'it restarts the tablet; the dialog it stands in is opened and cancelled'
 RATE = 'this rate is not offered at the present size'
+ADAPTIVE = 'adaptive refresh needs a supported driver, settings service and 120 Hz mode'
 LOCK = 'a PIN is stored only with --set-lock, on a tablet without one'
 MONITOR_FLAGS = {'cust.bar.cpu': 'ShowCPU', 'cust.bar.clock': 'showCPU', 'cust.bar.gpu': 'showGPU', 'cust.bar.skin': 'showTemp', 'cust.bar.memory': 'ShowMemory',
                  'cust.bar.network': 'ShowBarNetwork', 'cust.bar.power': 'showPower', 'cust.bar.powerBattery': 'ShowPowerOnBattery'}
@@ -137,6 +138,7 @@ CONTROLS = [
     opens('tile.torchLevels', 'panel.lit', 'torch.100', 'settings.close'),
     opens('panel.settings', 'panel', 'settings.close', 'settings.close'),
     *[choose(f'osk.{n}', 'panel.keyboard', 'osk.LayoutMode', mode) for n, mode in OSK.items()],
+    Control('tile.adaptiveRefresh', 'panel.rate', 'toggle', 'system.AdaptiveRefresh', why=ADAPTIVE),
     *[choose(f'rate.{hz}', 'panel.rate', 'panel_hz', str(hz), RATE) for hz in RATES],
     leaves('panel.back', 'panel.keyboard'),
 
@@ -156,6 +158,7 @@ CONTROLS = [
     leaves('settings.pen.cancel', 'settings.pen', 'settings.pen.cancel', 'a pen is connected'),
 
     # Display and flashlight
+    Control('settings.adaptiveRefresh', 'settings.display', 'toggle', 'system.AdaptiveRefresh', why=ADAPTIVE),
     *[choose(f'settings.rate.{hz}', 'settings.display', 'panel_hz', str(hz), RATE) for hz in RATES],
     toggle('tile.autoRotate.row', 'settings.display', 'rotated.Locked'),
     toggle('tile.smoothFirst', 'settings.display', 'smooth'),

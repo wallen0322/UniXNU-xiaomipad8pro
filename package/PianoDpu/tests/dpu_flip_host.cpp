@@ -3455,6 +3455,7 @@ static void testDirectMappingCache()
     a.length = newLength;
     a.pages.clear();
     for (uint64_t pa = newBase, end = newBase + newLength; pa < end; pa += 4096) a.pages.push_back(pa);
+    a.cacheable.assign(a.pages.size(), false);
     const uint64_t maps = r.f.st.maps, evictions = r.f.st.evictions;
     const unsigned invalidations = r.hw.invalidations();
     auto reallocated = directRequest(r, &a);

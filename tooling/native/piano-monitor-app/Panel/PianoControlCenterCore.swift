@@ -7,7 +7,7 @@
 //   1. Touch Mode (Direct Touch <-> Virtual Trackpad via machdep.piano_touch_mode & com.unixnu.piano-touch.mode)
 //   2. On-Screen Keyboard Layout (Docked / Split Thumb / Floating Mini via com.unixnu.piano-osk.mode)
 //   3. Touch Lock Screen (piano-unlock status probe & PIN/Pattern settings launcher)
-//   4. ProMotion Refresh Rate Presets (60Hz / 120Hz / 144Hz live CGDisplayMode + piano-panel-rate sync)
+//   4. Fixed refresh presets (60 / 90 / 120 / 144 Hz via CGDisplayMode and piano-panel-rate)
 //   5. Smoothness First (macOS Reduce Transparency)
 //   6. Auto-Rotate preference bridge (com.unixnu.piano-rotated)
 
@@ -543,7 +543,7 @@ public enum PianoUnlockBridge {
   }
 }
 
-// MARK: - 4. ProMotion Refresh Rate Presets (60 / 90 / 120 / 144 Hz + piano-panel-rate sync)
+// MARK: - 4. Fixed refresh presets (60 / 90 / 120 / 144 Hz + piano-panel-rate sync)
 
 public enum PianoRefreshPreset: Int, CaseIterable, Identifiable, Sendable {
   case power60 = 60
@@ -553,30 +553,29 @@ public enum PianoRefreshPreset: Int, CaseIterable, Identifiable, Sendable {
 
   public var id: Int { rawValue }
 
+  static var unavailableText: String {
+    PianoL10n.s(en: "No rates available at this resolution.", zh: "当前分辨率下没有可选档位。")
+  }
+
   public var shortTitle: String {
     switch self {
-    case .power60: return PianoL10n.s(en: "Saver 60Hz", zh: "省电 60Hz")
-    case .smooth90: return PianoL10n.s(en: "Light 90Hz", zh: "轻快 90Hz")
-    case .balanced120: return PianoL10n.s(en: "Adaptive 120Hz", zh: "均衡 120Hz")
-    case .max144: return PianoL10n.s(en: "Max 144Hz", zh: "满血 144Hz")
+    case .power60: return PianoL10n.s(en: "Saver", zh: "省电")
+    case .smooth90: return PianoL10n.s(en: "Light", zh: "轻快")
+    case .balanced120: return PianoL10n.s(en: "Balanced", zh: "均衡")
+    case .max144: return PianoL10n.s(en: "High refresh", zh: "高刷新率")
     }
   }
 
-  public var fullTitle: String {
-    switch self {
-    case .power60: return PianoL10n.s(en: "Power Saver 60Hz", zh: "省电 60Hz")
-    case .smooth90: return PianoL10n.s(en: "Light 90Hz", zh: "轻快 90Hz")
-    case .balanced120: return PianoL10n.s(en: "Balanced Adaptive 120Hz", zh: "均衡自适应 120Hz")
-    case .max144: return PianoL10n.s(en: "Full Speed 144Hz", zh: "满血 144Hz")
-    }
+  public var requestTitle: String {
+    PianoL10n.s(en: "Requested \(rawValue) Hz", zh: "已请求 \(rawValue) Hz")
   }
 
   public var subtitle: String {
     switch self {
     case .power60: return PianoL10n.s(en: "Extended battery endurance", zh: "静态阅读与超长续航")
     case .smooth90: return PianoL10n.s(en: "Smoother scrolling, modest power", zh: "滚动更顺，耗电不多")
-    case .balanced120: return PianoL10n.s(en: "Smooth daily ProMotion", zh: "日常丝滑与功耗均衡")
-    case .max144: return PianoL10n.s(en: "3.2K 144Hz peak responsiveness", zh: "3.2K 满帧极致跟手")
+    case .balanced120: return PianoL10n.s(en: "For everyday use", zh: "适合日常使用")
+    case .max144: return PianoL10n.s(en: "Higher power use", zh: "耗电较多")
     }
   }
 
@@ -606,13 +605,85 @@ public struct PianoDisplayModeCandidate: Equatable, Sendable {
   }
 }
 
+/// One coherent sample from machdep.piano_dpu_idle_state. The 120 Hz idle
+/// worker disarms on a manual 60/90/144 selection. Keep that transition
+/// visible even when the panel-rate notification arrives later.
+struct PianoPanelScan: Equatable, Sendable {
+  var hz: Double?
+  var selectedHz: Double?
+  var adaptive: Bool?
+  var stillArmed = false
+  var active: Bool? { adaptive.map { $0 && stillArmed && selectedHz == 120 } }
+
+  init(_ state: String? = nil) {
+    guard let state else { return }
+    let words = state.split(whereSeparator: { $0.isWhitespace })
+    guard words.contains("display=on"),
+          words.contains("state=lit") || words.contains("state=still") else { return }
+    for word in words {
+      if word.hasPrefix("hz=") { hz = Double(word.dropFirst(3)).flatMap(PianoRefreshReading.valid) }
+      if word.hasPrefix("selected_hz=") {
+        selectedHz = Double(word.dropFirst("selected_hz=".count)).flatMap(PianoRefreshReading.valid)
+      }
+      if word == "still_armed=1" { stillArmed = true }
+      if word == "adaptive=1" { adaptive = true }
+      if word == "adaptive=0" { adaptive = false }
+    }
+    if !words.contains("armed=1") {
+      guard words.contains("armed=0"), adaptive == false, let fixed = selectedHz,
+            [60.0, 90.0, 144.0].contains(fixed), hz == fixed else {
+        self = PianoPanelScan()
+        return
+      }
+    }
+  }
+}
+
+/// The configured mode, current scan and last timing measurement are independent.
+/// None is a frame rate for the app.
+public struct PianoRefreshReading: Equatable, Sendable {
+  let configuredHz: Double?
+  let measuredHz: Double?
+  var scan = PianoPanelScan()
+
+  static func valid(_ hz: Double) -> Double? {
+    // Allow for timing variation at the 30 Hz still rate and the 144 Hz preset.
+    hz.isFinite && hz > 29 && hz < 145 ? hz : nil
+  }
+
+  init(configuredHz: Double? = nil, measuredMilliHz: Double? = nil) {
+    self.configuredHz = configuredHz.flatMap(Self.valid)
+    measuredHz = measuredMilliHz.flatMap { Self.valid($0 / 1000) }
+  }
+
+  var preset: PianoRefreshPreset? {
+    (scan.selectedHz ?? configuredHz).flatMap { PianoProMotionCore.nearestPreset(forRefreshHz: $0) }
+  }
+
+  var measurement: String {
+    guard let measuredHz else { return PianoL10n.s(en: "Measurement unknown", zh: "实测未知") }
+    return PianoL10n.s(en: "Last measured", zh: "上次实测") + String(format: " %.0f Hz", measuredHz)
+  }
+
+  var setting: String {
+    (scan.selectedHz ?? configuredHz).map { String(format: "%.0f Hz", $0) } ?? PianoL10n.s(en: "Unknown", zh: "未知")
+  }
+
+  var current: String? {
+    guard let hz = scan.hz else { return nil }
+    let label = scan.active == true ? PianoL10n.s(en: "Adaptive", zh: "自适应") : PianoL10n.s(en: "Current", zh: "当前")
+    return label + String(format: " %.0f Hz", hz)
+  }
+
+  var summary: String {
+    let parts: [String?] = [PianoL10n.s(en: "Setting", zh: "设置") + " " + setting, current, measurement]
+    return parts.compactMap { $0 }.joined(separator: " · ")
+  }
+}
+
 public enum PianoProMotionCore {
-  public static func nearestPreset(forRefreshHz hz: Double) -> PianoRefreshPreset {
-    if hz <= 0 { return .balanced120 }
-    if hz < 75.0 { return .power60 }
-    if hz < 105.0 { return .smooth90 }
-    if hz < 132.0 { return .balanced120 }
-    return .max144
+  public static func nearestPreset(forRefreshHz hz: Double) -> PianoRefreshPreset? {
+    PianoRefreshPreset.allCases.first { abs(Double($0.rawValue) - hz) < 1.0 }
   }
 
   /// The rates a button may stand for: those macOS has at the current size.
@@ -700,7 +771,7 @@ public enum PianoProMotionBridge {
                                          candidates: [PianoDisplayModeCandidate])? {
     let panel = resolveBuiltinDisplayID()
     let opts = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue as Any] as CFDictionary
-    guard let cur = CGDisplayCopyDisplayMode(panel),
+    guard CGDisplayIsBuiltin(panel) != 0, let cur = CGDisplayCopyDisplayMode(panel),
           let modes = CGDisplayCopyAllDisplayModes(panel, opts) as? [CGDisplayMode], !modes.isEmpty else { return nil }
     let candidates = modes.map {
       PianoDisplayModeCandidate(width: $0.width, height: $0.height, pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight,
@@ -716,17 +787,11 @@ public enum PianoProMotionBridge {
                                       currentPixelWidth: p.current.pixelWidth, currentPixelHeight: p.current.pixelHeight)
   }
 
-  /// The rate the driver counted on the panel's frames after its last change; macOS's own number only where there is none.
-  public static func readCurrentRefreshHz(fallbackLiveHz: Double = 0) -> Double {
-    if let mhz = driverNumber("PianoDpu", "piano-dpu-refresh-mhz"), mhz >= 30_000 { return mhz * 0.001 }
+  /// Read both sources afresh. A failed probe must not reuse an earlier rate.
+  public static func readCurrentRefreshHz() -> PianoRefreshReading {
     let panel = resolveBuiltinDisplayID()
-    if let mode = CGDisplayCopyDisplayMode(panel), mode.refreshRate >= 30.0 {
-      return mode.refreshRate
-    }
-    if fallbackLiveHz >= 30.0 {
-      return fallbackLiveHz
-    }
-    return 120.0
+    let configured = CGDisplayIsBuiltin(panel) != 0 ? CGDisplayCopyDisplayMode(panel)?.refreshRate : nil
+    return PianoRefreshReading(configuredHz: configured, measuredMilliHz: driverNumber("PianoDpu", "piano-dpu-refresh-mhz"))
   }
 
   /// Asks macOS for the rate at the current size. macOS keeps the choice and piano-panel-rate notes it for displays not met before, as

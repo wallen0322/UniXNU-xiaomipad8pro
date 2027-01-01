@@ -14,6 +14,7 @@
 //                                                                            PianoCharge state differs: on = the 80 % hold, the adapter
 //                                                                            powering the system (resume at 75); off = charge to 100 %
 //                                                                            (the default; a boot default never costs a transaction)
+//   adaptive refresh         off | on                AdaptiveRefresh      -> machdep.piano_dpu_adaptive (1 only in the 120 Hz mode)
 // A root task of Piano's system service (com.unixnu.piano-power-settings in tooling/userland/startup-jobs/tasks.h: started at boot,
 // always restarted). launchd gives the Mach service com.unixnu.piano.power-settings to the service itself, which passes the requests on
 // (tooling/userland/startup-jobs/relay.h):
@@ -43,7 +44,7 @@
 //
 //   piano-power-settings --run            the daemon (its job's arguments)
 //   piano-power-settings --check          read only: the plist, the effective settings, the kernel's values, the counters
-//   piano-power-settings --get            the four settings, one KEY=VALUE per line
+//   piano-power-settings --get            the settings, one KEY=VALUE per line
 //   piano-power-settings --set KEY VALUE  (root) write the plist and apply it now; the daemon notices the plist as well
 // Log: log show --last 1h --predicate 'process == "piano-power-settings"'
 #include "PowerSettingsModel.h"
@@ -80,6 +81,9 @@ static const char *gBacklightFile;      // host tests: PianoBacklight's piano-ba
 static int gBacklightPending;           // the brightness choice is off and PianoBacklight (with automatic mode) is not there yet
 static const char *gChargeFile;         // host tests: PianoPower's PianoCharge state in a file (absent = no service)
 static int gChargePending;              // the charge-limit choice is not applied yet (PianoPower absent, or a failed transaction)
+static int gAdaptivePending;            // waiting for login, the display driver or a failed write
+enum adaptive_phase { AD_WAIT_LOGIN, AD_SETTLING, AD_READY, AD_ACTIVE };
+static enum adaptive_phase gAdaptivePhase;
 static int gCli;                        // the command line modes print to stdout, the daemon logs
 #ifdef PIANO_PS_HOST_TEST
 static const char *gLogFile;
@@ -154,6 +158,11 @@ static int sysctl_get(const char *name, int *value)
 static int sysctl_set(const char *name, int value)
 {
   if (gSysctlDir) {
+#ifdef PIANO_PS_HOST_TEST
+    int hz;
+    if (value && !strcmp(name, PS_SYSCTL_ADAPTIVE) && !sysctl_get("test-selected-hz", &hz) && hz != 120)
+      return hz ? EBUSY : EAGAIN;   // the driver's mode gate, or its worker not ready yet
+#endif
     char p[1024];
     snprintf(p, sizeof p, "%s/%s", gSysctlDir, name);
     if (access(p, F_OK)) return ENOENT;
@@ -459,6 +468,112 @@ static struct ps_settings load_settings(enum ps_plist_state *state, int *bad)
 }
 
 static void arm_retry(void);
+static int console_uid(void);
+static void adaptive_resync(void);
+
+// The kernel owns eligibility and the selected refresh rate. This service only toggles the policy.
+static int adaptive_read(int *active)
+{
+  *active = -1;
+  int err = sysctl_get(PS_SYSCTL_ADAPTIVE, active);
+  if (err) return err;
+  return *active == 0 || *active == 1 ? 0 : EIO;
+}
+
+// On failure, leave neither a new plist choice nor a silently changed policy. Positive errno throughout.
+static int adaptive_change(int old, int want, int persist)
+{
+  int err = 0;
+  if (old != want) {
+    err = sysctl_set(PS_SYSCTL_ADAPTIVE, want);
+    if (err) return err;
+    int actual;
+    err = adaptive_read(&actual);
+    if (!err && actual != want) err = EIO;
+  }
+  if (!err && persist) err = -ps_plist_set(gPlist, PS_ADAPTIVE_REFRESH, want ? PS_AUTO_ON : PS_AUTO_OFF);
+  if (err && old != want) {
+    int rollback = sysctl_set(PS_SYSCTL_ADAPTIVE, old);
+    if (rollback) say("AdaptiveRefresh: rollback failed (%s)", strerror(rollback));
+  }
+  return err;
+}
+
+static int set_choice(int key, int value)
+{
+  if (key != PS_ADAPTIVE_REFRESH) return -ps_plist_set(gPlist, key, value);
+  int active;
+  int err = adaptive_read(&active);
+  const int want = value == PS_AUTO_ON;
+  if (!err) err = adaptive_change(active, want, 1);
+  if (!err) gAdaptivePhase = want ? AD_ACTIVE : AD_READY;
+  return err;
+}
+
+// Before login WindowServer can still be at its boot mode. Allow piano-panel-rate to settle first.
+// Once active, a return to zero means the driver accepted a manual change. Never replay "on" over it,
+// including when another setting changes or the user has already gone back to a fixed 120 Hz.
+static void adaptive_apply(const char *why, struct ps_settings *s)
+{
+  const int want = s->v[PS_ADAPTIVE_REFRESH] == PS_AUTO_ON;
+  gAdaptivePending = 0;
+  if (!ps_given(s, PS_ADAPTIVE_REFRESH) && gAdaptivePhase != AD_ACTIVE) return;
+  int active;
+  int err = adaptive_read(&active);
+  if (err) {
+    gAdaptivePending = want || gAdaptivePhase == AD_ACTIVE;
+    return;
+  }
+  if (want == active) {
+    gAdaptivePhase = active ? AD_ACTIVE : AD_READY;
+    return;
+  }
+  if (want && (gAdaptivePhase == AD_WAIT_LOGIN || gAdaptivePhase == AD_SETTLING)) {
+    gAdaptivePending = 1;
+    if (gAdaptivePhase == AD_WAIT_LOGIN && console_uid() > 0) {
+      gAdaptivePhase = AD_SETTLING;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), gQ, ^{
+        if (gAdaptivePhase != AD_SETTLING) return;
+        gAdaptivePhase = console_uid() > 0 ? AD_READY : AD_WAIT_LOGIN;
+        adaptive_resync();
+      });
+    }
+    return;
+  }
+  if (want && gAdaptivePhase == AD_ACTIVE) err = EBUSY;
+  else err = adaptive_change(active, want, 0);
+  if (want && err == EBUSY) {
+    // Remember the cancellation even if the plist cannot be updated until the next retry.
+    gAdaptivePhase = AD_ACTIVE;
+    err = -ps_plist_set(gPlist, PS_ADAPTIVE_REFRESH, PS_AUTO_OFF);
+    if (!err) {
+      s->v[PS_ADAPTIVE_REFRESH] = PS_AUTO_OFF;
+      gAdaptivePhase = AD_READY;
+      say("%s: manual display mode, cleared AdaptiveRefresh", why);
+      notify_post(PS_NOTIFY_CHANGED);
+    }
+  } else if (!err) {
+    gAdaptivePhase = want ? AD_ACTIVE : AD_READY;
+    say("%s: AdaptiveRefresh = %s", why, ps_value_name(PS_ADAPTIVE_REFRESH, s->v[PS_ADAPTIVE_REFRESH]));
+    notify_post(PS_NOTIFY_CHANGED);
+  }
+  if (err) {
+    gAdaptivePending = 1;
+    say("%s: AdaptiveRefresh pending (%s)", why, strerror(err));
+  }
+}
+
+// A desktop notification is only a hint. Re-read the root-owned preference and the driver's state.
+static void adaptive_resync(void)
+{
+  if (!gAdaptivePending && gAdaptivePhase != AD_ACTIVE) return;
+  enum ps_plist_state state;
+  int bad;
+  struct ps_settings s = load_settings(&state, &bad);
+  adaptive_apply("display", &s);
+  gSettings.v[PS_ADAPTIVE_REFRESH] = s.v[PS_ADAPTIVE_REFRESH];
+  arm_retry();
+}
 
 // Reads the plist and brings the two sysctls and PianoBacklight's automatic mode in line (only those that differ). Returns 1 when the
 // kernel has the two sysctls (the brightness choice has its own retry flag, gBacklightPending).
@@ -495,6 +610,7 @@ static int apply(const char *why)
         absent == PS_NPOLICY ? "PianoPolicy choices" : "choice sysctl", gRetryMs / 1000);
   backlight_apply(why, &s);
   charge_apply(why, &s);
+  if (!gCli) adaptive_apply(why, &s);
   if (!absent && !failed && !gBacklightPending) gOwned = 0;   // every default is back where a choice went away
   gOwned |= s.given;
   gSettings = s;
@@ -513,12 +629,12 @@ static void apply_soon(void)
 }
 
 // A timer only while the kernel's sysctls are missing (PianoPolicy later, or an older KC), the brightness choice "off" waits for
-// PianoBacklight, or the charge-limit choice waits for PianoPower. A plist that appears is noticed through
+// PianoBacklight, charging waits for PianoPower, or adaptive refresh waits for login or PianoDpu. A plist that appears is noticed through
 // the change notification (--set and the Mach service post it); one already there through its vnode watch.
 static void watch_plist(void);
 static void arm_retry(void)
 {
-  if (gKernelOk && !gBacklightPending && !gChargePending) {
+  if (gKernelOk && !gBacklightPending && !gChargePending && !gAdaptivePending) {
     if (gRetry) {
       dispatch_source_cancel(gRetry);
       gRetry = NULL;
@@ -737,6 +853,11 @@ static int is_admin(uid_t uid)
 
 static void fill_state(xpc_object_t reply)
 {
+  int active;
+  const int supported = !adaptive_read(&active);
+  if (supported && !active && gAdaptivePhase == AD_ACTIVE) adaptive_resync();
+  xpc_dictionary_set_bool(reply, "adaptiveSupported", supported);
+  xpc_dictionary_set_bool(reply, "adaptiveActive", supported && active);
   for (int k = 0; k < PS_NKEYS; ++k) xpc_dictionary_set_string(reply, ps_key_names[k], ps_value_name(k, gSettings.v[k]));
   xpc_dictionary_set_bool(reply, "kernel", gKernelOk);
   xpc_dictionary_set_int64(reply, "backlight", backlight_requested());   // piano-backlight-auto-requested, -1 without automatic mode
@@ -866,13 +987,15 @@ static void handle(xpc_connection_t peer, xpc_object_t msg, uid_t euid)
     if (st != PS_REQ_OK) say("request from uid %u refused: %s", (unsigned)euid, ps_status_text(st));
   }
   if (st == PS_REQ_OK && r.op == PS_OP_SET) {
-    const int err = ps_plist_set(gPlist, r.key, r.value);   // the file's other values stay as they are
+    const int err = set_choice(r.key, r.value);
     if (err) {
       xpc_dictionary_set_bool(reply, "ok", false);
-      xpc_dictionary_set_string(reply, "error", strerror(-err));
-      say("set %s=%s from uid %u: the plist could not be written (%s)", ps_key_names[r.key], ps_value_name(r.key, r.value), (unsigned)euid,
-          strerror(-err));
+      xpc_dictionary_set_string(reply, "error", r.key == PS_ADAPTIVE_REFRESH && err == EBUSY ?
+                                "Adaptive refresh requires the 120 Hz display mode" : strerror(err));
+      say("set %s=%s from uid %u failed (%s)", ps_key_names[r.key], ps_value_name(r.key, r.value), (unsigned)euid, strerror(err));
+      if (r.key == PS_ADAPTIVE_REFRESH) fill_state(reply);
       xpc_connection_send_message(peer, reply);
+      xpc_release(reply);
       return;
     }
     say("set %s=%s from uid %u", ps_key_names[r.key], ps_value_name(r.key, r.value), (unsigned)euid);
@@ -917,8 +1040,17 @@ static void handle(xpc_connection_t peer, xpc_object_t msg, uid_t euid)
   if (st == PS_REQ_OK && (r.op == PS_OP_GET || r.op == PS_OP_BF_GET) && !gHaveSettings) apply("get");
   xpc_dictionary_set_bool(reply, "ok", st == PS_REQ_OK);
   if (st != PS_REQ_OK) xpc_dictionary_set_string(reply, "error", ps_status_text(st));
-  else fill_state(reply);
+  else {
+    fill_state(reply);
+    if (r.op == PS_OP_SET && r.key == PS_ADAPTIVE_REFRESH &&
+        (!xpc_dictionary_get_bool(reply, "adaptiveSupported") || xpc_dictionary_get_bool(reply, "adaptiveActive") != (r.value == PS_AUTO_ON) ||
+         gSettings.v[PS_ADAPTIVE_REFRESH] != r.value)) {
+      xpc_dictionary_set_bool(reply, "ok", false);
+      xpc_dictionary_set_string(reply, "error", "Adaptive refresh state changed during the request");
+    }
+  }
   xpc_connection_send_message(peer, reply);
+  xpc_release(reply);
 }
 
 #ifdef PIANO_PS_HOST_TEST
@@ -1017,6 +1149,14 @@ static int cmd_check(void)
              want, a == PS_CHG_NONE ? "" : " MISMATCH");
     mismatch += a != PS_CHG_NONE;
   }
+  {
+    int active;
+    const int err = adaptive_read(&active);
+    const int want = s.v[PS_ADAPTIVE_REFRESH] == PS_AUTO_ON;
+    const int wrong = err ? want : ps_given(&s, PS_ADAPTIVE_REFRESH) && want != active;
+    printf("sysctl.%s=%d wants %d%s\n", PS_SYSCTL_ADAPTIVE, err ? -1 : active, want, wrong ? " MISMATCH" : "");
+    mismatch += wrong;
+  }
   int served = -1;
   uint32_t requests = 0;
   const int e1 = sysctl_get(PS_SYSCTL_SERVED, &served);
@@ -1072,9 +1212,9 @@ static int cmd_set(const char *key, const char *value)
     fprintf(stderr, "%s\n", ps_status_text(st));
     return 64;
   }
-  const int err = ps_plist_set(gPlist, r.key, r.value);
+  const int err = set_choice(r.key, r.value);
   if (err) {
-    fprintf(stderr, "the plist could not be written: %s\n", strerror(-err));
+    fprintf(stderr, "could not set %s: %s\n", key, strerror(err));
     return 74;
   }
   apply("--set");
@@ -1100,7 +1240,7 @@ int main(int argc, char **argv)
     }
     if (argc != 4) {
       fprintf(stderr, "usage: piano-power-settings --set KEY VALUE (KEY: LidCloseOnBattery, PowerKeyShortPress; VALUE: sleep, "
-                      "displayOff | KEY: AutomaticBrightness, ChargeLimit or AutoDeepSleepOnDisplayOff; VALUE: on, off)\n");
+                      "displayOff | KEY: AutomaticBrightness, ChargeLimit, AutoDeepSleepOnDisplayOff or AdaptiveRefresh; VALUE: on, off)\n");
       return 64;
     }
     return cmd_set(argv[2], argv[3]);
@@ -1133,6 +1273,17 @@ int main(int argc, char **argv)
       watch_plist();
     });
     if (nst != NOTIFY_STATUS_OK) say("notify_register_dispatch failed (%u)", nst);
+#ifdef PIANO_PS_HOST_TEST
+    char settled[256];
+    snprintf(settled, sizeof settled, "%s.settled", gService);
+#else
+    const char *settled = "com.unixnu.piano-panel-rate.settled";
+#endif
+    const uint32_t panel = notify_register_dispatch(settled, &token, gQ, ^(int t) {
+      (void)t;
+      adaptive_resync();
+    });
+    if (panel != NOTIFY_STATUS_OK) say("panel notify_register_dispatch failed (%u)", panel);
   });
   dispatch_main();
 }

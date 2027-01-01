@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	installerStart, programs.Patience = 2*time.Second, time.Second
+	pause, leaving, silence = 50*time.Millisecond, 1500*time.Millisecond, 3*time.Second
 	main()
 }
 
@@ -85,7 +86,7 @@ func stand(t *testing.T, change files) pad {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.put("mac/padctl.toml", strings.NewReplacer("private/bundle", "install", "private/backup", "backup").Replace(string(settings)))
+	p.put("mac/padctl.toml", strings.NewReplacer("private/bundle", "install", "private/backup", "backup", "private/update/store", "update/store").Replace(string(settings)))
 	p.put("mac/backup/slots.json", proven)
 	for name, text := range change {
 		p.put(name, text)
@@ -441,4 +442,85 @@ func TestBackup(t *testing.T) {
 	p.expect("install --yes", false, "wait", intoD, flash, toB, again)
 	p.put("stopped", "")
 	p.expect("push", true, "读回来和安装镜像一致")
+}
+
+func TestUpdateOverTheCable(t *testing.T) {
+	const (
+		begun = `{"screen":"progress","percent":40,"stage":{"zh":"安装驱动","en":"x"},"detail":{"zh":"解压驱动","en":"x"},"steps":[]}`
+		ended = `{"screen":"done","mode":"update","reboot_in":10,"reserved":[],"note":null}`
+		wrong = `{"screen":"error","step":"boot","detail":"写进去后核对不上 / reads back differently","log":null,"can_reboot_android":false}`
+		given = "installer cable_update.py 0.0.1"
+		away  = "installer reboot"
+	)
+	type list = []string
+	for _, c := range []struct {
+		name   string
+		change files
+		yes    bool
+		good   bool
+		says   list
+		did    list
+		step   journal.Step
+	}{
+		{"from an old installer", files{"old": "", "shows": begun + "\n" + ended}, true, true,
+			list{"更新到 0.0.1（平板上的安装器是 1.3.7）", "写入更新文件 50%", "40% 安装驱动：解压驱动", "更新完成"}, list{given, away}, journal.Handed},
+		{"from one like this", files{"shows": ended}, true, true, list{"更新完成"}, list{given, away}, journal.Handed},
+		{"nobody says yes", files{"shows": ended}, false, false, list{"已取消"}, nil, journal.Running},
+		{"the tablet refuses", files{"refuses": "电量只有 10%"}, true, false, list{"平板上没写成：电量只有 10%\n", "还能照常启动"}, list{given}, journal.Saved},
+		{"it is at work", files{"run/piano/live/screen.json": begun}, true, false, list{"平板正在安装（40%），没有打断它"}, nil, ""},
+		{"the update fails", files{"shows": begun + "\n" + wrong}, true, false, list{"平板报错：写进去后核对不上\n", "日志：" + "/"}, list{given, away}, journal.Handed},
+		{"it does not start by itself", files{"shows": `{"screen":"welcome"}`}, true, false, list{"平板停在安装器首页"}, list{given, away}, journal.Handed},
+		{"nothing on its screen", files{"shows": ""}, true, false, list{"看平板屏幕停在哪儿"}, list{given, away}, journal.Handed},
+		{"the next start is in b", files{"next": "b"}, true, false, list{"下次启动不是从 a 槽"}, nil, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			c.change["mode"] = "installer"
+			p := stand(t, c.change)
+			words := list{"update", "tablet"}
+			if c.yes {
+				words = append(words, "--yes")
+			}
+			out, ok := p.run(words...)
+			for _, says := range c.says {
+				if !strings.Contains(out, says) {
+					t.Errorf("it does not say %q", says)
+				}
+			}
+			if did := p.did(); ok != c.good || fmt.Sprint(did) != fmt.Sprint(c.did) || p.step() != c.step {
+				t.Errorf("went well %v, done %q, at %q", ok, did, p.step())
+			}
+			if t.Failed() {
+				t.Log(out)
+			}
+			if c.did != nil && !strings.Contains(p.read("cached"), "cable_update.py\ninstaller.img\nkernel.tar.zst\nprebuilt-manifest.json\nuefi") {
+				t.Error("the tablet got ", p.read("cached"))
+			}
+			if c.good {
+				if logs, _ := filepath.Glob(filepath.Join(p.home, "mac/backup/*/install-*.log")); len(logs) != 1 {
+					t.Error("logs: ", logs)
+				}
+			}
+			if !ok && len(c.did) < 2 {
+				time.Sleep(400 * time.Millisecond)
+				if _, err := os.Stat(filepath.Join(p.home, "run/installer-host")); err == nil && c.step != "" {
+					t.Error("the tablet still waits for the computer")
+				}
+			}
+		})
+	}
+}
+
+func TestLookingIn(t *testing.T) {
+	p := stand(t, files{"mode": "installer", "run/piano/live/screen.json": `{"screen":"wifi"}`, "run/piano/live/install.log": "STEP check"})
+	p.expect("log", true, "平板停在连 Wi-Fi 那一页")
+	if logs, _ := filepath.Glob(filepath.Join(p.home, "mac/logs/install-*.log")); len(logs) != 1 {
+		t.Error("logs: ", logs)
+	}
+	p.expect("run pwd", true, "/")
+	if _, err := os.Stat(filepath.Join(p.home, "run/installer-host")); err == nil {
+		t.Error("looking took the screen from the user")
+	}
+	p.put("old", "")
+	p.expect("log", false, "版本太旧")
 }

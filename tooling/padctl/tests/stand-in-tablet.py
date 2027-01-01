@@ -10,6 +10,9 @@ FOLDER/log what they are told and keep the tablet's state in files of FOLDER:
     vars/NAME            another answer to a question; an empty file is a variable it does not know
     before-WORD          shell commands that run before fastboot does WORD: a fault
     never                the installer does not start: the bootloader goes back to slot a by itself
+    old                  the installer is one from before 0.0.1, which does not answer a computer that only looks, until the tablet restarts
+    refuses              why cable_update.py fails
+    shows                what the screen of the installer shows after its restart, one message a line
     flashed, booted      the image written to boot_b, and the one started from memory
 
 FOLDER/port names a terminal on which SERVER, the installer's own script, answers with FOLDER/run in the place of /run, and FOLDER/sys and
@@ -96,6 +99,27 @@ printf '{"tablet": "%.12s", "started": "%s", "next": "%s", "stopped": "%s", "tar
   "$(cat from)" "$(cat next)" "$(cat stopped)" "$(sum dev/disk/by-partlabel/boot_b)"
 '''
 
+# Both computers' python3: the tablet's does what cable_update.py would, and the Mac's collects an update without the network.
+PYTHON = '''#!/bin/sh
+case "$*" in
+  *cable_update.py*)
+    echo "installer $(basename "$1") $2" >>"@/log"; ls "@/run/piano/cache" >"@/cached"
+    echo 'SAYS files 50%'; sleep 0.2; echo 'SAYS env_files 100%'
+    [ ! -f "@/refuses" ] || { echo "ValueError: $(cat "@/refuses") / in English"; exit 1; } ;;
+  *piano-installer.json*) echo 1.3.7 ;;
+  *stage_system.py*)
+    mkdir -p "$6/uefi"; cp -L "$4"/* "$6/"
+    printf module >"$6/uefi/$(printf module | shasum -a 256 | cut -d' ' -f1)"; echo '{"version": "0.0.1"}' >"$6/prebuilt-manifest.json"
+    cd "$6" && shasum -a 256 prebuilt-manifest.json installer.img kernel.tar.zst >PREBUILT-SHA256SUMS ;;
+  *) PATH=${PATH#*:} exec python3 "$@" ;;
+esac
+'''
+REBOOT = '''#!/bin/sh
+echo "installer reboot" >>"@/log"; rm -rf "@/run/piano" "@/run/installer-host" "@/old"; sleep 0.3
+mkdir -p "@/run/piano/live"; echo 'STEP check' >"@/run/piano/live/install.log"
+while read -r line; do echo "$line" >"@/live.new"; mv "@/live.new" "@/run/piano/live/screen.json"; sleep 0.3; done <"@/shows"
+'''
+
 
 def installer():
     """A small image sealed by the repository's own avbtool."""
@@ -115,7 +139,7 @@ def main():
     for folder in ('bin', 'vars', 'run', 'sys/block/sda', 'sys/block/sde', 'dev/disk/by-partlabel', 'mac/install/cache'):
         (W / folder).mkdir(parents=True)
     sgdisk = '#!/bin/sh\necho "table of $2" >"${1#--backup=}"\n'
-    for name, text in (('adb', ADB), ('fastboot', FASTBOOT), ('sgdisk', sgdisk), ('ask-fastbootd', ASK), ('ask-state', STATE)):
+    for name, text in (('adb', ADB), ('fastboot', FASTBOOT), ('sgdisk', sgdisk), ('ask-fastbootd', ASK), ('ask-state', STATE), ('python3', PYTHON), ('reboot', REBOOT)):
         (W / 'bin' / name).write_text(text.replace('@', str(W)))
         (W / 'bin' / name).chmod(0o755)
     image, kernel = installer(), W / 'mac/install/cache/kernel.tar.zst'
@@ -140,7 +164,9 @@ def main():
     while data := os.read(ours, 1 << 16):
         *lines, rest = (rest + data).split(b'\n')
         for line in lines:
-            if line.startswith(b'I') and b' ' in line:
+            if line.startswith(b'W') and (W / 'old').exists():
+                continue
+            if line[:1] in (b'I', b'W') and b' ' in line:
                 line = re.sub(rb'(?<![\w.])/(run|sys/block|dev/disk)/', os.fsencode(W) + rb'/\1/', line)
                 line = line.replace(b"'/run'", b"'" + os.fsencode(W / 'run') + b"'")
             for asked, answers in ((b'fastbootd.py', 'bin/ask-fastbootd'), (b'boot_slot.py state', 'bin/ask-state')):

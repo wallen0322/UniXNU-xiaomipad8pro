@@ -30,6 +30,7 @@ type Link struct {
 	lines   chan string
 	session uint32
 	count   int
+	watch   bool
 }
 
 var callout = regexp.MustCompile(`"IOCalloutDevice" = "([^"]+)"`)
@@ -116,9 +117,39 @@ func New(port io.ReadWriteCloser) *Link {
 
 func (l *Link) Close() error { return l.port.Close() }
 
+// Watch has the commands from now on only look: the installer does not take them for a computer at work and keeps its screen to the user.
+// An installer from before this project's 0.0.1 does not answer them: ErrSlow.
+func (l *Link) Watch() error { return l.as(true, 5*time.Second) }
+
+// Work has the commands do something again. One link serves for both: a closed one still reads, and would take the answers of the next.
+func (l *Link) Work() error { return l.as(false, 20*time.Second) }
+
+func (l *Link) as(watch bool, limit time.Duration) error {
+	l.watch, l.count = watch, 0
+	_, err := l.Run(":", nil, limit)
+	return err
+}
+
+// Ended waits for the other end to leave the cable, and says whether it has.
+func (l *Link) Ended(limit time.Duration) bool {
+	for end := time.Now().Add(limit); ; {
+		if _, err := l.read(end); err != nil {
+			return errors.Is(err, ErrGone)
+		}
+	}
+}
+
+func (l *Link) token() string {
+	kind := "I"
+	if l.watch {
+		kind = "W"
+	}
+	return fmt.Sprintf("%s%d-%d", kind, l.session, l.count)
+}
+
 var (
-	errSlow = errors.New("平板没有及时回答")
-	errGone = errors.New("和平板的连接断了")
+	ErrSlow = errors.New("平板没有及时回答")
+	ErrGone = errors.New("和平板的连接断了")
 )
 
 func (l *Link) write(data []byte, end time.Time) error {
@@ -128,7 +159,7 @@ func (l *Link) write(data []byte, end time.Time) error {
 	case err := <-done:
 		return err
 	case <-time.After(time.Until(end)):
-		return errSlow
+		return ErrSlow
 	}
 }
 
@@ -136,18 +167,18 @@ func (l *Link) read(end time.Time) (string, error) {
 	select {
 	case line, ok := <-l.lines:
 		if !ok {
-			return "", errGone
+			return "", ErrGone
 		}
 		return line, nil
 	case <-time.After(time.Until(end)):
-		return "", errSlow
+		return "", ErrSlow
 	}
 }
 
 // settle waits until the other end takes this link's commands. One that stopped in the middle of an upload left a reader waiting for the
 // rest of a line: the newline ends that, but the reader takes what follows with it. Its END says so, and the empty command goes again.
 func (l *Link) settle(end time.Time) error {
-	token := fmt.Sprintf("I%d-0", l.session)
+	token := l.token()
 	probe := []byte("\n" + token + " :\n")
 	if err := l.write(probe, end); err != nil {
 		return err
@@ -160,7 +191,7 @@ func (l *Link) settle(end time.Time) error {
 		if line == "END "+token+" 0" {
 			return nil
 		}
-		if strings.HasPrefix(line, "END I") {
+		if strings.HasPrefix(line, "END I") || strings.HasPrefix(line, "END W") {
 			if err := l.write(probe, end); err != nil {
 				return err
 			}
@@ -180,7 +211,7 @@ func (l *Link) Run(command string, data []byte, limit time.Duration) (string, er
 		}
 	}
 	l.count++
-	token := fmt.Sprintf("I%d-%d", l.session, l.count)
+	token := l.token()
 	if err := l.write([]byte(token+" "+command+"\n"), end); err != nil {
 		return "", err
 	}

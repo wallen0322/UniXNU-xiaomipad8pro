@@ -288,7 +288,7 @@ func (u *ui) reserved() (out []string) {
 		case "windows":
 			out = append(out, u.t("Windows：空间留好了，以后装 ARM64 版", "Windows: a partition for the ARM64 version"))
 		case "linux":
-			out = append(out, u.t("Ubuntu：空间留好了，安装方法见 ", "Ubuntu: a partition; install it with ")+"github.com/yzddmr6/xiaomipad-8pro-mainline")
+			out = append(out, u.t("Ubuntu：空间留好了，以后自己装", "Ubuntu: a partition for a system you install later"))
 		}
 	}
 	return out

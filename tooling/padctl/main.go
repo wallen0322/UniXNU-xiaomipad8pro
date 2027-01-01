@@ -30,8 +30,13 @@ const usage = `padctl：你自己的平板 macOS 安装和更新工具
   padctl back                         离开 fastboot，正常启动；安装停在半路时把槽位换回来
 
 更新
+  padctl update tablet                平板在安装器里、插着线：换成这台 Mac 上的新版，数据保留
   padctl update check                 看你的仓库有没有新版本
   padctl update get                   下载新版本并校验，不安装
+
+排查（平板在安装器里、插着线）
+  padctl log                          看安装器正在做什么，把它的日志存到这台 Mac
+  padctl run 'COMMAND'                在安装器里执行一条命令
 
 发布（维护用）
   padctl key new                      生成更新签名密钥，只做一次
@@ -124,6 +129,21 @@ func run(args []string) error {
 			return err
 		}
 		return map[string]func(*config.Config, options) error{"status": status, "install": install, "push": push, "fastboot": enter, "back": back}[command](c, o)
+	case "update tablet":
+		if err := wants(0, 0); err != nil {
+			return err
+		}
+		return updateTablet(c, o)
+	case "log":
+		if err := wants(0, 0); err != nil {
+			return err
+		}
+		return showLog(c, o)
+	case "run":
+		if err := wants(1, 1); err != nil {
+			return err
+		}
+		return ask(o, file)
 	case "update check", "update get":
 		if err := wants(0, 0); err != nil {
 			return err
@@ -175,7 +195,7 @@ func status(c *config.Config, o options) error {
 	t, err := find(c, o)
 	if err != nil {
 		if len(link.Ports()) == 1 {
-			fmt.Println("平板在：安装器\n传文件：padctl push。进 fastbootd：padctl fastboot")
+			fmt.Println("平板在：安装器\n更新 macOS：padctl update tablet。传文件：padctl push。进 fastbootd：padctl fastboot")
 			return nil
 		}
 		return err

@@ -75,7 +75,7 @@ func Bundle(installer *image.Image) ([]File, error) {
 			return err
 		}
 		name := filepath.ToSlash(relative)
-		sum, err := sumOf(p)
+		sum, err := Sum(p)
 		if err != nil {
 			return err
 		}
@@ -95,7 +95,8 @@ func Bundle(installer *image.Image) ([]File, error) {
 	return files, err
 }
 
-func sumOf(path string) (string, error) {
+// Sum is the SHA-256 of the file at PATH.
+func Sum(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -108,9 +109,58 @@ func sumOf(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Push puts FILES where the installer looks for them, each checked on the tablet, and then lets its screen go on. ROOT is the tablet's
-// /run. A second Push sends only what is missing.
+// Folder collects every file of FOLDER, by its name there. Where a list in it names one, the two must agree.
+func Folder(folder string) ([]File, error) {
+	known, err := image.Sums(filepath.Join(folder, image.SumsName))
+	if err != nil {
+		return nil, err
+	}
+	var files []File
+	err = filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() || strings.HasPrefix(d.Name(), ".") || strings.HasSuffix(d.Name(), ".part") {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(folder, p)
+		if err != nil {
+			return err
+		}
+		sum, err := Sum(p)
+		if err != nil {
+			return err
+		}
+		name := filepath.ToSlash(relative)
+		if want := known[name]; want != "" && want != sum || path.Dir(name) == "uefi" && path.Base(name) != sum {
+			return fmt.Errorf("%s 和校验表不一致", name)
+		}
+		files = append(files, File{p, name, sum, info.Size()})
+		return nil
+	})
+	return files, err
+}
+
+// Push puts FILES where the installer looks for them, and then lets its screen go on.
 func (l *Link) Push(files []File, root string, progress func(sent, total int64)) error {
+	if err := l.Put(files, root, progress); err != nil {
+		return err
+	}
+	return l.Release(root)
+}
+
+// Release gives the installer's screen back to the user: it waits while installer-host is there. That is removed after this command's own mark
+// has put it back.
+func (l *Link) Release(root string) error {
+	_, err := l.Run(fmt.Sprintf("echo ok >%s; (sleep 0.2; rm -f %s; : >%s) >/dev/null 2>&1 &",
+		quote(root+"/piano/cache/CACHE-READY"), quote(root+"/installer-host"), quote(root+"/piano/host-cache-done")), nil, patience)
+	return err
+}
+
+// Put puts FILES where the installer looks for them, each checked on the tablet. ROOT is the tablet's /run. A second Put sends only what is
+// missing.
+func (l *Link) Put(files []File, root string, progress func(sent, total int64)) error {
 	cache := root + "/piano/cache"
 	free, err := l.Run("mkdir -p "+quote(cache)+" && df -Pk "+quote(root)+" | awk 'NR==2 {print $4}'", nil, patience)
 	if err != nil {
@@ -142,10 +192,7 @@ func (l *Link) Push(files []File, root string, progress func(sent, total int64))
 		sent += f.Size
 		progress(sent, total)
 	}
-	// The screen waits while installer-host is there. It is removed after this command's own mark has put it back.
-	_, err = l.Run(fmt.Sprintf("echo ok >%s; (sleep 0.2; rm -f %s; : >%s) >/dev/null 2>&1 &",
-		quote(cache+"/CACHE-READY"), quote(root+"/installer-host"), quote(root+"/piano/host-cache-done")), nil, patience)
-	return err
+	return nil
 }
 
 func (l *Link) send(f File, to string, progress func(int64)) error {

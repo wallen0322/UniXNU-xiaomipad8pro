@@ -23,13 +23,13 @@ type pipes struct {
 }
 
 // installer runs the tablet's own server script. Its PATH is the tablet's; sha256sum is elsewhere on a Mac.
-func installer(t *testing.T) io.ReadWriteCloser {
+func installer(t *testing.T, change ...string) io.ReadWriteCloser {
 	t.Helper()
 	script, err := os.ReadFile("../../../installer/server")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Replace(string(script), "export PATH=", "export PATH=/sbin:", 1)
+	text := strings.NewReplacer(change...).Replace(strings.Replace(string(script), "export PATH=", "export PATH=/sbin:", 1))
 	cmd := exec.Command("/bin/sh", "-c", text)
 	in, _ := cmd.StdinPipe()
 	out, _ := cmd.StdoutPipe()
@@ -66,8 +66,25 @@ func TestRun(t *testing.T) {
 	if _, err := l.Run("echo a\necho b", nil, time.Second); err == nil {
 		t.Error("two lines are two commands")
 	}
-	if _, err := l.Run("sleep 2", nil, 200*time.Millisecond); err != errSlow {
+	if _, err := l.Run("sleep 2", nil, 200*time.Millisecond); err != ErrSlow {
 		t.Error("a slow answer:", err)
+	}
+}
+
+// What only looks leaves no mark by which the installer takes the screen from the user; what works leaves it.
+func TestWatch(t *testing.T) {
+	run := t.TempDir()
+	os.WriteFile(filepath.Join(run, "uptime"), []byte("12.34 56.78\n"), 0o644)
+	l := New(installer(t, "/proc/uptime", filepath.Join(run, "uptime"), "/run/installer-", run+"/installer-"))
+	marked := func() bool { _, err := os.Stat(filepath.Join(run, "installer-host")); return err == nil }
+	if err := l.Watch(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := l.Run("echo seen", nil, 10*time.Second); err != nil || got != "seen" || marked() {
+		t.Fatalf("looking: %q %v, marked %v", got, err, marked())
+	}
+	if err := l.Work(); err != nil || !marked() {
+		t.Fatalf("working: %v, marked %v", err, marked())
 	}
 }
 
@@ -84,7 +101,7 @@ func TestAfterAnAbandonedUpload(t *testing.T) {
 func TestGone(t *testing.T) {
 	r, w := io.Pipe()
 	w.Close()
-	if _, err := New(pipes{r, discard{}}).Run("echo", nil, time.Second); err != errGone {
+	if _, err := New(pipes{r, discard{}}).Run("echo", nil, time.Second); err != ErrGone {
 		t.Fatal(err)
 	}
 }
@@ -135,7 +152,7 @@ func TestPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range files {
-		got, err := sumOf(filepath.Join(run, "piano/cache", f.Name))
+		got, err := Sum(filepath.Join(run, "piano/cache", f.Name))
 		if err != nil || got != f.SHA256 {
 			t.Error(f.Name, got, err)
 		}
@@ -158,7 +175,7 @@ func TestPush(t *testing.T) {
 	if err := l.Push(files, run, progress); err != nil || moves >= first {
 		t.Fatal(moves, first, err)
 	}
-	if got, _ := sumOf(filepath.Join(run, "piano/cache/kernel.tar.zst")); got != sum("kernel") {
+	if got, _ := Sum(filepath.Join(run, "piano/cache/kernel.tar.zst")); got != sum("kernel") {
 		t.Error("the damaged file stayed")
 	}
 	// A file that changed on the Mac after it was checked does not stay on the tablet.

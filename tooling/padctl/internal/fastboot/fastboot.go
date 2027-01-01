@@ -204,11 +204,11 @@ func (s State) Judge(product, home, target string) []Finding {
 		add(Stop, "当前槽位", s.Current)
 	}
 	// Android marks the slot an update goes to before it writes there: until the update ends, its boot firmware may be half written.
-	half := "标着不能启动，里面可能是没装完的系统更新：先回 HyperOS 把更新装完"
+	half := "标着不能启动，里面可能是没装完的系统更新：先回安卓 把更新装完"
 	if s.Fastbootd {
 		add(OK, "模式", "fastbootd")
 		expect("槽位 "+home+" 停用", string(s.Slots[home].Barred), "no", half)
-		expect("系统更新", s.Update, "none", "先回 HyperOS 等更新合并完")
+		expect("系统更新", s.Update, "none", "先回安卓 等更新合并完")
 		slotOnly = true
 		expect("槽位 "+home+" 能启动", string(s.Slots[home].Started), "yes", "没有正常启动过的标记。安卓进桌面几分钟后会补上")
 		// Coming back from the other slot by set_active takes HOME's mark of a good start away, and only Android sets it again: without an
@@ -234,7 +234,7 @@ func (s State) Judge(product, home, target string) []Finding {
 			add(Stop, "槽位 "+home, half)
 		}
 		if s.Update != "" && s.Update != "none" {
-			add(Stop, "系统更新", s.Update+"：先回 HyperOS 等更新合并完")
+			add(Stop, "系统更新", s.Update+"：先回安卓 等更新合并完")
 		}
 	}
 	if size := s.Sizes["userdata"]; size != "" {

@@ -6,7 +6,7 @@ test -d "$template/private/var"
 /usr/bin/tar -C "$template" -cpf - . | /usr/bin/tar -xpf -
 # Every firmlink of the System volume (its /usr/share/firmlinks: source path, tab, path in the Data volume) has its target.
 tab=$(printf '\t')
-while IFS="$tab" read -r source target; do
+while IFS="$tab" read -r source target || test -n "$source"; do
     if test -e "/in/os$source"; then mkdir -p "$target"; fi
 done < /in/os/usr/share/firmlinks
 for path in tmp log run vm folders db/dslocal/nodes/Default/users; do mkdir -p "private/var/$path"; done

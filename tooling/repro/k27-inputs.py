@@ -161,7 +161,11 @@ def local_series(line, variant, top, first=53, *, standalone=False):
     else:
         relink = sorted((REPO / 'patches/k273').glob('*.patch'))
         tail = [p for p in local if top < int(p.name[:4]) and (wc or not p.name.startswith('0077-'))]
-        groups = base + relink + tail + [REPO / 'patches/k27-full-volume/0001-preboot-mounts-before-launchd.patch']
+        full_volume = REPO / 'patches/k27-full-volume'
+        groups = base + relink + tail + [
+            full_volume / '0001-preboot-mounts-before-launchd.patch',
+            full_volume / '0002-data-firmlinks-for-assets-and-pkg.patch',
+        ]
     if standalone:
         groups += sorted((REPO / 'patches/armcpu').glob('*.patch'))
     if variant.endswith('-options'):

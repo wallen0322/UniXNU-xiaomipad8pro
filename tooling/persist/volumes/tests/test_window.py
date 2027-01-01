@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 from tooling.adt import boot_args
-from tooling.persist.volumes import apfs_vm, boot, build_volumes as build, direct, installation as inst, system_disk as sd
+from tooling.persist.volumes import apfs_vm, boot, build_volumes as build, installation as inst, system_disk as sd
 from tooling.persist.volumes.tests.checkpoint import container, tools, P
 
 
@@ -63,6 +64,7 @@ class Files(unittest.TestCase):
         self.isc = container('isc', 'XHB')
 
     def populate(self):
+        from tooling.persist.volumes import direct
         self.fd = os.open(self.target, os.O_RDWR | os.O_CREAT, 0o600)
         self.addCleanup(os.close, self.fd)
         os.pwrite(self.fd, b'before', 0)
@@ -199,6 +201,7 @@ class Files(unittest.TestCase):
         self.assertEqual(self.target.read_bytes()[-P:], b'K'*P)
 
     def test_direct_beside(self):
+        from tooling.persist.volumes import direct
         # Shrink the two scratch runs and inner GPT prefix for this tiny allocation map.
         with patch.object(sd, 'main_window', return_value=1), patch.multiple(direct, BESIDE=96*P, SCRATCH=80*P):
             # Keep the live main container separate from the ISC at page 256.
@@ -235,6 +238,7 @@ class Files(unittest.TestCase):
             self.assertEqual((self.esp/'boot').read_bytes(), b'27.3.1')
 
     def test_direct_plain_members(self):
+        from tooling.persist.volumes import direct
         os_image = self.root/'os'
         os_image.write_bytes(b'A'*P)
         images = {'OS': os_image, 'Cryptex1,SystemOS': self.root/'os-cry', 'Cryptex1,AppOS': self.root/'app'}
@@ -247,6 +251,7 @@ class Files(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b'B'*P+b'A'*P+b'B'*P)
 
     def test_direct_install(self):
+        from tooling.persist.volumes import direct
         w = inst.Window('macos_data', P, (48 << 30)//P, 12345)
         with self.target.open('wb') as out:
             out.truncate(w.offset+w.size)
@@ -374,6 +379,118 @@ class Files(unittest.TestCase):
             build.stage_data(None, (self.target, P, 8*P), None, self.root, {'data_seed': packed})
         self.assertEqual(seen, [bytes(2*P)+b'X'*P+bytes(5*P)])
         self.assertEqual(packed.read_bytes()[:8], b'DBRDISK1')
+
+    def data_verifier(self):
+        with patch.object(build, 'volume_job') as job:
+            build.stage_data(None, (self.target, P, 8*P), None, self.root, {})
+        check = job.call_args
+        self.assertEqual((check.args[1], check.args[3], check.kwargs['writable']), ('Data-verify', build.VOLUME['Data'], False))
+        self.assertEqual(check.kwargs['inputs'], {'os': (build.VOLUME['System'], 'volume')})
+        self.assertEqual(check.kwargs['env']['SYSTEM_ROOT'], '/in/os')
+        for path in ('Library/Apple', 'Users', 'Volumes', 'private/var/db/dslocal/nodes/Default/users',
+                     'os/usr/share', 'os/System/Library/Templates/Data/Library/Apple'):
+            (self.root / path).mkdir(parents=True)
+        (self.root / 'os/usr/share/firmlinks').touch()
+
+        def verify():
+            return subprocess.run(['sh', '-eu', '-c', check.args[4]], cwd=self.root, text=True, capture_output=True,
+                                  env=dict(os.environ, overlay='', SYSTEM_ROOT='./os'))
+        return verify
+
+    def test_data_application_destinations(self):
+        verify = self.data_verifier()
+        apps = self.root / 'Applications'
+
+        def rejected():
+            result = verify()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('/Applications', result.stderr)
+
+        rejected()
+        apps.touch()
+        rejected()
+        apps.unlink()
+        if os.name == 'posix':
+            apps.symlink_to('Users')
+            rejected()
+            apps.unlink()
+        apps.mkdir()
+        result = verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_data_assets_and_pkg(self):
+        verify = self.data_verifier()
+        (self.root / 'Applications').mkdir()
+        manifest = self.root / 'os/usr/share/firmlinks'
+        paths = ('System/Library/AssetsV2', 'pkg')
+        for path in paths:
+            (self.root / 'os' / path).mkdir(parents=True)
+        # The final line can be unterminated.
+        manifest.write_bytes(b'/System/Library/AssetsV2\tSystem/Library/AssetsV2\n/pkg\tpkg')
+        for path in paths:
+            result = verify()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('/' + path, result.stderr)
+            (self.root / path).mkdir(parents=True)
+        download = self.root / paths[0] / 'download'
+        download.write_bytes(b'existing asset')
+        result = verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(download.read_bytes(), b'existing asset')
+        manifest.write_bytes(b'/pkg\tother\n')
+        result = verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('unexpected firmlink for /pkg', result.stderr)
+
+    def test_system_and_data_must_share_the_boot_group(self):
+        layout = record(self.new)
+        volumes = {v['index']: v for v in layout['main']['volumes']}
+        system, data = (volumes[build.VOLUME[name]] for name in ('System', 'Data'))
+        self.assertEqual(build.boot_properties(layout)['root_match_volume_uuid'], system['uuid'])
+        self.assertEqual(build.boot_properties(layout)['boot-uuid'], data['uuid'])
+        system['group'] = system['uuid']
+        with self.assertRaisesRegex(ValueError, 'different boot groups'):
+            build.boot_properties(layout)
+
+    def test_update_retries_missing_targets_without_replacing_downloads(self):
+        # Run the update job against empty Apple templates and a retained Data tree.
+        script = (build.HERE / 'follow-template.sh').read_text()
+        for source, local in (
+            ('/usr/bin/sw_vers -buildVersion', 'echo next'),
+            ('/private/var/db/piano-data-template', './stamp'),
+            ('/System/Volumes/Data', './data'),
+            ('/System/Library/Templates/Data', './template'),
+            ('/System/Library/Sandbox/rootless.conf', './rootless.conf'),
+            ('/usr/share/firmlinks', './firmlinks'),
+        ):
+            self.assertIn(source, script)
+            script = script.replace(source, local)
+
+        def boot():
+            return subprocess.run(['sh', '-c', script], cwd=self.root, text=True, capture_output=True)
+
+        (self.root / 'rootless.conf').touch()
+        (self.root / 'template').mkdir()
+        (self.root / 'firmlinks').write_bytes(b'/System/Library/AssetsV2\tSystem/Library/AssetsV2\n/pkg\tpkg')
+        stamp = self.root / 'stamp'
+        stamp.write_bytes(b'previous\n')
+        assets = self.root / 'data/System/Library/AssetsV2'
+        assets.mkdir(parents=True)
+        download = assets / 'download'
+        download.write_bytes(b'user asset')
+        pkg = self.root / 'data/pkg'
+        pkg.write_bytes(b'conflict')
+        result = boot()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('invalid Data target for /pkg', result.stderr)
+        self.assertEqual(stamp.read_bytes(), b'previous\n')
+        self.assertEqual(pkg.read_bytes(), b'conflict')
+        pkg.unlink()
+        result = boot()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(pkg.is_dir())
+        self.assertEqual(stamp.read_bytes(), b'next\n')
+        self.assertEqual(download.read_bytes(), b'user asset')
 
     def test_placement_and_boot(self):
         backend = apfs_vm.Local(self.root, 'module', self.root)

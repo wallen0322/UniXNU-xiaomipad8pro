@@ -1,0 +1,29 @@
+Subject: [PATCH] k273: connect MobileAsset and pkg to their APFS Data directories
+
+The 27.3 System volume has firmlink sources for both paths. Populate
+them only on a full-volume boot. A legacy SystemOS image can carry
+its own assets and must keep that view. Append to preserve the original
+ten diagnostic bits. Use the existing directory and mount checks.
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8356,14 +8356,17 @@
+ static void
+ native_owner_firmlinks_prepare(void)
+ {
+-	static const char *const links[] = {
++	const char *const links[] = {
+ 		"/private", "/Applications", "/Library", "/Users", "/Volumes", "/cores", "/opt", "/usr/local", "/System/Library/Caches",
+ 		"/System/Volumes/Hardware",
++		native_owner_preboot ? "/System/Library/AssetsV2" : NULL,
++		native_owner_preboot ? "/pkg" : NULL,
+ 	};
+ 	if (!k27_firmlinks) {
+ 		return;
+ 	}
+ 	for (unsigned i = 0; i < sizeof(links) / sizeof(links[0]); i++) {
++		if (!links[i]) continue;
+ 		char target_path[MAXPATHLEN];
+ 		vnode_t source = NULLVP, target = NULLVP;
+ 		snprintf(target_path, sizeof(target_path), NATIVE_OWNER_DATA_POINT "%s", links[i]);

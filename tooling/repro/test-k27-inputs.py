@@ -93,6 +93,18 @@ class InputTests(unittest.TestCase):
         inputs.verify_build(self.plan_path, self.record_path, self.trusted,
                             line or self.plan['line'], variant or self.plan['variant'], self.pins)
 
+    def test_full_volume_firmlinks_follow_preboot_only_on_k273(self):
+        for variant in inputs.VARIANTS:
+            for line in inputs.LINES:
+                with self.subTest(line=line, variant=variant):
+                    top = 77 if line == 'k27' and '-wc' in variant else 66
+                    paths = inputs.local_series(line, variant, top, standalone=True)
+                    full = [p.name for p in paths if p.parent.name == 'k27-full-volume']
+                    self.assertEqual(full, [
+                        '0001-preboot-mounts-before-launchd.patch',
+                        '0002-data-firmlinks-for-assets-and-pkg.patch',
+                    ] if line == 'k273' else [])
+
     def test_deterministic_build_record_and_ordered_variant(self):
         record = self.record()
         expected = self.trusted

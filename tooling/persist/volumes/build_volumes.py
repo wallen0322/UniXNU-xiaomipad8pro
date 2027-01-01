@@ -60,12 +60,9 @@ def stage_data(tools, container, os_image, tmp, recipe):
         if seed:
             inputs['seed'] = seed, 'apfs'
         volume_job(tools, 'Data', container, VOLUME['Data'], script, work/'Data.log', inputs=inputs, env=env)
-    verify = '''if test -n "${overlay:-}"; then /usr/bin/tar -df "$overlay"; fi
-test -d private/var/db/dslocal/nodes/Default/users
-ls -ld Library/Apple Users Volumes private/var
-'''
+    verify = (HERE / 'verify-data.sh').read_text()
     volume_job(tools, 'Data-verify', container, VOLUME['Data'], verify, work/'Data-verify.log',
-               inputs={k: v for k, v in inputs.items() if k == 'overlay'}, writable=False)
+               inputs={k: v for k, v in inputs.items() if k in ('os', 'overlay')}, env={'SYSTEM_ROOT': '/in/os'}, writable=False)
 
 
 def cryptexes(tools, container, system_cryptex, app_cryptex):

@@ -263,6 +263,18 @@ def changed_kexts(tree, base):
             if path.name in own or names & set(re.findall(r'/([\w.-]+\.(?:c|cpp|S))\b', text))}
 
 
+def uuid_of(path):
+    """The LC_UUID of the Mach-O file PATH."""
+    data = path.read_bytes()
+    count, at = struct.unpack_from('<I', data, 16)[0], 32
+    for _ in range(count):
+        command, size = struct.unpack_from('<2I', data, at)
+        if command == 0x1b:
+            return data[at + 8:at + 24]
+        at += size
+    raise ValueError(f'{path}: no LC_UUID')
+
+
 def own_kernel(path, output):
     """Put the kernel PATH and its build record into OUTPUT, if it is made from the patches of this work tree."""
     record = next((parent / Path(prebuilt.RECORD).name for parent in path.parents if (parent / Path(prebuilt.RECORD).name).is_file()), None)
@@ -276,9 +288,15 @@ def own_kernel(path, output):
                                    env=dict(os.environ, K27_BUILD_ROOT=str(record.parent.parent)))
     if differ := sorted(set(patches.items()) ^ {(row['path'], row['sha256']) for row in json.loads(plan)['patches']}):
         raise ValueError(f'the kernel was built from other patches: {", ".join(sorted({name for name, _ in differ}))}')
+    # The record names the file with the symbols, a release carries the one beside it without them.
+    stripped = path.with_name(path.name.removesuffix('.noctf').removesuffix('.unstripped'))
+    if stripped == path or uuid_of(stripped) != uuid_of(path):
+        raise ValueError(f'{stripped} is not {path.name} without its symbols')
+    # Where the repository is on this Mac goes too, at the same length as well.
+    place = str(Path(git('rev-parse', '--path-format=absolute', '--git-common-dir')).parent).encode()
     neutral = runpy.run_path(str(REPO / 'tooling/release/pack-maint-release.py'))['neutral']
-    (output / prebuilt.KERNEL).write_bytes(neutral(path.read_bytes()))
-    (output / prebuilt.RECORD).write_bytes(neutral(record.read_bytes()))
+    for name, made in ((prebuilt.KERNEL, stripped), (prebuilt.RECORD, record)):
+        (output / name).write_bytes(neutral(made.read_bytes().replace(place, b'/build'.ljust(len(place), b'/'))))
 
 
 def objects(tree, name):

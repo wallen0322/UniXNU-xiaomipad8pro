@@ -12,8 +12,6 @@
 #include <unistd.h>
 
 #include "ui.h"
-#include "xiaohongshu.h"
-#include "xiaohongshu_avatar.h"
 
 /* The screens were laid out for a panel 2400 px high. PX is a length of theirs on this one, UNITS the way back. */
 #define PANEL_W 3200
@@ -52,13 +50,13 @@
 #define C_AMBER 0xF5B971
 #define C_PRESSED 0xC9CED8
 
-#define REPO_URL "github.com/lenzhang/UniXNU-xiaomipad8pro"
+#define REPO_URL "github.com/wallen0322/UniXNU-xiaomipad8pro"
 #define LINUX_URL "github.com/yzddmr6/xiaomipad-8pro-mainline"
 
 /* ---- text ---- */
 
 enum {
-    S_HEADER, S_FOOTER, S_RED, S_HERO, S_PROJECT_VERSION, S_START, S_OTHER_LANG, S_THIS_TABLET, S_MODEL,
+    S_HEADER, S_HERO, S_PROJECT_VERSION, S_START, S_OTHER_LANG, S_THIS_TABLET, S_MODEL,
     S_PRODUCT, S_MEMORY, S_SYSTEMS, S_DEFAULT_SYSTEM, S_AUTO_SAVE, S_SAVED, S_RESTART_NOW, S_NONE,
     S_BATTERY, S_PLUGGED, S_USB, S_USB_UNPLUG_OK, S_USB_CACHED_OK, S_USB_LOW_CHARGING, S_USB_LOW_NEED_PWR, S_UNFINISHED,
     S_MAINTAIN, S_INSTALLED, S_THIS_RELEASE, S_LAYOUT_TITLE, S_OS_KEEP_HYPEROS, S_OS_RESERVE_WINDOWS,
@@ -80,8 +78,6 @@ enum {
 
 static const char *const STR[S_COUNT][2] = {
     [S_HEADER] = { "小米平板 8 Pro · macOS 安装", "Xiaomi Pad 8 Pro · macOS Installer" },
-    [S_FOOTER] = { "© lenzhang · © yzddmr6 · " REPO_URL, "© lenzhang · © yzddmr6 · " REPO_URL },
-    [S_RED] = { "爸爸的魔法工坊（小红书号：947800577）", "爸爸的魔法工坊 · RED ID: 947800577" },
     [S_HERO] = { "在这台平板上安装 macOS", "Install macOS on this tablet" },
     [S_PROJECT_VERSION] = { "项目版本 %s", "Project version %s" },
     [S_START] = { "开始", "Start" },
@@ -461,58 +457,11 @@ static void hline(lv_obj_t *p, int w)
 }
 
 /* Draw whole runs in physical pixels, with four blank modules on every side. */
-enum { QR_SIDE = sizeof xhs_rows / sizeof *xhs_rows, QR_PX = 7, QR_SIZE = (QR_SIDE + 8) * QR_PX };
-
-static void draw_qr(lv_event_t *e)
-{
-    lv_area_t area;
-    lv_obj_get_coords(lv_event_get_target_obj(e), &area);
-    lv_draw_rect_dsc_t ink;
-    lv_draw_rect_dsc_init(&ink);
-    ink.bg_color = lv_color_black();
-    ink.bg_opa = LV_OPA_COVER;
-    for (int y = 0; y < QR_SIDE; y++) {
-        int top = area.y1 + (4 + y) * QR_PX;
-        for (int x = 0; x < QR_SIDE; x++) {
-            if (!(xhs_rows[y] & (1u << x)))
-                continue;
-            int start = x;
-            while (x + 1 < QR_SIDE && (xhs_rows[y] & (1u << (x + 1))))
-                x++;
-            lv_area_t run = { area.x1 + (4 + start) * QR_PX, top, area.x1 + (5 + x) * QR_PX - 1, top + QR_PX - 1 };
-            lv_draw_rect(lv_event_get_layer(e), &ink, &run);
-        }
-    }
-}
-
-static void frame(int follow)
+static void frame(void)
 {
     lv_obj_t *l = text(root, T(S_HEADER), F44, C_MUTED, 0);
     lv_obj_set_pos(l, M, 38);
     box(root, 0, 138, W, 2, C_BDR, -1, 0, 0);
-    l = text(root, T(S_FOOTER), follow ? F44 : F36, C_MUTED, 0);
-    lv_obj_align(l, LV_ALIGN_BOTTOM_LEFT, M, follow ? -48 : -46);
-    if (follow) {
-        lv_obj_t *row = stack(root, LV_FLEX_FLOW_ROW, 32);
-        lv_obj_align(row, LV_ALIGN_BOTTOM_RIGHT, -M, -48);
-        lv_image_set_src(lv_image_create(row), &xhs_avatar);
-        lv_obj_t *badge = box(row, 0, 0, 184, 84, 0xFF2442, -1, 0, 42);
-        lv_obj_center(text(badge, "小红书", F52, 0xFFFFFF, 0));
-        text(row, T(S_RED), F44, C_FG, 0);
-        lv_obj_t *qr = box(row, 0, 0, UNITS(QR_SIZE) + 1, UNITS(QR_SIZE) + 1, 0xFFFFFF, -1, 0, 0);
-        lv_obj_add_event_cb(qr, draw_qr, LV_EVENT_DRAW_MAIN, NULL);
-    } else {
-        lv_obj_t *row = stack(root, LV_FLEX_FLOW_ROW, 16);
-        lv_obj_align(row, LV_ALIGN_BOTTOM_RIGHT, -M, -32);
-        lv_obj_t *img = lv_image_create(row);
-        lv_image_set_src(img, &xhs_avatar);
-        lv_obj_set_size(img, 72, 72);
-        lv_image_set_scale(img, 128);
-        lv_image_set_inner_align(img, LV_IMAGE_ALIGN_CENTER);
-        lv_obj_t *badge = box(row, 0, 0, 148, 64, 0xFF2442, -1, 0, 32);
-        lv_obj_center(text(badge, "小红书", F36, 0xFFFFFF, 0));
-        text(row, T(S_RED), F36, C_FG, 0);
-    }
 }
 
 /* ---- state ---- */
@@ -2335,7 +2284,7 @@ static void draw(const cJSON *m, int entering)
     hold_fill = NULL;
     ta = proxy_ta = kb = focused_field = size_ta = NULL;
     username = password = repeat_password = NULL;
-    frame(!strcmp(s, "welcome") || !strcmp(s, "progress") || !strcmp(s, "done"));
+    frame();
     if (!strcmp(s, "welcome"))
         build_welcome(m);
     else if (!strcmp(s, "layouts"))
@@ -2481,6 +2430,6 @@ int ui_init(lv_display_t *disp, const char *font_path, int english)
     progress_timer = lv_timer_create(progress_tick, 1000, NULL);
     input_group = lv_group_create();
     lv_group_set_default(input_group);
-    frame(0);
+    frame();
     return 0;
 }

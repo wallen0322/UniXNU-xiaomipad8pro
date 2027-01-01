@@ -951,20 +951,20 @@ class Transactions(Case):
         # 2) Retail v1.0.0 4 GiB empty shared_data (only system piano-update / .Spotlight-V100):
         #    defaults to keep_shared=False -> deleted & merged into macos_data (first LBA & GUID invariant!).
         t_retail = self.tablet()
-        self.app(t_retail, 'install', 'android-macos', sizes={'shared': 4}).run()
+        self.app(t_retail, 'install', 'android-macos', sizes={'shared': 4}, release=Release(t_retail, version='1.0.0')).run()
         self.assertIn('shared_data', t_retail.parts)
         (t_retail.data('shared_data') / '.Spotlight-V100').mkdir(exist_ok=True)
         (t_retail.data('shared_data') / '.DS_Store').write_bytes(b'ds')
         macos_before = dict(t_retail.parts['macos_data'])
         shared_before = dict(t_retail.parts['shared_data'])
-        probe_retail = self.app(t_retail, 'update', release=Release(t_retail, **NEW))
+        probe_retail = self.app(t_retail, 'update', release=Release(t_retail, version='1.3.0'))
         probe_retail.connect()
         pol_retail = probe_retail.inspect_shared_policy('update')
         self.assertTrue(pol_retail['can_merge'])
         self.assertFalse(pol_retail['default_keep'])
         probe_retail.cleanup()
 
-        self.app(t_retail, 'update', release=Release(t_retail, **NEW)).run()
+        self.app(t_retail, 'update', release=Release(t_retail, version='1.3.0')).run()
         self.assertNotIn('shared_data', t_retail.parts)
         macos_after = t_retail.parts['macos_data']
         self.assertEqual((macos_after['number'], macos_after['first'], macos_after['guid']),
@@ -973,6 +973,12 @@ class Transactions(Case):
         # Verify one-boot v1.0 -> v1.2 Shared label bridge ran fatlabel on ESP and mirrored piano-update onto ESP!
         self.assertTrue(any(entry[0] == 'fatlabel' and entry[1][-1] == 'Shared' for entry in t_retail.log))
         self.assertIn('piano-update/state.json', t_retail.files())
+        # This project's own numbers begin at 0.0.1: its early versions are not taken for upstream's from before 1.2.0.
+        t_ours = self.tablet()
+        self.app(t_ours, 'install', 'android-macos', sizes={'shared': 4}, release=Release(t_ours, version='0.0.1')).run()
+        self.app(t_ours, 'update', release=Release(t_ours, version='0.0.2')).run()
+        self.assertNotIn('shared_data', t_ours.parts)
+        self.assertFalse(any(entry[0] == 'fatlabel' for entry in t_ours.log))
 
         # 3) 4 GiB shared_data WITH a user file (notes.txt):
         #    a) Smart default is keep_shared=True -> GPT & shared_data 100% untouched!

@@ -813,8 +813,8 @@ class Protocol(Case):
             server.latest_release = flaky_latest
             self.act(server, dict(action='check_update'))
             self.assertTrue(done.wait(5))
-            for _ in range(200):
-                if server.checking is None:
+            for _ in range(200):   # its answer comes after DONE
+                if (self.check(sent[-1]).get('update_check') or {}).get('state') == 'error':
                     break
                 time.sleep(0.01)
             err_welcome = self.check(sent[-1])

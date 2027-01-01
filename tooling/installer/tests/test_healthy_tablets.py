@@ -200,7 +200,7 @@ class Healthy(Case):
         t = self.tablet()
         self.app(t, 'install', 'android-macos', sizes={'shared': 4}).run()
         (t.data('shared_data') / 'notes.txt').write_text('mine')
-        for version, stops in (('1.3.2', False), ('1.1.0', True)):
+        for version, stops in (('1.3.2', False), ('1.1.0', True), ('0.0.1', False)):
             app = self.app(t, 'update', release=Release(t, version='1.4.0'), keep_shared=True)
             with mock.patch.object(tablet, 'parse_version', lambda text, real=tablet.parse_version, v=version: real(v)), \
                     mock.patch.object(app, 'shared', side_effect=RuntimeError('mount: wrong fs type')):

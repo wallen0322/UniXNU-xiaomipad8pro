@@ -7,14 +7,16 @@
 export PATH=/usr/sbin:/usr/bin:/bin LC_ALL=C
 # The session deadline in init counts from the last of these marks: the uptime when a command starts and
 # when it ends. installer-host records that a host drives this session. In the maintenance image the deadline
-# is piano-maint's, which counts from its keepalive file.
+# is piano-maint's, which counts from its keepalive file. A command with W for I only looks: it leaves no mark, so
+# the screen stays the user's (setup_server.py yield_to_host).
 mark() {
+    case "$token" in W*) return ;; esac
     { read -r up _ </proc/uptime && echo "${up%.*}" >/run/installer-active && : >/run/installer-host; } 2>/dev/null
     [ ! -d /run/piano-maint ] || touch /run/piano-maint/keepalive
 }
 while IFS=' ' read -r token command; do
     case "$token" in
-        I[0-9]*)
+        [IW][0-9]*)
             mark
             printf '\nBEGIN %s\n' "$token"
             /bin/sh -c "$command"

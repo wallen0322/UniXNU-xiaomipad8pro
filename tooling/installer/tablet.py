@@ -757,7 +757,7 @@ class TabletInstaller(Environment):
             with self.esp() as root:
                 found = {}
                 for key, rel in (('state', STATE), ('backup', BACKUP + '/backup.json'),
-                                 ('auto_update', environment.AUTO_UPDATE)):
+                                 ('auto_update', environment.AUTO_UPDATE), ('wifi', environment.WIFI)):
                     if (root / rel).is_file():
                         found[key] = fields(root / rel) or None
                 try:
@@ -840,6 +840,11 @@ class TabletInstaller(Environment):
             target.unlink(missing_ok=True)
             self.channel.run('sync')
             return record
+
+    def remember_wifi(self, wifi):
+        """Keep WIFI for the next update. macOS does not mount the ESP, and only root there can read it."""
+        with self.maintenance_esp() as root:
+            self.put_bytes(root, environment.WIFI, json.dumps(wifi).encode())
 
     def can_reboot_android(self):
         """Whether a plain restart, with reboot_to_android() before it, starts Android: the condition of the error screen's button
@@ -2056,7 +2061,8 @@ class TabletInstaller(Environment):
         had_nvram = self.table.has(NVRAM_NAME)
         new, merge_info = self._prepare_shared_transition()
         parsed_old = parse_version(old_ver_str)
-        self.shared_needed = parsed_old is None or parsed_old < (1, 2, 0, 0, 0)
+        # What came before v1.2.0 kept files on the shared volume. This project's own numbers start again at 0.0.1, behind upstream's v1.3.7.
+        self.shared_needed = parsed_old is None or (1, 0, 0, 0, 0) <= parsed_old < (1, 2, 0, 0, 0)
         self._legacy_esp_shared_bridge = merge_info is not None and self.shared_needed
         # A tablet from before the boot guard gets its partition, behind the last one; optional shared_data merge runs here too.
         if cmd := commands(self.table, new):

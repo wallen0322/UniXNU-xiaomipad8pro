@@ -44,6 +44,10 @@ HOST_CACHE_DONE = '/run/piano/host-cache-done'
 # 128 MiB, about a second: after this many seconds without a mark the computer's program has ended or the cable is out.
 HOST_ACTIVE = '/run/installer-active'
 HOST_IMPORT_SECONDS = 30
+# For a computer that watches over the cable (tooling/padctl/watch.go): what the screen shows, and the log as the ESP gets it. In memory only.
+LIVE = '/run/piano/live'
+ASKED = 'piano.update=1'   # the boot menu adds it to the start that macOS asked for with its one-shot request
+LIVE_SCREENS = ('welcome', 'progress', 'error', 'done', 'host_busy')   # of the others, which may hold a network's name, only the name
 REBOOT_SECONDS = 10
 MAX_ERROR_DETAIL = 420
 ERROR_STEPS = {step for steps in STEPS.values() for step in steps}
@@ -179,7 +183,7 @@ class Server(tablet.Events, Network):
         self.over.set()
         self.recorded = set()   # the status lines this transaction has written the log for
         self.count = ''
-        self.stopped_shown = False
+        self.stopped_shown = self.asked = False
         self.waiting = None   # the page of a run that died, whose log is sent once a network is there
         self.mark = mark or (lambda: subprocess.run([MARK]))
 
@@ -188,12 +192,27 @@ class Server(tablet.Events, Network):
     def send(self, message, remember=True):
         with self.lock:
             self.send_line(json.dumps(message, separators=(',', ':')))
+            self.show_live('screen.json', lambda: json.dumps(message if message['screen'] in LIVE_SCREENS else dict(screen=message['screen'])).encode())
+        if message['screen'] != 'progress':
+            self.show_live('install.log', lambda: self.log_file(False))
         self.problem = message if message['screen'] == 'error' else None
         if remember and message['screen'] not in ('progress', 'error'):
             if not self.history or self.history[-1]['screen'] != message['screen']:
                 self.history.append(message)
             else:
                 self.history[-1] = message
+
+    def show_live(self, name, data):
+        """DATA() as NAME in LIVE. Nothing depends on it, so nothing stops for it."""
+        shell = self.options.get('shell')
+        target = (shell.path(LIVE) if shell else Path(LIVE)) / name
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            staged = target.with_name(name + '.new')
+            staged.write_bytes(data())
+            staged.replace(target)
+        except Exception:
+            pass
 
     def current(self):
         return self.history[-1] if self.history else None
@@ -299,12 +318,33 @@ class Server(tablet.Events, Network):
                     return
                 if stopped:
                     self.show_stopped_run(*stopped)
+                elif self.macos_asked():
+                    self.mode, self.unattended = 'check-update', True
+                    self.check_for_update()
                 else:
                     self.send(self.welcome())
             except Exception as error:
                 if getattr(self.probe, 'slots_line', '') and self.probe.slots_line not in self.log.text():
                     self.report(self.probe.slots_line)
                 self.fail('check', error)
+
+    def macos_asked(self):
+        """Whether macOS restarted into the installer for an update: once, so that Back does not begin it again."""
+        if self.asked or self.stopped or 'update' not in self.probe.modes(self.esp):
+            return False
+        self.asked = True
+        return ASKED in self.probe.path('/proc/cmdline').read_text().split()
+
+    def go_on(self):
+        """Ask before a change of the tablet, or begin it: in macOS the user has asked for it."""
+        if not self.unattended:
+            self.send(self.confirm())
+            return
+        self.unattended = False
+        self.history.append(self.confirm())
+        self.network_change.clear()
+        self.worker = threading.Thread(target=self.run, daemon=True)
+        self.worker.start()
 
     # A run the tablet did not survive.
 
@@ -375,7 +415,7 @@ class Server(tablet.Events, Network):
                         self.report(log_line('note', 'auto-update-other-build', {}))
                 except Exception as error:
                     self.report(f'Auto-update manifest check skipped: {error}')
-        saved_wifi = auto.get('wifi')
+        saved_wifi = auto.get('wifi') or self.esp.get('wifi')
         target_mode = auto.get('mode') or 'update'
         if target_mode == 'welcome':
             if saved_wifi:
@@ -641,7 +681,9 @@ class Server(tablet.Events, Network):
             return
         try:
             if not self.over.is_set() and self.installer is not None:
-                self.installer.record(self.log_file(True))
+                text = self.log_file(True)
+                self.show_live('install.log', lambda: text)
+                self.installer.record(text)
         except Exception:
             pass
         finally:
@@ -708,6 +750,9 @@ class Server(tablet.Events, Network):
                 finally:
                     self.over.set()
             self.flush_log()
+            if self.last_wifi and self.mode != 'restore-android':
+                with contextlib.suppress(Exception), contextlib.redirect_stdout(self.log):   # the next update asks for the network then
+                    self.installer.remember_wifi(self.last_wifi)
         except InterruptedError as error:
             if not self.network_change.is_set():
                 self.fail(self.active_step(), error)
@@ -837,7 +882,7 @@ class Server(tablet.Events, Network):
             return
         self.checking = None   # any other action leaves the welcome screen, or asks anew
         if kind not in ('wifi_scan', 'wifi_connect'):
-            self.waiting = None
+            self.waiting, self.unattended = None, False
         if kind == 'default_system' and screen == 'welcome':
             boot = (self.current()['installed'] or {}).get('boot')
             target = action.get('value')
@@ -852,7 +897,7 @@ class Server(tablet.Events, Network):
         elif kind == 'check_update':
             self.mode = 'check-update'
             self.change = self.target_release = None
-            if self.online():
+            if self.online() or self.esp.get('wifi'):
                 self.check_for_update()
             else:
                 self.send(self.wifi(networks=self.scan()))

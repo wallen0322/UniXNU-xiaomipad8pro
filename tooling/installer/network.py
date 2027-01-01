@@ -238,6 +238,7 @@ class Network:
     checking = None   # the thread of the release check the welcome screen waits for
     target_release = None   # what that check found, once the user has asked for it
     last_wifi = None   # {ssid, psk, proxy} connected in this session, for one-shot handoff across update-installer reboot
+    unattended = False   # macOS restarted into the installer for an update: what there is goes onto the tablet without a question
 
     def download_bytes(self):
         if self.mode in ('check-update', 'update-installer'):
@@ -362,12 +363,21 @@ class Network:
     def find_release(self):
         """The release check, in a thread of its own: the buttons work while the network takes its time."""
         latest = failure = None
+        if not self.last_wifi and not self.online() and not self.reconnect_saved_wifi(self.esp.get('wifi')):
+            self.guarded(self.ask_for_network)
+            return
         try:
             latest = self.latest_release()
         except Exception as error:
             self.report(f'Release check failed: {error}')
             failure = ' '.join(str(error).split())[:300] or type(error).__name__
         self.guarded(self.checked, latest, failure)
+
+    def ask_for_network(self):
+        if self.checking is threading.current_thread():
+            self.checking = None
+            self.history = [self.welcome()]
+            self.send(self.wifi(networks=self.scan()))
 
     def checked(self, latest, failure):
         if self.checking is not threading.current_thread():   # the user has gone on
@@ -379,6 +389,12 @@ class Network:
         elif latest and parse_version(latest['version']) > (parse_version(own) or ()):
             self.history = [self.welcome()]
             self.mode, self.target_release = 'update-installer', latest
-            self.send(self.confirm())
+            self.go_on()
+        elif self.unattended and parse_version(own) > (parse_version((self.esp.get('version') or {}).get('version')) or ()):
+            # The installer is the new one already: an update that stopped between the two, or one over the cable.
+            self.history = [self.welcome()]
+            self.mode, self.change, self.layout = 'update', self.probe.new_macos(), self.probe.installed_layout()
+            self._refresh_shared_policy()
+            self.go_on()
         else:
             self.show_check('up_to_date', version=own)

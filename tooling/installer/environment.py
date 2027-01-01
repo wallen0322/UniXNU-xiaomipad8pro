@@ -24,6 +24,7 @@ from transfer import digest
 DIR = 'EFI/UniXNU/Installer'
 KEEP = (DIR + '/backup', DIR + '/work')   # beside the environments: the backup of the original system, a stopped installation's work
 AUTO_UPDATE = DIR + '/work/auto-update.json'
+WIFI = DIR + '/wifi.json'   # the network of the last run that went well, for the next update
 MENU = 'EFI/UniXNU/unixnu.toml'
 # The installer environment the boot menu entry starts, in a directory of its own (env_directory).
 ENV = ('Image', 'initramfs.img', 'piano.dtb', 'cmdline')

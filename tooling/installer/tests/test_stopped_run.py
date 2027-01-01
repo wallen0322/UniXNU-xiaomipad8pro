@@ -103,6 +103,9 @@ class StoppedRun(Protocol):
         net.write_text('#!/bin/sh\ncase "$1" in\nscan) echo \'{"ssid":"home net","signal":3,"secure":true}\';;\n'
                        'status) echo \'{"state":"DISCONNECTED","ssid":"","ip":""}\';;\nesac\n')
         net.chmod(0o755)
+        address = mock.patch.object(feedback, 'endpoint', lambda: 'https://reports.example')
+        address.start()
+        self.addCleanup(address.stop)
         server, sent = self.server(t, net)
         self.assertEqual(json.loads(sent[-1])['feedback'], 'offline')
         reports = []

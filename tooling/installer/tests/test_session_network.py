@@ -64,6 +64,9 @@ class Session(network.Network):
     def confirm(self):
         return dict(screen='confirm', mode=self.mode)
 
+    def go_on(self):
+        self.send(self.confirm())
+
     def report(self, text):
         self.log.append(text)
 

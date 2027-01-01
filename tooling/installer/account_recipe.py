@@ -21,10 +21,10 @@ DEFAULT_USER, DEFAULT_PASSWORD = 'piano', 'piano'
 
 
 def recipe(region, user=DEFAULT_USER, password=DEFAULT_PASSWORD):
-    """The recipe for REGION and the account, the default one unless given."""
+    """The recipe for REGION and the account, the default one unless given. Without auto_login macOS asks for the password at every start, as on a Mac."""
     language, locale, zone = REGIONS[region]
     return (f'[settings]\nuser = {json.dumps(user)}\npassword = {json.dumps(password, ensure_ascii=False)}\n'
-            'auto_login = true\nskip_setup = true\n'
+            'skip_setup = true\n'
             f'language = "{language}"\nlocale = "{locale}"\ntime_zone = "{zone}"\n')
 
 

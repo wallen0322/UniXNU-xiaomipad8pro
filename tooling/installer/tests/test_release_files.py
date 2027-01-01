@@ -239,6 +239,7 @@ class Account(Scratch):
         for password in ('piano', 'a"b\\c\'d', '密码 #1', '\t{}$('):
             settings = tomllib.loads(account_recipe.recipe('ja_JP', 'mika', password))['settings']
             self.assertEqual((settings['user'], settings['password']), ('mika', password))
+            self.assertFalse(settings.get('auto_login'))   # the first start asks for the password too
             self.assertEqual((settings['language'], settings['locale'], settings['time_zone']), account_recipe.REGIONS['ja_JP'])
 
     def test_the_recipe_is_private(self):

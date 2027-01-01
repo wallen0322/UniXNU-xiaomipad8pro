@@ -1,3 +1,5 @@
+# What is in a file is what is on the disk, on every computer: Git for Windows would give scripts that run on the tablet other line ends.
+* -text
 # A release's source archive knows its commit without .git (tooling/build/project_identity.py).
 tooling/build/project_identity.py export-subst
 # A unified diff prefixes unchanged C lines with a space before the original tabs.

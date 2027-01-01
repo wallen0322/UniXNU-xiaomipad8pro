@@ -11,9 +11,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,14 +126,27 @@ func pages(n int) int { return (n + page - 1) / page * page }
 
 func pad(b []byte, to int) []byte { return append(b, make([]byte, (to-len(b)%to)%to)...) }
 
+// xzProgram is where xz is. Git for Windows brings one along that is not on the search path.
+func xzProgram() string {
+	if runtime.GOOS == "windows" {
+		if git, err := exec.LookPath("git"); err == nil {
+			theirs := filepath.Join(filepath.Dir(filepath.Dir(git)), "mingw64", "bin", "xz.exe")
+			if _, err := os.Stat(theirs); err == nil {
+				return theirs
+			}
+		}
+	}
+	return "xz"
+}
+
 // xz runs the program of that name: Go has no library of its own for it.
 func xz(data []byte, flags ...string) ([]byte, error) {
-	run := exec.Command("xz", append([]string{"--format=xz"}, flags...)...)
+	run := exec.Command(xzProgram(), append([]string{"--format=xz"}, flags...)...)
 	var out, says bytes.Buffer
 	run.Stdin, run.Stdout, run.Stderr = bytes.NewReader(data), &out, &says
 	if err := run.Run(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
-			return nil, errors.New("缺 xz 程序：brew install xz")
+			return nil, errors.New("缺 xz 程序：Mac 上运行 brew install xz，Windows 上安装 Git for Windows")
 		}
 		return nil, fmt.Errorf("xz：%w：%s", err, strings.TrimSpace(says.String()))
 	}

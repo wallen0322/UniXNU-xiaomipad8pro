@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -157,7 +158,7 @@ func ours(i *image.Installer, repo string, parts *payload) error {
 		Files []string
 		Macos string
 	}
-	out, err := output(repo, nil, "python3", "-c", listing)
+	out, err := output(repo, nil, python(), "-c", listing)
 	if err == nil {
 		err = json.Unmarshal(out, &list)
 	}
@@ -173,18 +174,18 @@ func ours(i *image.Installer, repo string, parts *payload) error {
 	} else if len(changed) > 0 {
 		fmt.Println("注意：仓库里有没提交的改动，它们会进安装包，但包里记的是上一次提交")
 	}
+	runs, err := programsOf(repo)
+	if err != nil {
+		return err
+	}
 	i.Remove(strings.TrimSuffix(sources, "/"))
 	put := func(from, to string) error {
-		info, err := os.Stat(filepath.Join(repo, from))
-		if err != nil {
-			return err
-		}
 		data, err := os.ReadFile(filepath.Join(repo, from))
 		if err != nil {
 			return err
 		}
 		mode := uint32(0o644)
-		if info.Mode()&0o100 != 0 {
+		if runs[from] {
 			mode = 0o755
 		}
 		switch from {
@@ -217,6 +218,29 @@ func ours(i *image.Installer, repo string, parts *payload) error {
 		return err
 	}
 	return record(i, parts, list.Macos)
+}
+
+// programsOf is which files of the repository at REPO are programs. Git knows it, also on Windows, where files have no such mark.
+func programsOf(repo string) (map[string]bool, error) {
+	out, err := output(repo, nil, "git", "ls-files", "-s", "-z")
+	if err != nil {
+		return nil, err
+	}
+	runs := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\x00") {
+		if about, name, ok := strings.Cut(line, "\t"); ok && strings.HasPrefix(about, "100755 ") {
+			runs[name] = true
+		}
+	}
+	return runs, nil
+}
+
+// python is Python's name: on Windows python3 is only a link to the shop.
+func python() string {
+	if runtime.GOOS == "windows" {
+		return "python"
+	}
+	return "python3"
 }
 
 // screens puts the program of screen/ in the place of the released one.

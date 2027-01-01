@@ -1724,7 +1724,7 @@ static void wr16(uint8_t *at, uint32_t v)
 
 // An HE access point of 5 GHz: HT, WMM, VHT and the two HE extension elements — capability with the width set whole (160
 // named, the set then 8 bytes) and a six-byte operation. `width`/`seg` are the VHT operation's (2 at 50 = a 160 MHz claim).
-static std::vector<uint8_t> heApElements(uint8_t width = 1, uint8_t seg = 42, uint8_t htSecondary = 0x04, uint8_t seg2 = 0)
+static std::vector<uint8_t> heApElements(uint8_t width = 1, uint8_t seg = 42, uint8_t htSecondary = 0x04, uint8_t seg2 = 0, bool vht = true)
 {
   std::vector<uint8_t> e;
   auto ie = [&](uint8_t id, std::initializer_list<uint8_t> body) {
@@ -1740,9 +1740,11 @@ static std::vector<uint8_t> heApElements(uint8_t width = 1, uint8_t seg = 42, ui
   };
   ie(kDot11ElementHtOperation, {40, htSecondary});
   ie(kDot11ElementVendor, {0x00, 0x50, 0xf2, 0x02, 0x00, 0x01, 0x00});
-  // the VHT capability: some bits, MCS 0-9 on two streams both ways, the highest rate 2 each way (the rate set is asserted)
-  ie(kDot11ElementVhtCap, {0x32, 0, 0, 0, 0xfa, 0xff, 0x02, 0, 0xf4, 0xff, 0x02, 0});
-  ie(kDot11ElementVhtOperation, {width, seg, seg2});
+  if (vht) {
+    // the VHT capability: some bits, MCS 0-9 on two streams both ways, the highest rate 2 each way (the rate set is asserted)
+    ie(kDot11ElementVhtCap, {0x32, 0, 0, 0, 0xfa, 0xff, 0x02, 0, 0xf4, 0xff, 0x02, 0});
+    ie(kDot11ElementVhtOperation, {width, seg, seg2});
+  }
   uint8_t cap[25] = {};   // MAC 6 + PHY 11 + the 8-byte set (160 named)
   cap[0] = 0x06;
   cap[6] = uint8_t(kDot11HeWidth40In2G | kDot11HeWidth4080In5G | kDot11HeWidth160In5G);
@@ -1808,6 +1810,22 @@ static void testWifi6HeKeepsVht()
     for (uint32_t i = 0; i + 2 < m.assocFrame.size(); ++i)
       heElement = heElement || (m.assocFrame[i] == kDot11ElementExtension && m.assocFrame[i + 2] == kDot11ExtIdHeCap);
     CHECK(heElement);
+  }
+  {   // an access point with HE and no VHT element: nothing of VHT is claimed for it
+    Model m;
+    m.networks();
+    addToList(m.list, beacon(kAp5, kName, sizeof kName, true, true, kDot11CapEss | kDot11CapPrivacy, {}, heApElements(0, 0, 0, 0, false)),
+              5200, -50);
+    m.heCaps = &own;
+    m.regSnap = true;
+    StaOptions o = fastOptions();
+    o.phy = kPhyVht;
+    o.flags |= kStaFlagHe;
+    m.begin(o);
+    CHECK(m.run() == kStaDone && m.sta.error == kStaErrNone);
+    CHECK((m.startInfo & kWmiChanInfoAllowHe) == kWmiChanInfoAllowHe && (m.peerAssocFlags & kWmiPeerFlagHe));
+    CHECK(!(m.startInfo & kWmiChanInfoAllowVht) && !(m.peerAssocFlags & kWmiPeerFlagVht));
+    CHECK(!m.peerAssocVhtCaps && !m.vhtRateSet[0] && !m.vhtRateSet[2]);
   }
   {   // the switch off: exactly today's VHT join — no HE anywhere, VHT as before
     Model m = heModel();

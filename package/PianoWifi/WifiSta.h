@@ -931,7 +931,8 @@ inline bool postPeerAssoc(Sta &s)
     a.htRateCount = s.phy.htRateCount;
     // P1 review: the VHT rate set rides an HE choice on 5 GHz as well — the words above were already computed from the
     // network's VHT element for every HE-capable network of the band; only the flag kept them out of the command.
-    a.vht = s.choice.band5 && (s.phy.kind == kPhyVht || s.phy.kind == kPhyHe);
+    // A network with HE and no VHT element has none to claim: phyChoose's flag says which it is.
+    a.vht = (s.phy.peerFlags & kWmiPeerFlagVht) != 0;
     a.vhtRxMaxRate = s.phy.vhtRxMaxRate;
     a.vhtRxMcs = s.phy.vhtRxMcs;
     a.vhtTxMaxRate = s.phy.vhtTxMaxRate;
@@ -985,7 +986,7 @@ inline bool postVdevStart(Sta &s)
   v.allowHt = s.phy.kind != kPhyLegacy;
   // P1 review: the started channel's VHT allowance rides an HE choice on 5 GHz too (the reference's reg.c allows HT, VHT
   // and HE on every channel of the list; an HE 5 GHz join without allow_vht caps the PHY under the association's rates).
-  v.allowVht = s.choice.band5 && (s.phy.kind == kPhyVht || s.phy.kind == kPhyHe);
+  v.allowVht = (s.phy.peerFlags & kWmiPeerFlagVht) != 0;
   v.allowHe = s.phy.he;
   v.ht40Above = s.phy.ht40Above;
   v.beaconIntervalTu = s.choice.net.beaconInterval ? s.choice.net.beaconInterval : 100;

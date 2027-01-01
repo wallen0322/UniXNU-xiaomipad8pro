@@ -4,6 +4,7 @@
 
 | 命令 | 作用 | 写平板吗 |
 | --- | --- | --- |
+| `padctl build` | 把自己的界面、驱动和程序做成安装包 | 不写 |
 | `padctl status` | 看平板现在的状态、能不能安装 | 不写 |
 | `padctl install` | 启动安装器，备份，传安装文件 | 写空着的 `boot_b` 和启动槽位 |
 | `padctl push` | 安装器已经在运行时，重新备份和传文件 | 不写分区 |
@@ -12,10 +13,22 @@
 | `padctl key new` | 生成你的更新签名密钥，已有时拒绝覆盖 | 不写 |
 | `padctl package sign` / `verify` / `export` / `release` | 签名、校验、导出更新包 | 不写 |
 
+## 安装包里有什么
+
+`padctl build` 从上游发布的安装器出发（`padctl.toml` 的 `[build] released`），换上这个仓库的内容，做成 `private/bundle/`：
+
+- 平板上的界面换成 [screen/](screen)，用 Go 写，直接画在屏幕上。
+- 安装程序的源文件全部换成仓库里的。它们仍是 Python：分区、备份、组装系统这些写盘的步骤在真机上用过，没有重写。
+- 驱动和程序用 [payload/build](payload/build) 从这个仓库编译的，安装器只认这一份的校验值。
+- 安装器的内核、系统程序和字体不变。
+- 反馈按钮不再把日志发给上游，更新只看你自己的仓库。
+
+刷进平板的镜像和传过去的是同一个，安装完常驻在平板里的也是它。需要 `go`、`xz` 和 `python3`。
+
 ## 安装的过程
 
 1. 安卓要在 A 槽，并且 B 槽的固件能在它之后启动。安卓在 B 槽时，先运行一次 `padctl status` 记下版本，再在平板的系统更新里装一次更新；没有更新时，重装当前版本的完整包。
-2. `padctl install` 核对安装文件，在官方安装器里补上本仓库改过的文件，再让平板重启进 fastbootd。
+2. `padctl install` 核对 `private/bundle/`，再让平板重启进 fastbootd。
 3. 输入“安装”后，安装器写进 `boot_b` 并从那里启动。安卓所在的 A 槽不写。
 4. 安装器一启动就把启动槽位改回 A（`tooling/installer/boot_slot.py home`），之后重启会回到安卓。它没启动起来时，引导程序试几次后退回 A 槽。
 5. 分区表和 A 槽的启动镜像备份到 `private/backup/`，再传安装文件。清空数据要在平板屏幕上确认。
@@ -28,9 +41,8 @@
 
 ## 还没有做
 
-- 平板上的新安装界面。
-- 平板上的更新程序改从你的仓库下载，以及更新后退回上一版。
-- 安装过程还没有在真机上跑过。启动槽位的改动在虚拟机里用安装器自己的内核测过。
+- 你的仓库里还没有发布，所以平板上“检查新版本”现在什么都找不到。更新后退回上一版也还没有。
+- 安装过程还没有在真机上跑过。做好的安装包在虚拟机里用它自己的内核启动过：改回启动槽位、认出自己、用触摸走到联网这一步。
 
 ## 维护
 
@@ -38,4 +50,5 @@
 - 更新包的格式见 [MANIFEST.md](../pipeline/MANIFEST.md)，和平板上的更新程序相同。测试会把两边的判断逐项对照，少数更严格的地方在测试里标明。签名时间记在 `signed` 里，比手里旧的包会被拒绝。
 - 在线更新：把 `padctl package release` 导出的文件传到 GitHub Release，在 `padctl.toml` 的 `[release]` 填仓库名。
 - 编译：在这个目录运行 `go build -o padctl .`。依赖已放在 `vendor/`，不用联网。
-- 测试：`bash tooling/padctl/tests/test-padctl.sh`。
+- 测试：`bash tooling/padctl/tests/test-padctl.sh`。设 `PIANO_UI_FONT` 为 NotoSansCJKsc-Regular.otf 的路径，界面的测试才会跑。
+- 看界面：`go run ./screen --headless --font 字体`，从标准输入读安装器的消息，`{"shot":"x.png"}` 存成图片。

@@ -136,18 +136,31 @@ func (t *Tablet) Property(name string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// EnterFastbootd restarts Android into fastbootd and waits until the same tablet answers there.
+// EnterFastbootd restarts Android, or the bootloader's own fastboot, into fastbootd and waits until the same tablet answers there.
 func (t *Tablet) EnterFastbootd() error {
-	if out, err := run(patience, t.programs.ADB, "-s", t.serial, "reboot", "fastboot"); err != nil {
+	program := t.programs.ADB
+	if t.Mode == Bootloader {
+		program = t.programs.Fastboot
+	}
+	if out, err := run(patience, program, "-s", t.serial, "reboot", "fastboot"); err != nil {
 		return failed("重启进 fastbootd", out, err)
 	}
+	now, err := t.programs.WaitFastbootd(t.serial)
+	if err != nil {
+		return err
+	}
+	*t = *now
+	return nil
+}
+
+// WaitFastbootd waits until the tablet, the one with SERIAL if that is known, answers in fastbootd.
+func (p Programs) WaitFastbootd(serial string) (*Tablet, error) {
 	for end := time.Now().Add(startTime); time.Now().Before(end); time.Sleep(time.Second) {
-		if now, err := t.programs.Find(t.serial); err == nil && now.Mode == Fastbootd {
-			t.Mode = Fastbootd
-			return nil
+		if t, err := p.Find(serial); err == nil && t.Mode == Fastbootd {
+			return t, nil
 		}
 	}
-	return fmt.Errorf("平板 %v 内没进 fastbootd：看一下屏幕，重新插线再试", startTime)
+	return nil, fmt.Errorf("平板 %v 内没进 fastbootd：看一下屏幕，重新插线再试", startTime)
 }
 
 // Flash writes the image at PATH to PARTITION.

@@ -80,7 +80,28 @@ cmp "$W/mac/install/cache/kernel.tar.zst" "$W/run/piano/cache/kernel.tar.zst"
 (cd "$W"/mac/backup/2* && shasum -a 256 -c SHA256SUMS >/dev/null && [ "$(wc -l < SHA256SUMS)" -eq 5 ])
 cmp "$W"/mac/backup/2*/vendor_boot_a.img "$W/dev/disk/by-partlabel/vendor_boot_a"
 
-refuses '看不到安卓的版本' install --yes
+# macOS alone: no adb. From the installer that stays on the tablet into fastbootd, and the installer again from there, by the record.
+[ -f ../installer/fastbootd.py ]
+echo a > "$W/vars/current-slot"; touch "$W/off"
+refuses '没找到平板' status
+refuses '打开安装器' fastboot
+: > "$W/log"
+pad fastboot --port "$(cat "$W/port")" | grep -qF '已经在 fastbootd 里'
+grep -q '^installer' "$W/log"
+pad status | grep -qF '可以安装'
+echo 'Xiaomi/piano/piano:16/X/OS4.0.7.0.XPYCNXM:user/release-keys' > "$W/vars/system-fingerprint"
+refuses '和记录的' install --yes
+rm "$W/vars/system-fingerprint"
+mv "$W/mac/backup/slots.json" "$W/slots.json"
+refuses '版本记录' install --yes
+mv "$W/slots.json" "$W/mac/backup/slots.json"
+rm "$W/flashed"
+pad install --yes --port "$(cat "$W/port")" > "$W/said" 2>&1 || { cat "$W/said"; echo 'FAIL: install from fastbootd'; exit 1; }
+cmp "$W/mac/install/installer.img" "$W/flashed"
+pad back >/dev/null
+[ -e "$W/android" ]
+pad fastboot | grep -qF '已经在 fastbootd 里'   # from Android
+echo b > "$W/vars/current-slot"   # where an installer that never ran leaves it
 pad back | grep -qF '已切回 a 槽'
 [ -e "$W/android" ]
 rm "$W/android"; echo b > "$W/vars/current-slot"; echo yes > "$W/vars/slot-successful:b"

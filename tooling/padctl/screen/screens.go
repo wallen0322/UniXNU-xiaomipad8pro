@@ -190,7 +190,8 @@ func (u *ui) welcome() {
 		}
 	}
 	left := u.plain("off", rightX+rightW+24, bottom-72, true, u.t("关机", "Power off"), u.do("poweroff"))
-	u.plain("restart", left, bottom-72, true, u.t("重启", "Restart"), u.do("reboot"))
+	left = u.plain("restart", left, bottom-72, true, u.t("重启", "Restart"), u.do("reboot"))
+	u.plain("fastbootd", left, bottom-72, true, "fastboot", u.do("reboot_fastbootd"))
 	at := bottom - 72 - 12 - len(cards)*(tall+gap) + gap
 	for _, draw := range cards {
 		draw(rect{rightX, at, rightW, tall})
@@ -319,6 +320,7 @@ func (u *ui) failure() {
 		y -= 14
 	}
 	button("off", u.t("关机", "Power off"), "", u.do("poweroff"))
+	button("fastbootd", u.t("进 fastboot", "Restart into fastboot"), u.t("要连着电脑", "For a computer"), u.do("reboot_fastbootd"))
 	if u.msg.yes("can_reboot_android") {
 		button("android", u.t("重启到 HyperOS", "Restart into HyperOS"), "", u.do("reboot_android"))
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"padctl/internal/config"
+	"padctl/internal/link"
 	"padctl/internal/pack"
 	"padctl/internal/tablet"
 )
@@ -25,7 +26,8 @@ const usage = `padctl：你自己的平板 macOS 安装和更新工具
   padctl status                       看平板现在是什么状态（只读）
   padctl install                      启动安装器，备份原系统的启动部分，传安装文件
   padctl push                         安装器已经在运行时，重新备份和传文件
-  padctl back                         从 fastboot 回安卓
+  padctl fastboot                     让平板进 fastbootd，只装了 macOS 也可以
+  padctl back                         离开 fastboot，正常启动
 
 更新
   padctl update check                 看你的仓库有没有新版本
@@ -117,11 +119,11 @@ func run(args []string) error {
 			return err
 		}
 		return build(c)
-	case "status", "install", "push", "back":
+	case "status", "install", "push", "fastboot", "back":
 		if err := wants(0, 0); err != nil {
 			return err
 		}
-		return map[string]func(*config.Config, options) error{"status": status, "install": install, "push": push, "back": back}[command](c, o)
+		return map[string]func(*config.Config, options) error{"status": status, "install": install, "push": push, "fastboot": enter, "back": back}[command](c, o)
 	case "update check", "update get":
 		if err := wants(0, 0); err != nil {
 			return err
@@ -172,9 +174,18 @@ func run(args []string) error {
 func status(c *config.Config, o options) error {
 	t, err := programs.Find(o.serial)
 	if err != nil {
+		if len(link.Ports()) == 1 {
+			fmt.Println("平板在：安装器\n传文件：padctl push。进 fastbootd：padctl fastboot")
+			return nil
+		}
 		return err
 	}
 	fmt.Println("平板在：" + t.Mode.String())
+	if t.Mode == tablet.Fastbootd {
+		if err := recorded(c, t); err != nil {
+			return err
+		}
+	}
 	if t.Mode != tablet.Android {
 		if err := inspect(t, c); err != nil {
 			return err

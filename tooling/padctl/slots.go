@@ -74,6 +74,33 @@ func firmware(c *config.Config, t *tablet.Tablet) (slot, system, other string, e
 	return slot, system, other, err
 }
 
+// recorded checks the slots of a tablet that is in fastbootd already, where no Android can be asked, by what was seen in them before. With
+// macOS alone nothing changes them any more.
+func recorded(c *config.Config, t *tablet.Tablet) error {
+	path, all := filepath.Join(c.Install.Backup, "slots.json"), seen{}
+	raw, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(raw, &all)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s 读不了：%w", path, err)
+	}
+	mine := all[t.Key()]
+	system, other := mine[c.Tablet.Slot], mine[opposite(c.Tablet.Slot)]
+	if system == "" || !goes(other, system) {
+		return errors.New("平板在 fastbootd 里，这台 Mac 又没有它两个槽位的版本记录，不能写：有安卓就先运行 padctl back 回安卓，再运行 padctl install")
+	}
+	print, err := t.Get("system-fingerprint")
+	if err != nil {
+		return err
+	}
+	if print != "" && !strings.Contains(print, system) {
+		return fmt.Errorf("平板上的系统（%s）和记录的 %s 不同：先运行 padctl back 回安卓，再运行 padctl status", print, system)
+	}
+	fmt.Printf("槽位按记录：%s 槽 %s，%s 槽 %s\n", c.Tablet.Slot, system, opposite(c.Tablet.Slot), other)
+	return nil
+}
+
 func opposite(slot string) string { return map[string]string{"a": "b", "b": "a"}[slot] }
 
 // checkSlots wants Android in the slot for it, and firmware that may run after it in the other one.

@@ -55,7 +55,9 @@ func install(c *config.Config, o options) error {
 			return err
 		}
 	case tablet.Fastbootd:
-		return errors.New("平板在 fastbootd 里，看不到安卓的版本：先运行 padctl back 回安卓，再运行 padctl install")
+		if err := recorded(c, t); err != nil {
+			return err
+		}
 	}
 	if err := inspect(t, c); err != nil {
 		return err
@@ -66,14 +68,14 @@ func install(c *config.Config, o options) error {
 		if err := fits(t, partition, installer.Size); err != nil {
 			return err
 		}
-		fmt.Printf("\n接下来：把安装器写进空着的 %s 并从那里启动。安卓所在的 %s 槽不写。\n", partition, c.Tablet.Slot)
+		fmt.Printf("\n接下来：把安装器写进空着的 %s 并从那里启动。%s 槽不写。\n", partition, c.Tablet.Slot)
 	} else {
 		fmt.Println("\n接下来：从内存启动安装器，不写平板。")
 	}
 	fmt.Println("清空数据要在平板屏幕上再确认一次。")
 	if err := confirm(o.yes, "安装"); err != nil {
 		if writes {
-			fmt.Println("平板重启回安卓")
+			fmt.Println("平板正在重启")
 			err = errors.Join(err, t.Restart())
 		}
 		return err
@@ -230,6 +232,43 @@ func keep(l *link.Link, from, folder, name string, list *strings.Builder) error 
 	sum, err := l.Pull(from, filepath.Join(folder, name))
 	fmt.Fprintf(list, "%s  %s\n", sum, name)
 	return err
+}
+
+// enter brings the tablet into fastbootd, from Android or from the installer that runs on it, with macOS alone the one that stays there.
+func enter(c *config.Config, o options) error {
+	t, err := programs.Find(o.serial)
+	if err == nil {
+		switch t.Mode {
+		case tablet.Fastbootd:
+			fmt.Println("平板已经在 fastbootd 里")
+			return nil
+		case tablet.Menu:
+			return errors.New("平板在启动菜单里：在屏幕上选“工具”，打开安装器，再运行一次")
+		}
+		fmt.Println("正在重启进 fastbootd")
+		err = t.EnterFastbootd()
+	} else if ports := link.Ports(); o.port != "" || len(ports) == 1 {
+		if o.port == "" {
+			o.port = ports[0]
+		}
+		var l *link.Link
+		if l, err = link.Open(o.port); err != nil {
+			return err
+		}
+		defer l.Close()
+		if _, err = l.Run("python3 /opt/piano/src/tooling/installer/fastbootd.py", nil, time.Minute); err != nil {
+			return err
+		}
+		fmt.Println("正在重启进 fastbootd")
+		_, err = programs.WaitFastbootd(o.serial)
+	} else {
+		return fmt.Errorf("%w\n平板里只有 macOS：重启，在启动菜单里选“工具”，打开安装器，再运行一次", err)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Println("已经在 fastbootd 里。装或修复：padctl install。离开：padctl back")
+	return nil
 }
 
 // back makes the tablet start Android again.

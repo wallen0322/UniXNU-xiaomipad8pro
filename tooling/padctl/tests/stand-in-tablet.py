@@ -19,7 +19,7 @@ ADB = '''#!/bin/sh
 cd '@' || exit 9
 echo "adb $*" >>log
 case "$*" in
-  devices) echo 'List of devices attached'; [ ! -f android ] || printf 'AAA\\tdevice\\n' ;;
+  devices) echo 'List of devices attached'; [ ! -f android ] || [ -f off ] || printf 'AAA\\tdevice\\n' ;;
   *'reboot fastboot') rm android ;;
   *'getprop ro.product.device') echo piano ;;
   *'getprop ro.boot.flash.locked') echo 0 ;;
@@ -33,13 +33,16 @@ cd '@' || exit 9
 echo "fastboot $*" >>log
 for v; do :; done
 case "$*" in
-  devices) [ -f android ] || printf 'AAA\\tfastboot\\n' ;;
+  devices) [ -f android ] || [ -f off ] || printf 'AAA\\tfastboot\\n' ;;
   *' getvar '*) [ -f "vars/$v" ] && echo "$v: $(cat "vars/$v")" >&2 || { echo "getvar:$v FAILED (remote: 'Unknown variable')" >&2; exit 1; } ;;
   *' set_active '*) echo "$v" >vars/current-slot ;;
   *' flash '*) cp "$v" flashed ;;
   *' reboot') [ "$(cat vars/current-slot)" != a ] || : >android ;;
 esac
 '''
+
+# In the place of the installer's fastbootd.py, which restarts the tablet it runs on. FOLDER/off is a tablet that neither adb nor fastboot sees.
+ASK = '#!/bin/sh\necho "installer $*" >>"@/log"\nrm -f "@/off" "@/android"\necho fastbootd\n'
 
 
 def installer():
@@ -60,7 +63,7 @@ def main():
     for folder in ('bin', 'vars', 'run', 'sys/block/sda', 'sys/block/sde', 'dev/disk/by-partlabel', 'mac/install/cache'):
         (W / folder).mkdir(parents=True)
     sgdisk = '#!/bin/sh\necho "table of $2" >"${1#--backup=}"\n'
-    for name, text in (('adb', ADB), ('fastboot', FASTBOOT), ('sgdisk', sgdisk)):
+    for name, text in (('adb', ADB), ('fastboot', FASTBOOT), ('sgdisk', sgdisk), ('ask-fastbootd', ASK)):
         (W / 'bin' / name).write_text(text.replace('@', str(W)))
         (W / 'bin' / name).chmod(0o755)
     image, kernel = installer(), W / 'mac/install/cache/kernel.tar.zst'
@@ -88,6 +91,7 @@ def main():
             if line.startswith(b'I') and b' ' in line:
                 line = re.sub(rb'(?<![\w.])/(run|sys/block|dev/disk)/', os.fsencode(W) + rb'/\1/', line)
                 line = line.replace(b"'/run'", b"'" + os.fsencode(W / 'run') + b"'")
+            line = line.replace(b'python3 /opt/piano/src/tooling/installer/fastbootd.py', os.fsencode(W / 'bin/ask-fastbootd'))
             server.stdin.write(line + b'\n')
         server.stdin.flush()
 

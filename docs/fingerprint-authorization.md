@@ -32,7 +32,7 @@ sudo -k
 sudo -v
 ```
 
-部署工具只在 Apple 的 [sudo 配置](https://github.com/apple-oss-distributions/sudo/blob/main/pam.d/sudo)包含本地入口、且原配置可识别时管理 `/private/etc/pam.d/sudo_local` 中的项目条目。重复最后两行，分别验证密码、已录入指纹与未录入手指。选密码、识别失败或服务离线时，已加载的 PAM 模块交还原认证流程。
+部署工具只在 Apple 的 [sudo 配置](https://github.com/apple-oss-distributions/sudo/blob/main/pam.d/sudo)包含本地入口、且原配置可识别时管理 `/private/etc/pam.d/sudo_local` 中的项目条目。重复最后两行，分别验证密码、已录入指纹与未录入手指。选密码、按 Ctrl-C、识别失败或服务离线时，已加载的 PAM 模块交还原认证流程。
 
 ### 系统设置和安装器
 

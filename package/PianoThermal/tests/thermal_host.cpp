@@ -16,6 +16,7 @@
 #include "Cluster.h"
 #include "Governor.h"
 #include "Perf.h"
+#include "SustainedLoad.h"
 #include "Policy.h"
 #include "Scmi.h"
 #include "Tsens.h"
@@ -3507,7 +3508,7 @@ struct CapPoll {
   testBalanceGate();
 }
 
-// The sustained limit (Perf.h SustainedLoad): ten seconds of full load, gaps of up to two seconds belong to it.
+// The sustained limit (SustainedLoad.h): ten seconds of full load, gaps of up to two seconds belong to it.
 static void testSustainedLoad()
 {
   constexpr uint64_t s = 1000000000ull;

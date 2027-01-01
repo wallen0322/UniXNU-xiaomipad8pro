@@ -109,6 +109,7 @@
 #include "../PianoPower/CpuIcc.h"
 #include "../PianoA830/adreno830/platform/sm8750/Sm8750BandwidthVotes.h"
 #include "Perf.h"
+#include "SustainedLoad.h"
 #include "GpuActiveFloor.h"
 #include "../include/PianoGpuLoad.h"
 #include "CpuKnobs.h"
@@ -4311,7 +4312,7 @@ void PianoThermal::cpuTick(const Monitor &m, bool slow, bool loadTick, bool sens
   if (battHeat >= perf::BatteryHeat::hot)
     g.setRuntimeCaps(false, 0, perf::fullCapKhz(g.perfKhz(), capKhz(perf::batteryCapMhz(d, battHeat, guardP, gArgs.guardE,
                                                                                         gArgs.bat[1], gArgs.bat[0]))));
-  // The sustained limit (Perf.h SustainedLoad) yields to a maximum request and to the test pin.
+  // The sustained limit (SustainedLoad.h) yields to a maximum request and to the test pin.
   if (sustained && !perfMax && !sweepMhz) g.clampPerfKhz(perf::kSustainKhz[d]);
   // Maximum requests obey every skin rung, including the approach rungs where a normal burst can briefly lift the cap.
   if (perfMax && envOn) g.clampPerfKhz(envCaps_[d].khz());

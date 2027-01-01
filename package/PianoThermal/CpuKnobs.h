@@ -22,7 +22,7 @@ constexpr Spec kCpuKnobs[cpuKnobCount] = {
   // The clock that a core with many short runs asks for (Schedutil.h interactiveFloor). On battery the stock tablet's light load is the
   // measure: it idles at 537.6 / 844.8 MHz; 960 is the level between, the Prime cluster then stays at its lowest.
   {"light_mhz",    384, 1689,                                 {{1689, 1689, 1689, 960, 960, 960}}},
-  // Seconds of full load before Perf.h's kSustainKhz holds; 0: never. Stock has those caps at all times. Here only on battery in
+  // Seconds of full load before SustainedLoad.h's kSustainKhz holds; 0: never. Stock has those caps at all times. Here only on battery in
   // Automatic: on a charger and in High Power the speed counts, and Low Power is under them already.
   {"sustain_s",    0, 600,                                    {{0, 0, 0, 10, 0, 0}}},
   {"perf_max",     0, PerfMaxLease::kMaxSeconds,               {{0, 0, 0, 0, 0, 0}}},

@@ -4,6 +4,7 @@
 # installer environment on the ESP) and boot/menu/config.py (installer_directory, set_installer).
 # Changed: a base of the installer of its own. The menu entry is the one the picker's Tools page starts (maint-linux) and carries the kernel
 # command line, since this board's UniXNU has no args_file. The files it started before are the updater's maintenance system: they stay.
+# The environment that was started from boot_b (tooling/padctl) is taken from there.
 """The installation environment the boot menu starts, on the ESP: this release's, fetched before an assembly, or a newer one in its
 place ("update-installer"). environment.Environment is a base of the installer on the tablet (tablet.TabletInstaller), which has the
 disk (esp, put, put_bytes, path, channel, fb), the battery check, the events and the transfers (assembly: transfer.py's names)."""
@@ -26,6 +27,7 @@ AUTO_UPDATE = DIR + '/work/auto-update.json'
 MENU = 'EFI/UniXNU/unixnu.toml'
 # The installer environment the boot menu entry starts, in a directory of its own (env_directory).
 ENV = ('Image', 'initramfs.img', 'piano.dtb', 'cmdline')
+STARTED_FROM = '/dev/disk/by-partlabel/boot_b'   # where tooling/padctl puts installer.img
 INSTALLER = 'maint-linux'   # firmware/bootmenu/piano_tools_logic.c piano_tools_classify_entry_id()
 ENTRY = dict(path='Image', initrd='initramfs.img', dtb='piano.dtb')
 
@@ -116,9 +118,13 @@ class Environment:
         nothing after 13 GiB of downloads needs the network, and not when the ESP holds it."""
         self.events.status('environment')
         own, directory = self.own_env()
+        staged = self.work / 'installer-env'
+        holds = lambda command: self.channel.run(f'if piano-self-image {command}; then echo present; fi') == 'present'  # noqa: E731
         with self.esp(write=True, table=table) as root:
-            if self.channel.run(f'if piano-self-image {shlex.quote(str(root / directory))}; then echo present; fi') == 'present':
+            if holds(shlex.quote(str(root / directory))):
                 self.start_env(root, directory)
+            elif holds(f'{shlex.quote(str(staged))} --from {STARTED_FROM}'):
+                self.start_env(root, directory, staged)
             elif published := self.published_env(root, own):
                 self.start_env(root, published)
             else:

@@ -167,6 +167,7 @@ class Tablet(environment.Environment):
         self.commands.append(command)
         words = shlex.split(command.removeprefix('if ').removesuffix('; then echo present; fi'))
         if words[0] == 'piano-self-image':
+            words = [self.path(w) if w == environment.STARTED_FROM else w for w in words]
             done = subprocess.run([sys.executable, '-c', SELF_IMAGE, self.path('/etc/piano-installer.json'), self.path('/proc/cmdline'),
                                    INSTALLER / 'piano-self-image', *words[1:]], capture_output=True, text=True)
             if command.startswith('if '):
@@ -250,6 +251,25 @@ class OnTheEsp(unittest.TestCase):
         again = self.open(folder)
         again.fetch_env(None)
         self.assertEqual((again.environment, self.server.asked), (tablet.environment, []))
+
+    def test_the_environment_started_from_boot_b_is_put_on_the_esp_without_the_network(self):
+        """The one that runs, whatever installer.img its release has: another would undo what this build changes."""
+        self.server.files['/old/installer.img'] = Release(OLD.version, b'published').image
+        folder = self.tablet(directory=None)
+        boot_b = folder / 'root' / environment.STARTED_FROM.lstrip('/')
+        boot_b.parent.mkdir(parents=True)
+        boot_b.write_bytes(OLD.image)
+        tablet = self.open(folder)
+        tablet.fetch_env(None)
+        self.assertEqual((tablet.environment, self.server.asked), ((OLD.directory, OLD.line), []))
+        self.assertEqual({n: d for n, d in self.held(folder).items() if n.startswith(OLD.directory)},
+                         {f'{OLD.directory}/{name}': data for name, data in OLD.files.items()})
+        # What else may be there is not it.
+        other = self.open(self.tablet(directory=None))
+        (other.root / 'dev/disk/by-partlabel').mkdir(parents=True)
+        (other.root / 'dev/disk/by-partlabel/boot_b').write_bytes(NEW.image)
+        other.fetch_env(None)
+        self.assertNotEqual(self.server.asked, [])
 
     def test_what_an_attempt_left_of_the_image_is_not_fetched_again(self):
         folder = self.tablet()

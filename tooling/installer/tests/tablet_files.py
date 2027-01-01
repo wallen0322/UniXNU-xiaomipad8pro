@@ -184,7 +184,9 @@ class Shell(LocalSerial):
         self.checked = []
 
     def run(self, command, timeout=600, quiet=False):
-        env = re.fullmatch(r'if piano-self-image (\S+); then echo present; fi', command)
+        env = re.fullmatch(r'if piano-self-image (\S+?)( --from /dev/disk/by-partlabel/boot_b)?; then echo present; fi', command)
+        if env and env[2]:
+            return ''   # started from memory: boot_b has Android's
         if env:
             place = Path(env[1])
             return 'present' if all((place / n).is_file() and (place / n).read_bytes() == d for n, d in ENV.items()) else ''

@@ -1143,3 +1143,9 @@ These changes adapt `onepluspad-2pro-macos`. Each directory's UPSTREAM record id
 [erhai-face](https://github.com/Cui-Tianfu/erhai-face) at `86195a043e74ecc4d962d93300de14e6519e820b` (MIT, Copyright (c) 2026 erhai-face
 contributors) and, through it, [glance](https://github.com/jonnyoo/glance) (MIT, Copyright (c) 2026 Jonathan Zhou). `piano-facecam`
 contains the camera extension's renderer and is GPL-2.0-or-later. Texts and hashes: `tooling/native/piano-unlock/Face/NOTICE`.
+
+## padctl
+
+`tooling/padctl/vendor/github.com/BurntSushi/toml` is [BurntSushi/toml](https://github.com/BurntSushi/toml) v1.5.0, unchanged (MIT,
+Copyright (c) 2013 TOML authors; its `COPYING`). `tooling/padctl/go.sum` pins its hash. The rest of `tooling/padctl` is this
+repository's, GPL-2.0-or-later; its package rules follow `tooling/update/package.py`.

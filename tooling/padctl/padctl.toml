@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The one place where this tool is told what is yours. A key it does not know is an error, so a typing mistake never passes silently.
+# Relative paths start at the main checkout. private/ is never in git.
+
+[tablet]
+product = "piano"   # what fastboot must answer; any other device is refused
+slot = "a"          # the slot macOS starts from
+unit = "pad1"       # this tablet's name in an update package; another tablet refuses it
+
+[update]
+key = "private/update/signing-key.pem"     # only on this Mac; its public half (.pub) goes onto the tablet
+store = "private/update/store"             # the signed packages and their pieces

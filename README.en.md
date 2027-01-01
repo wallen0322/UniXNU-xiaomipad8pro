@@ -1,6 +1,6 @@
 # Native macOS on the Xiaomi Pad 8 Pro
 
-macOS 27.3.1 (26C91) running natively on the Xiaomi Pad 8 Pro (`piano`, Snapdragon 8 Elite, SM8750). A project for personal use, now at version **0.0.1**.
+macOS 27.3.1 (26C91) running natively on the Xiaomi Pad 8 Pro (`piano`, Snapdragon 8 Elite, SM8750). A project for personal use, now at version **0.0.2**.
 
 [简体中文](README.md) · English
 
@@ -92,7 +92,7 @@ The boot path is ABL → BootShim → UEFI → UniXNU picker → DarwinBoot → 
 
 ## Version
 
-The numbers start at 0.0.1 and are not those of the base version. 0.0.1 is based on 1.3.7 (`413466e9b`). [Notes of 0.0.1](docs/release-notes/v0.0.1.en.md) · [Changes of the base version](CHANGELOG.en.md) · [Following upstream](docs/upstream-tracking.md)
+The numbers start at 0.0.1 and are not those of the base version. 0.0.1 is based on 1.3.7 (`413466e9b`). [Notes of 0.0.2](docs/release-notes/v0.0.2.en.md) · [Notes of 0.0.1](docs/release-notes/v0.0.1.en.md) · [Changes of the base version](CHANGELOG.en.md) · [Following upstream](docs/upstream-tracking.md)
 
 ## Licences
 

@@ -10,7 +10,7 @@
 ![SM8750](https://img.shields.io/badge/Snapdragon-SM8750-b91c1c)
 [![GPL-2.0-or-later / BSD-2-Clause-Patent](https://img.shields.io/badge/license-GPL--2.0--or--later%20%2F%20BSD--2--Clause--Patent-16734c)](NOTICE.md)
 
-[安装与升级](#安装与升级) · [支持状态](#硬件与功能支持) · [实机画面](#截图与动图) · [源码构建](#从源码构建) · [常见问题](#常见问题) · [致谢](#致谢)
+[安装与升级](#安装与升级) · [支持状态](#硬件与功能支持) · [实机画面](#截图与动图) · [源码构建](#从源码构建) · [上游与参考项目](docs/upstream-tracking.md) · [常见问题](#常见问题) · [致谢](#致谢)
 
 </div>
 

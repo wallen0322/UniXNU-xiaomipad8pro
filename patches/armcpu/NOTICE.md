@@ -8,3 +8,4 @@
 - `0011-spi-storm-guard.patch` follows [UniXNU/ArmCpu](https://github.com/UniXNU/ArmCpu) `3c8744f` (BSD-2-Clause-Patent); what it takes and what is local is in [NOTICE-idle.md](NOTICE-idle.md).
 - `0012-irq-line-counters.patch` is local: the counts of every core and line (`armcpu_irq_lines_format`, k27 0178) and the storm count at the end of `machdep.armcpu_timer_stats`.
 - `0013-spi-slots-for-virtual-machines.patch` is local: 36 handler slots instead of 24, and a 64-bit word per INTID for them. The drivers fill the 24; PianoGunyah (`package/PianoGunyah`) attaches two lines of the resource manager and one for each vCPU, up to eight.
+- `0014-a-core-is-up-when-its-registration-returns.patch` is local: with k27 0225 the registration of a secondary core returns when that core runs, so its number and first state are set before it. Otherwise the running core would be recorded as uninitialised, and XNU's sleep path would pass it over.

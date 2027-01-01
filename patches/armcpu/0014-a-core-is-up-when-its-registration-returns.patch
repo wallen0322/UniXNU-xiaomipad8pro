@@ -1,0 +1,21 @@
+diff --git a/ArmCpu.cpp b/ArmCpu.cpp
+--- a/ArmCpu.cpp
++++ b/ArmCpu.cpp
+@@ -737,13 +737,14 @@ bool ArmCpu::finishSecondary (void)
+   if (gTimerStatsHz != 0) { info.processor_idle = &ArmCpu::idleNotify; }
+   info.cluster_id = static_cast<uint32_t> (ml_get_cluster_number (static_cast<uint32_t> (affinity)));
+   info.cluster_type = clusterType (static_cast<uint32_t> (affinity));
++  setCPUNumber (info.log_id);
++  armcpu_smp_step[logicalId] = 2;
++  setCPUState (kIOCPUStateUninitalized);
+   perfmon_interrupt_handler_func pmi = nullptr;
++  // Returns only when the core runs (k27 0225): what initCPU recorded there must not be set back here.
+   kern_return_t status = ml_processor_register (&info, &machProcessor, &ipi_handler, &pmi);
+   if (status != KERN_SUCCESS) { armcpu_smp_fail[logicalId] = 4; return false; }
+-  setCPUNumber (info.log_id);
+   if (gIdleLatencyNs != 0) { IORegistryEntry::setProperty ("ArmCpuIdleLatencyUS", gIdleLatencyNs / 1000, 32); }
+-  armcpu_smp_step[logicalId] = 2;
+-  setCPUState (kIOCPUStateUninitalized);
+   registerService ();
+   startSecondary ();
+   return true;

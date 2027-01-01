@@ -3,7 +3,6 @@
 # Origin: yzddmr6/onepluspad-2pro-macos 8ba1bacd308cd8c9f370867ffa0f331450a854c4, tools/build-support/product_cache.py.
 """Content-addressed shared product cache for build artifacts across output directories."""
 import errno
-import fcntl
 import fnmatch
 import functools
 import json
@@ -12,6 +11,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+try:
+    import fcntl
+except ImportError:   # Windows: only sources() is asked for there, by padctl build, and no cache is made
+    fcntl = None
 
 ROOT = Path(__file__).resolve().parents[3]
 CACHE_FORMAT = 1

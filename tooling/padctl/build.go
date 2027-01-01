@@ -67,6 +67,12 @@ func build(c *config.Config) error {
 	if err := ours(i, repo, parts); err != nil {
 		return err
 	}
+	if changed, err := since(repo, parts.Commit); err != nil {
+		fmt.Printf("注意：没法核对驱动和程序是不是当前源码的：%v\n", err)
+	} else if len(changed) > 0 {
+		fmt.Printf("注意：驱动和程序做好以后，源码又改了 %d 个文件，这些改动不在包里：%s\n要带上，就在 Mac 上重新运行 tooling/padctl/payload/build\n",
+			len(changed), strings.Join(changed[:min(5, len(changed))], "、"))
+	}
 	if data, err = i.Pack(); err != nil {
 		return err
 	}
@@ -90,6 +96,16 @@ func build(c *config.Config) error {
 	}
 	fmt.Printf("安装包做好了：%s\n版本 %s，驱动和程序来自提交 %.12s，安装器 SHA-256 %.12s\n", c.Install.Bundle, parts.Version, parts.Commit, sumOf(data))
 	return nil
+}
+
+// since is which sources of the kernel, the drivers and the programs are others than at COMMIT, which the payload was made from.
+func since(repo, commit string) ([]string, error) {
+	out, err := output(repo, nil, "git", "diff", "--no-renames", "--name-only", "-z", commit, "--", "package", "patches", "dts", "configs", "tooling/fingerprint",
+		"tooling/k27", "tooling/kc", "tooling/kernel", "tooling/native", "tooling/padctl/payload", "tooling/update", "tooling/userland", ":(exclude)*.md", ":(exclude)*test*")
+	if err != nil {
+		return nil, err
+	}
+	return strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }), nil
 }
 
 func sumOf(data []byte) string { s := sha256.Sum256(data); return hex.EncodeToString(s[:]) }

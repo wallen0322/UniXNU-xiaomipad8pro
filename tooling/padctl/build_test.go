@@ -107,6 +107,35 @@ func TestReplace(t *testing.T) {
 	}
 }
 
+// What changed after the payload was made is named, and what does not go into it is not.
+func TestSince(t *testing.T) {
+	repo := t.TempDir()
+	git := func(words ...string) string {
+		out, err := output(repo, nil, "git", append([]string{"-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "commit.gpgsign=false"}, words...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	put(t, repo, map[string]string{"package/A/a.cpp": "1", "tooling/padctl/main.go": "1", "tooling/update/a.sh": "1"})
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-qm", "x")
+	made := git("rev-parse", "HEAD")
+	put(t, repo, map[string]string{"tooling/padctl/main.go": "2", "package/A/README.md": "2", "tooling/update/tests/test_a.py": "2"})
+	git("add", ".")
+	if changed, err := since(repo, made); err != nil || len(changed) != 0 {
+		t.Error(changed, err)
+	}
+	put(t, repo, map[string]string{"package/A/a.cpp": "2"})
+	if changed, err := since(repo, made); err != nil || strings.Join(changed, " ") != "package/A/a.cpp" {
+		t.Error(changed, err)
+	}
+	if _, err := since(repo, strings.Repeat("0", 40)); err == nil {
+		t.Error("a commit that is not here")
+	}
+}
+
 // A checkout on Windows has neither links nor marks of programs: git says which files are which.
 func TestReadWithoutLinks(t *testing.T) {
 	repo := t.TempDir()

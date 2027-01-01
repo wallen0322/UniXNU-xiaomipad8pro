@@ -113,7 +113,7 @@
 
 - 属于你的设置都在 [padctl.toml](padctl.toml)。写错的项会报错，不会被忽略。
 - 更新包的格式见 [MANIFEST.md](../pipeline/MANIFEST.md)，和平板上的更新程序相同。测试会把两边的判断逐项对照，少数更严格的地方在测试里标明。签名时间记在 `signed` 里，比手里旧的包会被拒绝。
-- 在线更新：把 `padctl package release` 导出的文件传到 GitHub Release，在 `padctl.toml` 的 `[release]` 填仓库名。
+- 在线更新：`padctl update` 从 `padctl.toml` 的 `[release]` 里填的仓库取更新包。`padctl package release` 导出的包里有这台平板专属的启动文件和设备树，只能放私人的地方，不要传到公开的 Release。
 - 编译：在这个目录运行 `go build -o padctl .`。依赖已放在 `vendor/`，不用联网。
 - 测试：`bash tooling/padctl/tests/test-padctl.sh`。其中 [faults_test.go](faults_test.go) 让模拟平板在每一步出错，并核对发给它的每一条命令。设 `PIANO_UI_FONT` 为 NotoSansCJKsc-Regular.otf 的路径，界面的测试才会跑。
 - 看界面：`go run ./screen --headless --font 字体`，从标准输入读安装器的消息，`{"shot":"x.png"}` 存成图片。

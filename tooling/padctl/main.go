@@ -38,7 +38,7 @@ const usage = `padctl：你自己的平板 macOS 安装和更新工具
   padctl package sign MANIFEST.json   给更新清单签名，放进本机仓库
   padctl package verify [FILE.tar]    校验更新包：不给文件就查本机仓库里的
   padctl package export FILE.tar      导出成一个文件，放 U 盘用
-  padctl package release FOLDER       导出成一个文件夹，上传到 GitHub Release 用
+  padctl package release FOLDER       导出成一个文件夹，只给这台平板用，别公开
 
 选项
   --config FILE    用别的配置文件（默认 tooling/padctl/padctl.toml）

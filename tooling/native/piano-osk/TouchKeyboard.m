@@ -2,7 +2,7 @@
 // The on-screen keyboard, one in each login session and one at the login window, started by PianoHelper. It types as a HID keyboard.
 // On a desktop it is an input method of the palette kind as well, which works beside the user's own and hears whenever the focus
 // enters or leaves a client. Whether there is a real keyboard, or a locked screen, is piano-osk's business: it sets the mode.
-// From onepluspad-2pro-macos 99d7077f, fe3b8042, ca2a842a and 99d2b9a1, userland/osk/TouchKeyboard.m (NOTICE).
+// From onepluspad-2pro-macos 99d7077f, fe3b8042, ca2a842a, 99d2b9a1 and fc905af0, userland/osk/TouchKeyboard.m (NOTICE).
 // Floating pinch mini keyboard, downward key flicks, collapsed quick pill and desktop touch selection / fullscreen assist adapted from
 // GuangYiDing/OPPO-Pad-Mini-macOS-Release c35cf89582a94cb484649b448839ea98672d941d (NOTICE).
 #import <AppKit/AppKit.h>
@@ -81,15 +81,16 @@ static OSStatus selectAsInputMethod(void) {
     return error ? error : TISSelectInputSource(source);
 }
 
+@interface TouchKeyboardController : IMKInputController
+@property BOOL entered;  // and has not left
+@end
+
 @interface Keyboard : NSObject <CAAnimationDelegate, TouchBoardKeys>
-- (void)enter:(id)controller client:(id<IMKTextInput>)client;
-- (void)leave:(id)controller;
+- (void)enter:(TouchKeyboardController *)controller client:(id<IMKTextInput>)client;
+- (void)leave:(TouchKeyboardController *)controller;
 @end
 
 static Keyboard *keyboard;
-
-@interface TouchKeyboardController : IMKInputController
-@end
 
 @implementation TouchKeyboardController
 - (void)activateServer:(id)sender {
@@ -727,11 +728,12 @@ static Keyboard *keyboard;
     }
 }
 
-- (void)enter:(id)controller client:(id<IMKTextInput>)client {
+- (void)enter:(TouchKeyboardController *)controller client:(id<IMKTextInput>)client {
+    controller.entered = YES;
     touch_enter(&focus, (__bridge const void *)controller);
     // The client is still busy with the focus change it reports.
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->focus.last != (__bridge const void *)controller) return;
+        if (!controller.entered) return;
         const bool text = touch_takes_text(client.length == INT_MAX,
                                            [client.validAttributesForMarkedText containsObject:@"__NSUsesFloatingInputWindow"]);
         if (!touch_learn(&self->focus, (__bridge const void *)controller, text)) return;
@@ -743,7 +745,8 @@ static Keyboard *keyboard;
     });
 }
 
-- (void)leave:(id)controller {
+- (void)leave:(TouchKeyboardController *)controller {
+    controller.entered = NO;
     if (!touch_leave(&focus, (__bridge const void *)controller)) return;
     activeController = nil;
     caret = NSZeroRect;

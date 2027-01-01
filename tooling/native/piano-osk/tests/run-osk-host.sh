@@ -138,6 +138,9 @@ fault 'the hidden half laid out with the whole keyboard' TouchKeyboard.m 'if (ha
                 at.' 'if (true) {
                 at.'
 fault 'mouse click not recorded as pointer before focus entry' TouchKeyboard.m 'else if (!self->looks) osk_pressed(&self->rise, true);' ''
+fault 'the panel for saved passwords keeps the field from being heard' TouchKeyboard.m 'if (!controller.entered) return;' \
+  'if (self->focus.last != (__bridge const void *)controller) return;'
+fault 'a field that has left raises the keyboard' TouchKeyboard.m 'if (!controller.entered) return;' ''
 fault 'screenshot keys type shortcut while screen is locked' TouchKeyboard.m 'if (focus.away || screenIsLocked()) return;' ''
 fault 'the login window has the selection bar and the pill' TouchKeyboard.m 'getuid() >= kTouchFirstUserId' 'true'
 fault 'the selection bar over a lock screen it was started behind' TouchKeyboard.m 'if (screenIsLocked()) [touchAssist setSessionAway:YES];' ''

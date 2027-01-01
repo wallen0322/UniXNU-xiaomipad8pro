@@ -219,6 +219,28 @@ static void testFocus() {
     touch_enter(&f, &window);
     assert(!touch_leave(&f, &note) && touch_leave(&f, &window) && !touch_is_up(&f));
 
+    // The panel that offers a password enters just after the field, before the field has said that it takes text.
+    int panel = 0;
+    TouchFocus p = {};
+    touch_enter(&p, &note);
+    touch_enter(&p, &panel);
+    assert(touch_learn(&p, &note, true) && touch_is_up(&p));
+    assert(!touch_learn(&p, &panel, false) && touch_is_up(&p));
+    assert(!touch_leave(&p, &panel) && touch_is_up(&p) && touch_leave(&p, &note) && !touch_is_up(&p));
+    // It leaves before the field has said so, or the field leaves before the panel has said that it has none.
+    touch_enter(&p, &note);
+    touch_enter(&p, &panel);
+    assert(touch_leave(&p, &panel) && touch_learn(&p, &note, true) && touch_is_up(&p) && touch_leave(&p, &note));
+    touch_enter(&p, &note);
+    touch_enter(&p, &panel);
+    assert(touch_learn(&p, &note, true) && !touch_leave(&p, &note));
+    assert(touch_learn(&p, &panel, false) && !touch_is_up(&p) && touch_leave(&p, &panel));
+    // Of two fields the one that entered last has the focus, also when the first speaks late.
+    touch_enter(&p, &note);
+    touch_enter(&p, &search);
+    assert(touch_learn(&p, &note, true) && touch_learn(&p, &search, true) && !touch_leave(&p, &note));
+    assert(p.client == &search && touch_is_up(&p) && touch_leave(&p, &search) && !touch_is_up(&p));
+
     // Sent away by its key, it stays away until the focus changes; so does one raised by the menu bar stay up.
     f.choice = TOUCH_LOWER;
     assert(!touch_is_up(&f));

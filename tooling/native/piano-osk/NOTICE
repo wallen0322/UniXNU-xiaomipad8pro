@@ -17,6 +17,8 @@ yzddMr6 and contributors):
   ca2a842a7e95b34d5a38b721ca2fb94912dadadf  landscape split thumb mode (6|7, T|Y, G|H, B|N) on hold of hide key,
                                             adapted to Piano's 62-quarter frosted TouchBoard.m and accented forms
   99d2b9a1c38a434be5ad628b9edae93be050b299  ScreenshotKeys.h and touch_shortcut (⇧⌘3 unlocked)
+  fc905af091c316c1258215ffa35fffbdf11262a2  a panel without text beside a field does not take the focus from it;
+                                            the rule is in TouchFocus.h (touch_learn) here
 
   TouchKeys.h, tests/touch_keys.cpp   the rows in an iPad's arrangement; split thumb halves;
                                       keys typed for the user (touch_type, touch_shortcut);

@@ -12,6 +12,8 @@ in SkyLight space level 400 with OskMode / OskRise. Its AssistiveControl fallbac
 ca2a842a7e95b34d5a38b721ca2fb94912dadadf adds two-window landscape split thumb mode on hold of kTouchHide,
 adapted to Piano's 62-quarter rows, frosted TouchBoard.m and TouchHands.h accented forms.
 99d2b9a1c38a434be5ad628b9edae93be050b299 adds ScreenshotKeys.h and touch_shortcut (⇧⌘3).
+fc905af091c316c1258215ffa35fffbdf11262a2 lets a field be heard although the panel for saved passwords entered after it
+(the controller's entered; its erhai_osk_takes_focus is touch_learn in TouchFocus.h here), with its checks.
 Piano skips long items, honours page-qualified usages and ignores constant padding.
 PianoKeyboard still supplies piano-keyboard-attached. No Erhai identifiers or driver code.
 

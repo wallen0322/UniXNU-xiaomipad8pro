@@ -318,6 +318,13 @@ static unsigned placed, rightPlaced;
 - (int)validEvents { return 0; }
 @end
 
+// In place of the input method's controller, which needs its server.
+@interface FakeController : NSObject
+@property BOOL entered;
+@end
+@implementation FakeController
+@end
+
 static void sendMode(enum OskMode mode) {
     static uint64_t stamp = 100;
     stamp += 4;
@@ -464,7 +471,7 @@ static void testModesFocusAndScreenshot(Keyboard *k, NSData *abc) {
                                             timestamp:30 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:1];
     assert(hostMouseMonitor != nil && hostTouchMonitor != nil);
     hostMouseMonitor(mouseClick);
-    NSObject *controller = [NSObject new];
+    id controller = [FakeController new];
     FakeTextClient *field = [FakeTextClient new];
     field.textLength = 12;
     [k enter:controller client:field];
@@ -482,6 +489,27 @@ static void testModesFocusAndScreenshot(Keyboard *k, NSData *abc) {
     assert(!k.isShown && slides(k));
     finishSlide(k);
     assert(!onScreen && !slides(k));
+
+    // The system's panel for saved passwords enters right after the field, has no text and leaves the field the focus.
+    id panelController = [FakeController new];
+    FakeTextClient *passwords = [FakeTextClient new];
+    passwords.textLength = INT_MAX;
+    hostTouchMonitor();
+    [k enter:controller client:field];
+    [k enter:panelController client:passwords];
+    pass(0.05);
+    assert(onScreen && k.isShown);
+    [k leave:panelController];
+    pass(0.05);
+    assert(k.isShown);
+    [k leave:controller];
+    finishSlide(k);
+    assert(!k.isShown && !onScreen);
+    // A field that has left says nothing any more.
+    [k enter:controller client:field];
+    [k leave:controller];
+    pass(0.05);
+    assert(!k.isShown && !onScreen);
     pass(NSEvent.doubleClickInterval + 0.15);
 
     // 3. Power + Volume-Down screenshot keys: unlocked types Shift+Command+3 (4 reports), locked types nothing.
@@ -760,7 +788,7 @@ static void testFloatingPinchFlicksAndPill(Keyboard *k, NSData *abc) {
     if (k.quickPillNow) {
         sendMode(OSK_AUTO);
         finishSlide(k);
-        NSObject *ctrl = [NSObject new];
+        id ctrl = [FakeController new];
         FakeTextClient *field = [FakeTextClient new];
         field.textLength = 16;
         hostTouchMonitor();

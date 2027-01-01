@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // When the touch keyboard is up, by what the text system tells it: plain C, so the host tests cover it. The rules are those of
-// onepluspad-2pro-macos 99d7077f, userland/osk/TouchKeyboard.m (NOTICE).
+// onepluspad-2pro-macos 99d7077f and fc905af0, userland/osk/TouchKeyboard.m (NOTICE).
 #pragma once
 #include <stdbool.h>
 
@@ -27,15 +27,17 @@ static inline bool touch_takes_text(bool noField, bool floatingInputWindow) { re
 
 static inline void touch_enter(TouchFocus *f, const void *client) { f->last = client; }
 
-// What the client that entered last has said of itself. False: another one entered meanwhile, or this one has no field and one that
-// has not left does. The first save panel of an application is such a pair: the field is the panel process's, the window around it
-// the application's, and the window enters after the field.
+// What a client that has entered and not left says of itself. One that takes text has the focus, even if another entered before it could
+// say so: the panel that offers a password does, just after the tap in the password's field. False: this one has no field, and another
+// entered meanwhile or one that has not left has a field. The first save panel of an application is such a pair: the field is the panel
+// process's, the window around it the application's, and the window enters after the field.
 static inline bool touch_learn(TouchFocus *f, const void *client, bool takesText) {
-    if (f->last != client) return false;
+    if (!takesText && f->last != client) return false;
     if (!takesText && f->takesText && f->client != client) {
         f->last = f->client;
         return false;
     }
+    if (f->last == f->client) f->last = client;  // the one that entered after it has left
     f->client = client;
     f->takesText = takesText;
     f->choice = TOUCH_NO_CHOICE;

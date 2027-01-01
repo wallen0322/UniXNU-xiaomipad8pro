@@ -9,7 +9,13 @@
 static xpc_object_t gReply;
 #define notify_post(name) ((void)(name))
 #define xpc_dictionary_create_reply(message) ((void)(message), xpc_dictionary_create(NULL, NULL, 0))
-#define xpc_connection_send_message(peer, message) ((void)(peer), (void)(gReply = (message)))
+static void replied(xpc_object_t message)   // kept as the connection keeps it: its sender lets go of it
+{
+  xpc_retain(message);
+  if (gReply) xpc_release(gReply);
+  gReply = message;
+}
+#define xpc_connection_send_message(peer, message) ((void)(peer), replied(message))
 #define main piano_power_settings_main
 #include "piano-power-settings.c"
 #undef main

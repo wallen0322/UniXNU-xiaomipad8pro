@@ -59,16 +59,22 @@ def definition(row, private=False):
     return fields
 
 
-def apple_rule(right, factory):
+def shipped_rule(factory):
     """Expand only the defaults emitted by Apple's RC_USER reader (authd/rule.c)."""
-    require(right in RIGHTS and isinstance(factory, dict), 'unsupported right or missing Apple definition')
-    expected = {'class': 'user', 'authenticate-user': True, 'group': 'admin', 'allow-root': True,
-                'session-owner': False, 'tries': 10000, 'shared': right == RIGHTS[0],
-                'timeout': 2147483647 if right == RIGHTS[0] else 900}
+    require(isinstance(factory, dict), 'missing Apple definition')
     row = {'version': 0, 'tries': 10000, 'timeout': 2147483647,
            'authenticate-user': True, 'session-owner': False, **factory}
     require(type(row['version']) is int and row['version'] >= 0 and
             isinstance(row.get('comment', ''), str), 'invalid factory metadata')
+    return row
+
+
+def apple_rule(right, factory):
+    require(right in RIGHTS, 'unsupported right')
+    expected = {'class': 'user', 'authenticate-user': True, 'group': 'admin', 'allow-root': True,
+                'session-owner': False, 'tries': 10000, 'shared': right == RIGHTS[0],
+                'timeout': 2147483647 if right == RIGHTS[0] else 900}
+    row = shipped_rule(factory)
     policy = {k: v for k, v in row.items() if k not in ('comment', 'version')}
     require(equal(policy, expected), f'{right}: unsupported Apple policy or additional restrictions')
     return row
@@ -154,7 +160,7 @@ def restore(db, right, original, plan, attempted=None):
 def manage(db, right, action):
     require(action in ('check', 'enable', 'disable') and right in RIGHTS, 'unknown action or right')
     backup = db.backup(right)
-    legacy = False
+    legacy = updated = False
     if backup is None:
         original = apple_rule(right, db.factory(right))
         plan = None
@@ -171,6 +177,15 @@ def manage(db, right, action):
         if matches(db.read(fp), previous, private=True):
             plan[fp] = previous
             legacy = True
+        # An OS update with a higher rule version makes authd replace our right
+        # with Apple's. Leave that one alone: only our delegates and the guard
+        # are left to remove, and the backup describes the previous OS.
+        live = db.read(right)
+        if not matches(live, plan[right]) and not matches(live, original):
+            current = shipped_rule(db.factory(right))
+            if matches(live, current):
+                original = current
+                updated = True
 
     status = inspect(db, right, original, plan)
     if action == 'check':
@@ -187,10 +202,12 @@ def manage(db, right, action):
     if status == 'enabled':
         db.guard(right, True)
         return status
-    if backup is None:
+    if backup is None or updated:
         raw = db.read(right)
         require(matches(raw, original), 'original changed before backup')
         record = {'right': right, 'original': raw, 'tag': uuid.uuid4().hex}
+        if updated:
+            db.retire(right, backup['tag'])
         db.save(right, record)
         saved = db.backup(right)
         require(saved is not None and equal(saved, record), 'could not verify backup')
@@ -304,6 +321,15 @@ class Tablet:
             plistlib.dump(record, out)
             out.flush()
             os.fsync(out.fileno())
+        os.fsync(self.lock)
+
+    def retire(self, right, tag):
+        # Keep the backup of the previous OS under its own marker. An
+        # interruption before the next save leaves Apple's rule and no backup,
+        # as before the first enable.
+        old = BACKUPS / f'{right}.{tag}.plist'
+        require(not os.path.lexists(old), f'{old.name} already exists')
+        os.rename(BACKUPS / (right + '.plist'), old)
         os.fsync(self.lock)
 
     @contextmanager

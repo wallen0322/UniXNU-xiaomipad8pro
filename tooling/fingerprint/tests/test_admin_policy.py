@@ -3,9 +3,11 @@
 """Exercise the admin policy transaction with synthetic rules and no host writes."""
 from copy import deepcopy
 import importlib.util
+import os
 from pathlib import Path
 import plistlib
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +49,17 @@ class Fake:
         if key in self.backups:
             raise AssertionError('overwriting a backup')
         self.backups[key] = deepcopy(row)
+
+    def retire(self, key, tag):
+        if f'{key}.{tag}' in self.backups:
+            raise AssertionError('overwriting an old backup')
+        self.backups[f'{key}.{tag}'] = self.backups.pop(key)
+
+    def update_os(self, key, **change):
+        """A higher version in authorization.plist makes authd import that row over ours."""
+        self.shipped[key].update(change, version=self.shipped[key].get('version', 0) + 1)
+        self.db[key] = {'tries': 10000, 'timeout': 2147483647, 'authenticate-user': True, 'session-owner': False,
+                        **self.shipped[key], 'created': 8.0, 'modified': 8.5}
 
     def ready(self):
         if self.fail_at == 'ready':
@@ -226,6 +239,118 @@ class PolicyTests(unittest.TestCase):
             policy.manage(db, PREFS, 'disable')
         self.assertEqual(policy.manage(db, PREFS, 'check'), 'partial')
         self.assertEqual(policy.manage(db, PREFS, 'disable'), 'original')
+
+    def test_os_update_while_enabled(self):
+        for target in policy.RIGHTS:
+            for legacy in (False, True):
+                with self.subTest(target=target, legacy=legacy):
+                    db = Fake()
+                    policy.manage(db, target, 'enable')
+                    fp, fallback = policy.names(target)
+                    if legacy:
+                        db.db[fp].update(timeout=0, version=1)
+                    saved = db.backup(target)
+                    db.update_os(target)
+                    apple = db.read(target)
+                    db.changes.clear()
+                    self.assertEqual(policy.manage(db, target, 'check'), 'legacy-partial' if legacy else 'partial')
+                    with self.assertRaisesRegex(policy.Refused, 'run disable'):
+                        policy.manage(db, target, 'enable')
+                    self.assertEqual((db.changes, db.guards), ([], {target}))
+                    db.fail_at = 'ready'
+                    self.assertEqual(policy.manage(db, target, 'disable'), 'original')
+                    self.assertEqual((db.changes, db.guards), ([fp, fallback], set()))
+                    self.assertEqual(db.db[target], apple)
+                    self.assertEqual(db.backups, {target: saved})
+                    db.fail_at = None
+                    self.assertEqual(policy.manage(db, target, 'check'), 'original')
+                    self.assertEqual(policy.manage(db, target, 'enable'), 'enabled')
+                    self.assertEqual(set(db.backups), {target, f"{target}.{saved['tag']}"})
+                    self.assertEqual(db.backups[f"{target}.{saved['tag']}"], saved)
+                    self.assertEqual(db.backups[target]['original'], apple)
+                    self.assertNotEqual(db.backups[target]['tag'], saved['tag'])
+                    self.assertEqual(db.db[target]['version'], apple['version'])
+                    self.assertEqual(policy.manage(db, target, 'disable'), 'original')
+                    self.assertEqual(policy.definition(db.db[target]), policy.definition(apple))
+
+    def test_os_update_with_a_changed_apple_policy_can_only_be_disabled(self):
+        db = Fake()
+        policy.manage(db, INSTALL, 'enable')
+        db.update_os(INSTALL, timeout=300)
+        apple = db.read(INSTALL)
+        self.assertEqual(policy.manage(db, INSTALL, 'disable'), 'original')
+        self.assertEqual((db.db[INSTALL], db.guards), (apple, set()))
+        backups, before = deepcopy(db.backups), deepcopy(db.db)
+        with self.assertRaisesRegex(policy.Refused, 'unsupported Apple policy'):
+            policy.manage(db, INSTALL, 'enable')
+        self.assertEqual((db.backups, db.db), (backups, before))
+
+    def test_os_update_never_excuses_a_foreign_policy(self):
+        foreign = ({'group': 'staff'}, {'comment': 'managed by someone'}, {'version': 9}, {'allow-root': False},
+                   {'class': 'rule', 'rule': ['allow']}, {'shared': 0})
+        for change in foreign:
+            for disabled in (False, True):
+                with self.subTest(change=change, disabled=disabled):
+                    db = Fake()
+                    policy.manage(db, INSTALL, 'enable')
+                    if disabled:
+                        policy.manage(db, INSTALL, 'disable')
+                    db.update_os(INSTALL)
+                    db.db[INSTALL].update(change)
+                    state = deepcopy((db.db, db.backups, db.guards))
+                    for action in ('check', 'enable', 'disable'):
+                        with self.assertRaisesRegex(policy.Refused, 'existing policy differs'):
+                            policy.manage(db, INSTALL, action)
+                        self.assertEqual((db.db, db.backups, db.guards), state)
+        # Our own delegate name with someone else's content also stays.
+        db = Fake()
+        policy.manage(db, INSTALL, 'enable')
+        db.update_os(INSTALL)
+        db.db[policy.names(INSTALL)[1]]['group'] = 'staff'
+        state = deepcopy((db.db, db.backups, db.guards))
+        with self.assertRaisesRegex(policy.Refused, 'changed delegate'):
+            policy.manage(db, INSTALL, 'disable')
+        self.assertEqual((db.db, db.backups, db.guards), state)
+
+    def test_interrupted_enable_after_an_os_update(self):
+        for step in (*policy.names(PREFS), PREFS):
+            db = Fake()
+            policy.manage(db, PREFS, 'enable')
+            db.update_os(PREFS)
+            policy.manage(db, PREFS, 'disable')
+            apple = db.read(PREFS)
+            db.fail_at = step
+            with self.assertRaises(OSError):
+                policy.manage(db, PREFS, 'enable')
+            self.assertEqual(policy.definition(db.db[PREFS]), policy.definition(apple))
+            self.assertEqual((db.backups[PREFS]['original'], len(db.backups)), (apple, 2))
+            self.assertEqual((policy.manage(db, PREFS, 'check'), db.guards), ('original', set()))
+            self.assertEqual(policy.manage(db, PREFS, 'enable'), 'enabled')
+            self.assertEqual(len(db.backups), 2)
+        # A crash between setting the old backup aside and saving the new one.
+        db = Fake()
+        policy.manage(db, PREFS, 'enable')
+        policy.manage(db, PREFS, 'disable')
+        db.update_os(PREFS)
+        with patch.object(db, 'save', side_effect=OSError('power lost')), self.assertRaises(OSError):
+            policy.manage(db, PREFS, 'enable')
+        self.assertNotIn(PREFS, db.backups)
+        self.assertEqual(policy.manage(db, PREFS, 'enable'), 'enabled')
+
+    def test_old_backup_file_is_renamed_and_never_replaced(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(policy, 'BACKUPS', Path(folder)):
+            db = policy.Tablet()
+            db.lock = os.open(folder, os.O_RDONLY)
+            self.addCleanup(os.close, db.lock)
+            current, tag = Path(folder, PREFS + '.plist'), 'a' * 32
+            old = Path(folder, f'{PREFS}.{tag}.plist')
+            db.save(PREFS, {'first': 1})
+            db.retire(PREFS, tag)
+            self.assertEqual(plistlib.loads(old.read_bytes()), {'first': 1})
+            db.save(PREFS, {'second': 2})
+            with self.assertRaises(policy.Refused):
+                db.retire(PREFS, tag)
+            self.assertEqual([plistlib.loads(p.read_bytes()) for p in (old, current)], [{'first': 1}, {'second': 2}])
 
     def test_failed_readback_reclaims_only_our_transaction(self):
         for key in (*policy.names(PREFS), PREFS):

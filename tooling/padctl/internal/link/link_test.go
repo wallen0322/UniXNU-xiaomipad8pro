@@ -5,12 +5,14 @@ package link
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -105,6 +107,20 @@ func TestGone(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A tablet that restarts can take its port away between two answers: the next write then finds out before any read does.
+func TestGoneAtAWrite(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	if _, err := New(pipes{r, refusing{}}).Run("echo", nil, time.Second); !errors.Is(err, ErrGone) {
+		t.Fatal(err)
+	}
+}
+
+type refusing struct{}
+
+func (refusing) Write([]byte) (int, error) { return 0, syscall.ENXIO }
+func (refusing) Close() error              { return nil }
 
 type discard struct{}
 

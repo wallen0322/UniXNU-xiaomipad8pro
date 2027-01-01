@@ -157,7 +157,10 @@ func (l *Link) write(data []byte, end time.Time) error {
 	go func() { _, err := l.port.Write(data); done <- err }()
 	select {
 	case err := <-done:
-		return err
+		if err != nil { // a port whose tablet restarts is still open here, and refuses every write from then on
+			return fmt.Errorf("%w（%v）", ErrGone, err)
+		}
+		return nil
 	case <-time.After(time.Until(end)):
 		return ErrSlow
 	}

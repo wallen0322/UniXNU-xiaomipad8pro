@@ -17,8 +17,22 @@ import (
 )
 
 // The bootloader, the trusted system and the other firmware come from the active slot. Starting the installer from the slot Android is not
-// in starts that slot's firmware too, and firmware older than what ran last may be refused by the chip for good, where the maker uses its
-// rollback protection. Nothing outside the tablet reads what a slot holds, so the computer keeps which system it has seen running in each.
+// in starts that slot's firmware too, and the chip refuses firmware with a lower rollback number than it has run, for good. Nothing outside
+// the tablet reads what a slot holds, so the computer keeps which system it has seen running in each.
+
+// rollback is the anti-rollback number in the OEM metadata of xbl_config, abl, tz and devcfg, read from Xiaomi's full package of each system.
+// A system that is not here is not known to go with any other.
+var rollback = map[string]int{
+	"OS3.0.3.0.WPYCNXM": 1,
+	"OS3.0.9.0.WPYCNXM": 1,
+	"OS4.0.5.0.XPYCNXM": 1,
+	"OS4.0.6.0.XPYCNXM": 1,
+}
+
+// goes says whether the firmware of system OTHER may start after that of SYSTEM has run.
+func goes(other, system string) bool {
+	return other != "" && (other == system || rollback[other] != 0 && rollback[other] == rollback[system])
+}
 
 type seen map[string]map[string]string // tablet -> slot -> system
 
@@ -62,7 +76,7 @@ func firmware(c *config.Config, t *tablet.Tablet) (slot, system, other string, e
 
 func opposite(slot string) string { return map[string]string{"a": "b", "b": "a"}[slot] }
 
-// checkSlots wants Android in the slot for it, and the same system's firmware in the other one.
+// checkSlots wants Android in the slot for it, and firmware that may run after it in the other one.
 func checkSlots(c *config.Config, t *tablet.Tablet) error {
 	slot, system, other, err := firmware(c, t)
 	switch {
@@ -70,11 +84,11 @@ func checkSlots(c *config.Config, t *tablet.Tablet) error {
 		return err
 	case slot != c.Tablet.Slot:
 		return fmt.Errorf("安卓现在在 %s 槽。%s。这次已记下当前版本 %s", slot, fastboot.Move(c.Tablet.Slot), system)
-	case other != system:
+	case !goes(other, system):
 		if other == "" {
 			other = "没有记录"
 		}
-		return fmt.Errorf("%s 槽的固件版本（%s）和现在的 %s 不一致，从那边启动有变砖风险：在系统更新里把当前版本的完整包再装两次，每次重启后运行一次 padctl status",
+		return fmt.Errorf("%s 槽的固件版本（%s）能不能在 %s 之后启动还没有查过，不能从那边启动：在系统更新里把当前版本的完整包再装两次，每次重启后运行一次 padctl status",
 			opposite(slot), other, system)
 	}
 	return nil

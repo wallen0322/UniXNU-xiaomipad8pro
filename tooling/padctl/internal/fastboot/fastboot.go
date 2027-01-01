@@ -28,7 +28,7 @@ func Devices(out string) []string {
 
 // Move says how Android gets into SLOT.
 func Move(slot string) string {
-	return "安卓要在 " + slot + " 槽：在平板的系统更新里重装一次当前版本的完整包，重启后它会换过去"
+	return "安卓要在 " + slot + " 槽：在平板的系统更新里装一次更新（没有更新时，重装当前版本的完整包），重启后它会换过去"
 }
 
 // Value is VARIABLE in the answer of `fastboot getvar`. A name may have a colon of its own (slot-unbootable:a).

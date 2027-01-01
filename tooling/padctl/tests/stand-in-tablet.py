@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """stand-in-tablet.py FOLDER SERVER: a tablet for test-padctl.sh. FOLDER/bin has an adb and a fastboot that write down what they are told
 and keep the tablet's state in FOLDER/vars, FOLDER/system names the Android on it, and FOLDER/flashed is what was written last; FOLDER/port names a terminal on which SERVER, the installer's own script, answers with
-FOLDER/run in the place of /run, and FOLDER/sys and FOLDER/dev likewise. FOLDER/home/install becomes a small installation bundle."""
+FOLDER/run in the place of /run, and FOLDER/sys and FOLDER/dev likewise. FOLDER/mac/install becomes a small installation bundle."""
 import hashlib
 import os
 from pathlib import Path
@@ -49,7 +49,7 @@ def installer():
     struct.pack_into('<8I', data, 8, 1 << 20, 0, 1 << 20, 0, 0, 0, 0, 4096)
     data[64:64 + 32] = b'rdinit=/init piano.installer=1'.ljust(32, b'\0')
     data[4096:] = os.urandom(len(data) - 4096)
-    path = W / 'home/install/installer.img'
+    path = W / 'mac/install/installer.img'
     path.write_bytes(data)
     subprocess.run([sys.executable, REPO / 'tooling/build/support/avbtool.py', 'add_hash_footer', '--image', path, '--partition_name',
                     'boot', '--partition_size', str(4 << 20), '--algorithm', 'NONE', '--salt', '00' * 32], check=True)
@@ -57,15 +57,15 @@ def installer():
 
 
 def main():
-    for folder in ('bin', 'vars', 'run', 'sys/block/sda', 'sys/block/sde', 'dev/disk/by-partlabel', 'home/install/cache'):
+    for folder in ('bin', 'vars', 'run', 'sys/block/sda', 'sys/block/sde', 'dev/disk/by-partlabel', 'mac/install/cache'):
         (W / folder).mkdir(parents=True)
     sgdisk = '#!/bin/sh\necho "table of $2" >"${1#--backup=}"\n'
     for name, text in (('adb', ADB), ('fastboot', FASTBOOT), ('sgdisk', sgdisk)):
         (W / 'bin' / name).write_text(text.replace('@', str(W)))
         (W / 'bin' / name).chmod(0o755)
-    image, kernel = installer(), W / 'home/install/cache/kernel.tar.zst'
+    image, kernel = installer(), W / 'mac/install/cache/kernel.tar.zst'
     kernel.write_bytes(os.urandom(5 << 20))
-    (W / 'home/install/PREBUILT-SHA256SUMS').write_text(
+    (W / 'mac/install/PREBUILT-SHA256SUMS').write_text(
         ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n' for p in (image, kernel)))
     for name, value in {'product': 'piano', 'is-userspace': 'yes', 'unlocked': 'yes', 'current-slot': 'b', 'slot-unbootable:a': 'no',
                         'slot-successful:a': 'yes', 'snapshot-update-status': 'none',

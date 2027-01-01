@@ -169,6 +169,15 @@ def build_platform(root, recipes, plan, pins, env):
     return hashes
 
 
+def nobody(root):
+    """A folder with a whoami that names the project: XNU writes the builder's account into the version text every `uname -a` shows."""
+    tools = root / 'tools'
+    tools.mkdir(exist_ok=True)
+    (tools / 'whoami').write_text('#!/bin/sh\necho unixnu-piano\n')
+    (tools / 'whoami').chmod(0o755)
+    return tools
+
+
 def prepare_root(root, context):
     """Keep the compiled objects across a changed patch plan; clean them when the toolchain or config flags changed."""
     config = root / 'build-config.json'
@@ -225,6 +234,7 @@ def build(root, xnu, plan, pins, reference):
     linker.mkdir(exist_ok=True)
     (linker / 'ld').unlink(missing_ok=True)
     (linker / 'ld').symlink_to(ld)
+    env['PATH'] = os.pathsep.join((str(nobody(root)), env['PATH']))
 
     planner = REPO / 'tooling/kc/kc_layout.py'
     natives = REPO / 'tooling/k27/kext'

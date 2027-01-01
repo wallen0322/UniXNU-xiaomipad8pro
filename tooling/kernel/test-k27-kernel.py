@@ -250,6 +250,10 @@ class KernelTests(unittest.TestCase):
         self.assertFalse((root / 'fakeroot-build').exists())
         self.assertEqual(json.loads((root / 'build-config.json').read_text()), {'source': {'a': 2}, 'toolchain': 't2'})
 
+    def test_the_version_text_does_not_name_the_builder(self):
+        path = os.pathsep.join((str(driver.nobody(self.root)), os.environ['PATH']))
+        self.assertEqual(subprocess.check_output(['sh', '-c', 'whoami'], env=dict(os.environ, PATH=path), text=True), 'unixnu-piano\n')
+
     def test_kext_header_scope_and_digest(self):
         for name in driver.KEXT_HEADERS:
             header = self.root / name / 'input.h'

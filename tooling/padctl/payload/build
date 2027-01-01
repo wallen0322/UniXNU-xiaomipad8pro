@@ -361,7 +361,9 @@ def userland(base_tree, release, work, environment):
         tar.extractall(carried, filter='data')
     carried /= 'userland'
     rows = {row[8]: row for row in stage.read_staging(carried)[0]}
-    plan, before = stage.load_manifest(REPO / 'configs/userland.toml'), stage.load_manifest(base_tree / 'configs/userland.toml')
+    plan = stage.load_manifest(REPO / 'configs/userland.toml')
+    before = module(base_tree / 'tooling/userland/stage.py').load_manifest(base_tree / 'configs/userland.toml')   # by its own program: with its own sources
+    sys.path.pop(0)
     old = {(unit['name'], f['dest']): recipe(base_tree, f) for unit in before['units'] for f in unit['files']}
     cache, kept, ours = fresh(work / 'unit-cache'), {}, []
     for unit in plan['units']:

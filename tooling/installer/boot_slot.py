@@ -13,10 +13,14 @@ The installer environment runs this file, `boot_slot.py ESP_DEVICE`. In both cop
 bits of boot_a's entry, that bit of boot_b's and the two CRCs over them, or nothing at all.
 
 `boot_slot.py home` has the bootloader go back to slot A when the installer was started from boot_b (tooling/padctl): any restart then leads
-to slot A, and the installer finds the slots as it wants them."""
+to slot A, and the installer finds the slots as it wants them.
+
+`boot_slot.py state` tells the computer which tablet this is and how its slots stand, before anything is copied. It only reads."""
 from collections import namedtuple
 from contextlib import closing
 from dataclasses import dataclass
+import hashlib
+import json
 import mmap
 import os
 import re
@@ -281,11 +285,16 @@ def boot_disk(shell, name='boot_a'):
     return disk, sector, (int(uevent['PARTN']), first, first + count - 1)
 
 
+def started_slot(shell):
+    """The slot suffix the bootloader gave this kernel, '' when it gave none."""
+    cmdline = shell.path(ABL_CMDLINE)
+    return cmdline_words(cmdline.read_text()).get('androidboot.slot_suffix', '') if cmdline.is_file() else ''
+
+
 def mark_live(shell, esp_device):
     """mark() on the disk the kernel has boot_a on."""
     name, sector, boot_a = boot_disk(shell)
-    cmdline = shell.path(ABL_CMDLINE)
-    started = cmdline_words(cmdline.read_text()).get('androidboot.slot_suffix', '') if cmdline.is_file() else ''
+    started = started_slot(shell)
     with closing(Disk(shell.path('/dev/' + name), sector)) as disk:
         return mark(disk, boot_a, lambda copies: keep_on_esp(shell, esp_device, '/dev/' + name, sector, copies), started)
 
@@ -359,8 +368,24 @@ def go_home(shell):
     print(f'slot {other} ' + ('is now' if done else 'was already') + f' marked as unbootable: the bootloader goes back to slot {board.SLOT}')
 
 
+def state(shell):
+    """What a computer checks the installer it talks to by (tooling/padctl/install.go meet): the tablet, by the hash of its serial number that
+    the computer keeps too; the slot the bootloader started it from, and the one that starts next; why nothing may go on, if so; and the sum of
+    the boot partition it may have written."""
+    def text(name):
+        path = shell.path(name)
+        return path.read_text().strip() or name if path.exists() else ''
+    slots, other = LocalFastboot(shell, CFG['disk']), 'ba'['ab'.index(board.SLOT)]
+    with shell.path(f'/dev/disk/by-partlabel/boot_{other}').open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    return dict(tablet=hashlib.sha256(slots.serialno().encode()).hexdigest()[:12], started=started_slot(shell).removeprefix('_'),
+                next=local.starts(slots.marks()) or '', stopped=text(HOLD) or text(FAILED), target=digest)
+
+
 if __name__ == '__main__':
     if sys.argv[1] == 'home':
         go_home(LocalSerial())
+    elif sys.argv[1] == 'state':
+        print(json.dumps(state(LocalSerial())))
     else:
         main(LocalSerial(), sys.argv[1])

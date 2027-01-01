@@ -6,6 +6,7 @@
 """The mark on boot_a's GPT entry, on tables built here in the shape of the tablet's: what changes, every refusal, a power
 cut at every write, and writes that do not read back."""
 import contextlib
+import hashlib
 import io
 from itertools import product
 from pathlib import Path
@@ -519,6 +520,26 @@ class OnTheTablet(unittest.TestCase):
         self.assertEqual(self.stored(), image(IN_B))
         with self.assertRaisesRegex(local.Refusal, 'one copy is broken'):
             local.no_hold(self.shell)
+
+    def test_the_state_a_computer_asks_for(self):
+        def state():
+            return boot_slot.state(self.shell)
+        self.store(image(IN_B))
+        held = b'ANDROID!' + bytes(56) + b'rdinit=/init piano.installer=1\0'
+        self.home(held)
+        (self.root / 'run/piano/abl-cmdline').write_text('quiet androidboot.serialno=AAA androidboot.slot_suffix=_b\n')
+        before = self.stored()
+        self.assertEqual(state(), dict(tablet=hashlib.sha256(b'AAA').hexdigest()[:12], started='b', next='a', stopped='',
+                                       target=hashlib.sha256(held).hexdigest()))
+        self.assertEqual(self.stored(), before)
+        self.store(image(IN_B))   # before, or without, the way back
+        self.assertEqual(state()['next'], 'b')
+        self.store(image(BOTH))
+        self.assertEqual(state()['next'], '')
+        (self.root / 'run/piano/home-failed').write_text('slot a has no mark\n')
+        self.assertEqual(state()['stopped'], 'slot a has no mark')
+        (self.root / 'run/installer-hold').write_text('one copy is broken\n')
+        self.assertEqual(state()['stopped'], 'one copy is broken')
 
     def test_the_names_shared_with_the_installer_agree(self):
         import tablet

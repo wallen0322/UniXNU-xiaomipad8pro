@@ -85,7 +85,6 @@ with seconds between starts where fixed. Desktop one-shots run once per Aqua ses
 | boot-desk-dev | S once | the USB network address and development desk setup (`/private/var/piano/desk-dev.sh auto`) |
 | boot-quiet | S load | launchd overrides of services this tablet has no hardware for |
 | brightness-sync | S failure adaptive | brightness slider to panel, and after wake |
-| computer-name | S once | a tablet with only the product's name gets one of its own |
 | data-concurrent | S load | concurrent I/O on the Data volume |
 | desktop-ux | S once | the desktop services this tablet uses |
 | first-login | S while its queue has entries, adaptive | per account: Piano Monitor's login item |

@@ -327,17 +327,6 @@ dest = "/usr/local/libexec/piano-account-agents"
 mode = "0755"
 
 [[unit]]
-name = "piano-computer-name"
-about = "once for each Data volume: a tablet that still has the product's name gets its own, 'Xiaomi Pad 8 Pro (XXXX)', for the network and the account's device list; a name somebody gave stays (tooling/userland/icloud/README.md)"
-default_on = true
-
-[[unit.file]]
-source = "tooling/userland/icloud/piano-computer-name.sh"
-build = "copy"
-dest = "/usr/local/libexec/piano-computer-name"
-mode = "0755"
-
-[[unit]]
 name = "piano-icloud"
 about = "at each desktop login, as the user: one line on whether network, clock, push and the jobs of Calendar, Drive and Photos are ready (tooling/userland/icloud/README.md)"
 default_on = true

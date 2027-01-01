@@ -46,6 +46,29 @@ struct Actions {
     }
     let boot = PanelBoot(probe: probe, request: send)
     let profile = ErhaiProfile.load()
+    // Use an isolated domain so the developer's menu bar choices are never changed.
+    let suite = "com.unixnu.piano-monitor.profile-test.\(UUID())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.register(defaults: profile.defaultPrefs)
+    for key in ["ShowCPU", "showCPU", "showGPU", "showTemp", "ShowMemory", "ShowBarNetwork", "showPower", "ShowPowerOnBattery"] {
+      precondition(profile.defaultPrefs[key] as? Bool == false, key)
+    }
+    precondition(defaults.bool(forKey: PianoOnboardingLaunchPolicy.skipDefaultKey))
+    var menuSample = Sample()
+    menuSample.skinMC = 36000
+    func label() -> String {
+      MenuLabel.reading(sample: menuSample, cpuMhz: 2400, defaults: defaults, includePower: false).text
+    }
+    precondition(label().isEmpty)
+    menuSample.keyboardLinkFailed = true
+    precondition(label() == "⌨⚠")
+    menuSample.keyboardLinkFailed = false
+    defaults.set(true, forKey: "showCPU")
+    precondition(label().hasPrefix("CPU ") && !defaults.bool(forKey: "ShowCPU"))
+    defaults.removeObject(forKey: "showCPU")
+    precondition(label().isEmpty)
+    print("PASS menu icon, keyboard warning and optional readings")
     let rotation = profile.controls.first!
     precondition(rotation.domain == "com.unixnu.piano-rotated" && rotation.key == "Locked")
     precondition(rotation.invert && rotation.notify == rotation.domain + ".prefs")

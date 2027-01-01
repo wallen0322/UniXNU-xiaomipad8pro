@@ -3,7 +3,6 @@
 | File | On the tablet | What it does |
 | --- | --- | --- |
 | `piano-account-agents.sh` | `/usr/local/libexec/piano-account-agents`, a boot task, as root | gives back the iCloud and Find My jobs an old Data seed had off, before anybody logs in |
-| `piano-computer-name.sh` | `/usr/local/libexec/piano-computer-name`, a boot task, as root | gives each tablet its own name once, for the network and the account's device list |
 | `piano-icloud.sh` | `/usr/local/libexec/piano-icloud`, a task of each desktop login, as the user | records whether the local parts are ready |
 | `round_trip.py` | never; runs on the Mac beside the tablet | keeps the result of the attended trial |
 
@@ -37,10 +36,9 @@ twice and its `--rollback` stands.) With a session already up, launchd is told a
 
 ## The name
 
-macOS names every tablet after the product, so two of them looked the same in Finder and in the account's device list.
-`piano-computer-name` replaces only that name, once for each Data volume, with "Xiaomi Pad 8 Pro (XXXX)". XXXX comes from the Wi-Fi
-address in the device tree or, where the tree has the shared placeholder, from a hash of the hardware serial. A name somebody gave
-in System Settings stays.
+macOS manages the computer name and local hostname. The installer and startup tasks leave both values alone, including
+the default name and names with a suffix from an earlier release. The model description is `Xiaomi Pad 8 Pro`.
+The legacy `piano-computer-name.sh` remains in the repository for reference and is excluded from the installation.
 
 ## The readiness line
 
@@ -77,6 +75,7 @@ all, and `mismatch` when it arrives wrong. Keep the record outside git. With the
 ## Tests
 
     nice -n 19 python3 -I -B tooling/userland/icloud/tests/test_account_agents.py
+    nice -n 19 python3 -I -B tooling/userland/icloud/tests/test_account_agents_boot.py
     nice -n 19 python3 -I -B tooling/userland/icloud/tests/test_piano_icloud.py
     nice -n 19 python3 -I -B tooling/userland/icloud/tests/test_round_trip.py
 

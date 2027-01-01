@@ -38,8 +38,24 @@ class FirstLogin(unittest.TestCase):
                 self.assertEqual(tablet.boot(), 0, tablet.said)
             self.assertEqual(tablet.session(), sorted(model.JOBS))
 
-    def test_both_run_once_and_a_failed_run_again(self):
-        self.assertEqual(boot_scripts(), {model.AGENTS.name: 3, model.NAME.name: 3})   # AT_LOAD | ONLY_ONCE
+    def test_only_account_agents_run_at_boot(self):
+        self.assertEqual(boot_scripts(), {model.AGENTS.name: 3})   # AT_LOAD | ONLY_ONCE
+
+
+class ComputerName(unittest.TestCase):
+    def test_model_display_strings(self):
+        for table in ('k27-adt.toml', 'k273-adt.toml'):
+            with self.subTest(table=table), (ROOT / 'configs' / table).open('rb') as stream:
+                product = tomllib.load(stream)['adt']['product']['string']
+                self.assertEqual(product['product-name'], 'Xiaomi Pad 8 Pro')
+                self.assertEqual(product['product-description'], product['product-name'])
+
+    def test_automatic_naming_is_neither_installed_nor_scheduled(self):
+        with (ROOT / 'configs/userland.toml').open('rb') as stream:
+            units = tomllib.load(stream)['unit']
+        sources = {f.get('source') for unit in units for f in unit.get('file', ())}
+        self.assertNotIn(model.NAME.relative_to(ROOT).as_posix(), sources)
+        self.assertNotIn(model.NAME.stem, (JOBS / 'tasks.h').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

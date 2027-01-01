@@ -5,7 +5,6 @@
 # 8ba1bacd308cd8c9f370867ffa0f331450a854c4, see services/NOTICE.full-services-1227.md)
 """Host tests for launchd's overrides: piano-boot-quiet.sh as it is, on a model of launchd, and the Data seed's part
 (services/seed.py). Offline: launchctl, ioreg, pmset, notifyutil and stat are stubs; PlistBuddy is macOS's, on temporary files."""
-import fcntl
 import os
 from pathlib import Path
 import plistlib
@@ -416,6 +415,7 @@ class Accounts(unittest.TestCase):
         self.assertEqual(pad.calls(), ['disable user/501/a.agent'])
 
     def test_another_writer_of_the_files_goes_first(self):
+        import fcntl
         pad = Tablet(self)
         lock = pad.state.parent / 'launchd-overrides.lock'
         lock.parent.mkdir(parents=True, exist_ok=True)
@@ -549,6 +549,7 @@ class Lists(unittest.TestCase):
         chronod GamePolicyAgent GameController.gamecontrollerd WindowManager.agent usernoted siriactionsd weatherd homed tmp_cleaner newsyslog
         smb.preferences apsd routined passd campo aned aneuserd modelmanagerd modelcatalogd ModelCatalogAgent assistantd suggestd tipsd
         newsd gamed amsengagementd intelligenceplatformd PerfPowerServices PerfPowerServicesExtended SoftwareUpdateNotificationManager
+        tccd tccd.system replayd softwareupdated installd system_installd appinstalld appstored appstoreagent storeaccountd accountsd akd
         msrpc.echosvc'''.split()]
 
     def test_the_list_holds_harm_only(self):

@@ -91,9 +91,10 @@ class Account(unittest.TestCase):
     def test_automatic_login_is_a_choice(self):
         entries = seeded()
         self.assertNotIn('private/etc/kcpassword', entries)
-        self.assertEqual(entries[seed.LOGIN], (seed.CLEAN_DESKTOP_LOGIN, 0o644, 0, 0))
-        entries = seeded({seed.LOGIN: plistlib.dumps({'kept': 1})}, auto_login=True)
-        self.assertEqual(entries[seed.LOGIN], ({'kept': 1, **seed.CLEAN_DESKTOP_LOGIN, 'autoLoginUser': 'local'}, 0o644, 0, 0))
+        self.assertNotIn(seed.LOGIN, entries)
+        existing = {'kept': 1, 'TALLogoutSavesState': True, 'LoginwindowLaunchesRelaunchApps': False}
+        entries = seeded({seed.LOGIN: plistlib.dumps(existing)}, auto_login=True)
+        self.assertEqual(entries[seed.LOGIN], ({**existing, 'autoLoginUser': 'local'}, 0o644, 0, 0))
         encoded, *owner = entries['private/etc/kcpassword']
         self.assertEqual(owner, [0o600, 0, 0])
         key = bytes.fromhex('7d895223d2bcddeaa3b91f')
@@ -105,15 +106,32 @@ class Account(unittest.TestCase):
         for auto in (True, False):
             entries = seeded(ORIGINALS, auto_login=auto)
             self.assertFalse([p for p in entries if '/dslocal/nodes/Default/computers/' in p or p.endswith('screensaver.plist')])
-            self.assertLessEqual(set(entries.get(seed.LOGIN, ({},))[0]), {'autoLoginUser', *seed.CLEAN_DESKTOP_LOGIN})
+            self.assertEqual(entries.get(seed.LOGIN, ({},))[0], {'autoLoginUser': 'local'} if auto else {})
             self.assertFalse([p for p, (v, *_) in entries.items() if isinstance(v, dict) and {'mcx_settings', 'mcx_flags'} & set(v)])
 
-    def test_clean_empty_desktop_defaults_disable_window_relaunch(self):
+    def test_siri_and_window_restoration_are_left_to_macos(self):
+        for settings in ({}, {'skip_setup': False}, {'skip_setup': True, 'user': ''}, {'auto_login': True}):
+            with self.subTest(settings):
+                entries = seeded(ORIGINALS, **settings)
+                for root in ('', HOME + '/'):
+                    for domain in ('com.apple.assistant.support', 'com.apple.Siri'):
+                        self.assertNotIn(f'{root}Library/Preferences/{domain}.plist', entries)
+                    self.assertNotIn('NSQuitAlwaysKeepsWindows', entries.get(root + seed.GLOBAL, ({},))[0])
+                self.assertNotIn(f'{HOME}/{seed.LOGIN}', entries)
+                if not settings.get('auto_login'):
+                    self.assertNotIn(seed.LOGIN, entries)
+
+    def test_language_seed_preserves_window_restoration_in_templates(self):
+        key = 'NSQuitAlwaysKeepsWindows'
+        for template, value in (('zh_CN.lproj', True), ('Non_localized', False)):
+            with self.subTest(template=template):
+                entries = seeded({f'{seed.TEMPLATE}/{template}/{seed.GLOBAL}': plistlib.dumps({key: value}),
+                                  seed.GLOBAL: plistlib.dumps({key: not value})})
+                self.assertIs(entries[USER_GLOBAL][0][key], value)
+                self.assertIs(entries[SYSTEM_GLOBAL][0][key], not value)
+
+    def test_first_boot_wallpaper_and_software_update(self):
         entries = seeded(ORIGINALS)
-        self.assertEqual(entries[seed.LOGIN], (seed.CLEAN_DESKTOP_LOGIN, 0o644, 0, 0))
-        self.assertEqual(entries[f'{HOME}/{seed.LOGIN}'], (seed.CLEAN_DESKTOP_LOGIN, 0o600, 501, 20))
-        self.assertIs(entries[USER_GLOBAL][0]['NSQuitAlwaysKeepsWindows'], False)
-        # First-boot pre-seeds: static lock-screen & desktop wallpaper (no 577 MB Aerial download), quiet Siri & SoftwareUpdate.
         guid = entries[ACCOUNT][0]['generateduid'][0]
         self.assertIn(f'{seed.WALLPAPER_DB}/{guid}/Wallpaper.png', entries)
         self.assertIn(f'{seed.WALLPAPER_DB}/FFFFEEEE-DDDD-CCCC-BBBB-AAAA0000005C/Wallpaper.png', entries)
@@ -128,7 +146,6 @@ class Account(unittest.TestCase):
         wp_prefs, *wp_prefs_owner = entries[f'{HOME}/{seed.WALLPAPER_PREFS}']
         self.assertEqual(wp_prefs_owner, [0o600, 501, 20])
         self.assertEqual(wp_prefs, {'SonomaFirstRunMigrationPerformed': True, 'StoreIndexMigrationVersion': 10})
-        self.assertIs(entries[f'{HOME}/{seed.ASSISTANT_PREFS}'][0]['Assistant Enabled'], False)
         self.assertIs(entries[seed.SOFTWARE_UPDATE][0]['AutomaticDownload'], False)
 
     def test_the_tablets_keyboards_are_known_before_the_first_login_window(self):
@@ -148,9 +165,8 @@ class Language(unittest.TestCase):
         self.assertEqual(system, {'AppleLanguages': ['zh-Hans-CN', 'en-CN'], 'AppleLocale': 'zh_CN'})
         account, *owner = entries[USER_GLOBAL]
         self.assertEqual(owner, [0o600, 501, 20])
-        # The template's own values stay; the language, region and clean-desktop window-quit setting are the seed's.
         self.assertEqual(account, {'AppleAntiAliasingThreshold': 4, 'AppleLanguages': ['zh-Hans-CN', 'en-CN'],
-                                   'AppleLocale': 'zh_CN', 'NSQuitAlwaysKeepsWindows': False})
+                                   'AppleLocale': 'zh_CN'})
         sources, *owner = entries[HITOOLBOX]
         self.assertEqual(owner, [0o600, 501, 20])
         self.assertEqual(sources, {
@@ -173,8 +189,7 @@ class Language(unittest.TestCase):
                 entries = seeded(ORIGINALS, **settings)
                 expected = {'AppleLanguages': languages, 'AppleLocale': locale}
                 self.assertEqual(entries[SYSTEM_GLOBAL][0], expected)
-                self.assertEqual(entries[USER_GLOBAL][0], {'AppleAntiAliasingThreshold': 4, **expected,
-                                                           'NSQuitAlwaysKeepsWindows': False})
+                self.assertEqual(entries[USER_GLOBAL][0], {'AppleAntiAliasingThreshold': 4, **expected})
                 self.assertNotIn(HITOOLBOX, entries)
                 self.assertNotIn('private/etc/localtime', entries)
                 self.assertIn(template, seed.user_templates({'user': 'local', **settings}))

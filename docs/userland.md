@@ -67,7 +67,6 @@ This table describes the manifest's defaults. The installed observations above h
 | `piano-update-notices` | `/usr/local/libexec/piano-update-notices` 0755 | on | macOS updates need Apple's personalised boot, which this tablet cannot take, so they are not announced or downloaded. Once per Data store, new or installed: `AutomaticDownload` and `AutomaticallyInstallMacOSUpdates` false, `ConfigDataInstall` and `CriticalUpdateInstall` true where absent; a later choice in System Settings stands. Once a boot: `com.apple.SoftwareUpdateNotificationManager` disabled for each account without an override of its own. XProtect's data and app updates go on as on any Mac | none (a script) |
 | `piano-desktop-ux` | `/usr/local/libexec/piano-desktop-ux` 0755 | on | once a boot it loads the safe desktop-UX daemons and agents (Game Mode, gamepads, Stage Manager, Notification Center, Focus) that launchd has not loaded; one that somebody disabled stays disabled (section 6d) | none (a script) | |
 | `piano-account-agents` | `/usr/local/libexec/piano-account-agents` 0755 | on | once a boot, as root, before anybody logs in: gives iCloud and Find My jobs back that the VM-era seed switched off, in every account and only once ([README](../tooling/userland/icloud/README.md)). `--rollback` undoes it | none (shell) |
-| `piano-computer-name` | `/usr/local/libexec/piano-computer-name` 0755 | on | once for each Data volume: a tablet that still has the product's name gets its own; a name somebody gave stays | none (shell) |
 | `piano-icloud` | `/usr/local/libexec/piano-icloud` 0755 | on | at each desktop login, as the user: records whether what Calendar, Drive and Photos need is ready ([README](../tooling/userland/icloud/README.md)) | none (shell) |
 | `piano-brightness-sync` | `/usr/local/libexec/piano-brightness-sync` 0755 | on | Native automatic brightness. Reports user moves to PianoBacklight and syncs CoreBrightness to the settled automatic level. | its CDHash |
 
@@ -773,6 +772,10 @@ Kill switch: `/private/var/db/piano-userland/desktop-ux/off`; `--status` reads w
 `tooling/userland/test-desktop-ux.py` (stub `launchctl`: the fresh run with and without a GUI session, idempotence, a missing job
 file, another uid, `--status`, a disabled job, the kill switch, and the limits — never an enable, disable or bootout) and
 `tests/desktop4/run-desktop4-host.sh`.
+
+The desktop job leaves the user's window restoration, Siri and accessibility settings alone, including at the login window.
+The startup queue also leaves the computer name and local hostname to macOS. A name assigned by an older kit stays until
+the user changes it in System Settings.
 
 ## 7. Live update
 

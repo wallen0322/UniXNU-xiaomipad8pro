@@ -12,6 +12,7 @@ SETTINGS is the [settings] table of a private recipe (load()):
     time_zone          default by the locale's region
     auto_login         log the account in at boot; default no
 
+Siri and window restoration retain the macOS defaults or the preferences in the templates.
 The password goes into the account's record as macOS stores it, a salted PBKDF2 verifier. A recipe is private: keep it out of
 logs, the ESP and git. What runs at every boot for the accounts of an installed system is piano-setup-pages.sh.
 """
@@ -46,10 +47,6 @@ WALLPAPER_PREFS = 'Library/Preferences/com.apple.wallpaper.plist'
 WALLPAPER_STAMP = 'private/var/db/piano-userland/still-wallpaper-v110-static'
 WALLPAPER_STOCK = 'file://' + quote('/System/Library/Wallpapers/.default/DefaultAerial.jpg')
 WALLPAPER_WHEN = datetime.datetime(2026, 11, 12, 0, 0, 0)
-ASSISTANT_PREFS = 'Library/Preferences/com.apple.assistant.support.plist'
-SIRI_PREFS = 'Library/Preferences/com.apple.Siri.plist'
-# Shipped releases open into an empty desktop instead of relaunching previous sessions' windows via loginwindow TAL / Resume.
-CLEAN_DESKTOP_LOGIN = {'TALLogoutSavesState': False, 'LoginwindowLaunchesRelaunchApps': False}
 
 # With Setup Assistant skipped, the recipe's language goes where the assistant writes it: AppleLanguages and
 # AppleLocale in the system-wide domain (read by the login window) and in the account's.
@@ -170,8 +167,6 @@ def files(settings, originals):
     if not name:
         if settings.get('auto_login'):
             raise ValueError('auto_login requires a user')
-        if skips_setup(settings):
-            yield updated(LOGIN, CLEAN_DESKTOP_LOGIN)
         return
     fault = account_fault(name, settings.get('password', ''))
     if fault:
@@ -203,21 +198,15 @@ def files(settings, originals):
                 if member not in members.setdefault(key, []):
                     members[key].append(member)
             yield updated(group, members, 0o600)
-    system_login = {}
     if skips_setup(settings):
         yield home + '/.skipbuddy', b'', 0o600, uid, 20
         languages, locale, templates = localization(settings)
-        # The home starts from the first localized template present (the Data job): keep its values.
-        copied = next((originals[p] for p in (f'{TEMPLATE}/{t}/{GLOBAL}' for t in templates + ['English.lproj'])
+        # The Data job copies the shared template, then a localized one. Only seed language and region here.
+        copied = next((originals[p] for p in (f'{TEMPLATE}/{t}/{GLOBAL}' for t in templates + ['English.lproj', 'Non_localized'])
                        if p in originals), None)
         values = plistlib.loads(copied) if copied else {}
-        values.update(AppleLanguages=languages, AppleLocale=locale, NSQuitAlwaysKeepsWindows=False)
+        values.update(AppleLanguages=languages, AppleLocale=locale)
         yield f'{home}/{GLOBAL}', plistlib.dumps(values, fmt=plistlib.FMT_BINARY), 0o600, uid, 20
-        copied_login = next((originals[p] for p in (f'{TEMPLATE}/{t}/{LOGIN}' for t in templates + ['English.lproj'])
-                             if p in originals), None)
-        login_values = plistlib.loads(copied_login) if copied_login else {}
-        login_values.update(CLEAN_DESKTOP_LOGIN)
-        yield f'{home}/{LOGIN}', plistlib.dumps(login_values, fmt=plistlib.FMT_BINARY), 0o600, uid, 20
         sources = input_sources(settings.get('language', LANGUAGE))
         if sources:
             yield f'{home}/{HITOOLBOX}', plistlib.dumps(sources, fmt=plistlib.FMT_BINARY), 0o600, uid, 20
@@ -227,20 +216,13 @@ def files(settings, originals):
         yield f'{home}/{WALLPAPER_PREFS}', plistlib.dumps(
             {'SonomaFirstRunMigrationPerformed': True, 'StoreIndexMigrationVersion': 10}, fmt=plistlib.FMT_BINARY), 0o600, uid, 20
         yield WALLPAPER_STAMP, b'', 0o644, 0, 0
-        # Keep Siri / Apple Intelligence background daemons idle on first boot until the user enables them in System Settings.
-        yield f'{home}/{ASSISTANT_PREFS}', plistlib.dumps({'Assistant Enabled': False}, fmt=plistlib.FMT_BINARY), 0o600, uid, 20
-        yield f'{home}/{SIRI_PREFS}', plistlib.dumps({'StatusMenuVisible': False, 'VoiceTriggerUserEnabled': False},
-                                                     fmt=plistlib.FMT_BINARY), 0o600, uid, 20
-        system_login.update(CLEAN_DESKTOP_LOGIN)
     if settings.get('auto_login'):
         key = bytes.fromhex('7d895223d2bcddeaa3b91f')
         padded = password + b'\0'
         padded += bytes(-len(padded) % 12)
         encoded = bytes(b ^ key[i % len(key)] for i, b in enumerate(padded))
         yield 'private/etc/kcpassword', encoded, 0o600, 0, 0
-        system_login['autoLoginUser'] = name
-    if system_login:
-        yield updated(LOGIN, system_login)
+        yield updated(LOGIN, {'autoLoginUser': name})
 
 
 def load(path):
@@ -252,7 +234,7 @@ def load(path):
 
 def originals_script():
     """Guest job: the template's records and preferences that files() adds to. Disk order: read-only OS, raw archive."""
-    sources = ' '.join(map(shlex.quote, (USERS, STAFF, ADMIN, LOGIN)))
+    sources = ' '.join(map(shlex.quote, (USERS, STAFF, ADMIN, LOGIN, GLOBAL)))
     return f'''mount -t apfs -o ro /dev/vda /m
 cd /m/System/Library/Templates/Data
 set --

@@ -35,5 +35,17 @@
       { id: "fastboot", label: "Fastboot", symbol: "wrench.and.screwdriver" },
     ],
   },
-  default_prefs: { ShowPowerOnBattery: true, closedPollIntervalSeconds: 5 },
+  // Start with the menu icon alone. Saved preferences override these defaults.
+  default_prefs: {
+    ShowCPU: false, // CPU load
+    showCPU: false, // CPU clock
+    showGPU: false,
+    showTemp: false,
+    ShowMemory: false,
+    ShowBarNetwork: false,
+    showPower: false,
+    ShowPowerOnBattery: false,
+    closedPollIntervalSeconds: 5,
+    PianoSkipOnboarding: true,
+  },
 }

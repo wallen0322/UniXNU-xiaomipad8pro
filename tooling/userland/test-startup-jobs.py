@@ -70,7 +70,6 @@ NEW = {   # tasks no earlier layout had
     'com.unixnu.piano-setup-pages',
     'com.unixnu.piano-securetoken',
     'com.unixnu.piano-account-agents',
-    'com.unixnu.piano-computer-name',
     'com.unixnu.piano-update-notices',
     'com.unixnu.piano-panel-rate',
     'com.unixnu.piano-wallpaper-sync',

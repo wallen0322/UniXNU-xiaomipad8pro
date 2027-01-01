@@ -218,7 +218,7 @@ def run_tests():
             assert set(h.db()["loaded"]["gui/501"]) == {label for label, _ in GUI} - {"com.apple.chronod"}, h.db()["loaded"]
         assert "com.apple.chronod disabled (gui/501)" in h.run("--status").stdout
 
-        # 8. The kill switch changes nothing (including clean-desktop seeding when local users are present).
+        # 8. The kill switch changes nothing, even with a populated user database.
         users_dir = h.root / "private/var/db/dslocal/nodes/Default/users"
         users_dir.mkdir(parents=True, exist_ok=True)
         home501 = h.root / "var/homes/first"
@@ -255,7 +255,7 @@ def run_tests():
         sys_lw.parent.mkdir(parents=True, exist_ok=True)
         sys_lw.write_bytes(plistlib.dumps({
             "autoLoginUser": "owner",
-            "accessibilitySettings": {"virtualKeyboardOnOff": True, "AssistiveControlType": 2},
+            "accessibilitySettings": {"virtualKeyboardOnOff": True, "AssistiveControlType": 2, "VoiceOver": True},
         }, fmt=plistlib.FMT_BINARY))
         root_prefs = h.root / "private/var/root/Library/Preferences"
         root_prefs.mkdir(parents=True, exist_ok=True)
@@ -292,51 +292,34 @@ def run_tests():
         assert "accessibilitySettings" in plistlib.loads(sys_lw.read_bytes())
         assert plistlib.loads(ua501.read_bytes())["virtualKeyboardOnOff"] is True
 
-        # 9. Clean empty desktop + v1.1.0 OSK retirement one-time upgrade seeding: once kill switch is removed, every
-        #    local user (uid >= 501) gets TALLogoutSavesState=false, LoginwindowLaunchesRelaunchApps=false,
-        #    NSQuitAlwaysKeepsWindows=false, ByHost TALAppsToRelaunchAtLogin cleared, and lingering v1.0.0 Accessibility
-        #    Keyboard flags removed while preserving dwellEnabled / reduceTransparency / autoLoginUser.
+        # 9. No prior receipts: startup must preserve the user's existing settings and
+        #    queued apps, and leave an account with no preferences alone.
         (state / "off").unlink()
         h.reset_db()
+        def stored_preferences():
+            return {p: p.read_bytes() for p in h.root.rglob("*.plist") if "Preferences" in p.parts}
+
+        before = stored_preferences()
         r9 = h.run()
         assert r9.returncode == 0, r9.stdout + r9.stderr
-        assert receipt.is_file() and osk_receipt.is_file()
-        assert plistlib.loads(sys_lw.read_bytes()) == {"autoLoginUser": "owner"}
-        assert plistlib.loads(root_ua.read_bytes()) == {"reduceTransparency": True}
-        assert plistlib.loads(root_ac.read_bytes()) == {"PanelFrame": "kept"}
-        assert plistlib.loads(ua501.read_bytes()) == {"dwellEnabled": True}
-        assert plistlib.loads(ac501.read_bytes()) == {"CustomPanel": 1}
-        assert not (home502 / "Library/Preferences/com.apple.universalaccess.plist").exists()
-        assert plistlib.loads(lw501.read_bytes()) == {
-            "TALLogoutSavesState": False,
-            "LoginwindowLaunchesRelaunchApps": False,
-            "KeptKey": "preserved",
-        }
-        assert plistlib.loads(gp501.read_bytes()) == {
-            "NSQuitAlwaysKeepsWindows": False,
-            "AppleLanguages": ["zh-Hans-CN"],
-        }
-        assert plistlib.loads(bh_relaunch.read_bytes()) == {"ByHostKept": 42}
-        assert plistlib.loads(bh_clean.read_bytes()) == {"Unrelated": "intact"}
-        # uid 502 (which started with no ~/Library/Preferences) also got both clean-desktop plists created.
-        lw502 = home502 / "Library/Preferences/com.apple.loginwindow.plist"
-        gp502 = home502 / "Library/Preferences/.GlobalPreferences.plist"
-        assert plistlib.loads(lw502.read_bytes()) == {
-            "TALLogoutSavesState": False,
-            "LoginwindowLaunchesRelaunchApps": False,
-        }
-        assert plistlib.loads(gp502.read_bytes()) == {"NSQuitAlwaysKeepsWindows": False}
+        assert h.calls()
+        assert stored_preferences() == before
+        assert not receipt.exists() and not osk_receipt.exists()
+        assert not (home502 / "Library").exists()
         assert not (h.root / "var/root/Library").exists() and not (h.root / "var/empty/Library").exists()
 
-        # 10. Idempotent one-time receipt: if a user later turns Resume back on, subsequent boots keep their choice.
-        lw501.write_bytes(plistlib.dumps({"TALLogoutSavesState": True, "LoginwindowLaunchesRelaunchApps": True}))
-        gp501.write_bytes(plistlib.dumps({"NSQuitAlwaysKeepsWindows": True}))
-        bh_relaunch.write_bytes(plistlib.dumps({"TALAppsToRelaunchAtLogin": [{"BundleID": "com.apple.TextEdit"}]}))
-        r10 = h.run()
-        assert r10.returncode == 0, r10.stdout + r10.stderr
-        assert plistlib.loads(lw501.read_bytes())["TALLogoutSavesState"] is True
-        assert plistlib.loads(gp501.read_bytes())["NSQuitAlwaysKeepsWindows"] is True
-        assert len(plistlib.loads(bh_relaunch.read_bytes())["TALAppsToRelaunchAtLogin"]) == 1
+        # 10. A user who turned features off again keeps that choice across upgrades.
+        #     Older installers' receipts are historical, not permission to change anything.
+        receipt.touch()
+        osk_receipt.touch()
+        ua501.write_bytes(plistlib.dumps({"virtualKeyboardOnOff": False, "dwellEnabled": True}))
+        gp501.write_bytes(plistlib.dumps({"NSQuitAlwaysKeepsWindows": False}))
+        before = stored_preferences()
+        for _ in range(2):
+            r10 = h.run()
+            assert r10.returncode == 0, r10.stdout + r10.stderr
+            assert stored_preferences() == before
+            assert receipt.exists() and osk_receipt.exists()
 
     print("ALL 10 HOST UNIT TESTS PASSED (piano-desktop-ux.sh)")
 

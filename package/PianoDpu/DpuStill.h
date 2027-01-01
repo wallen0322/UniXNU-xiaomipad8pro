@@ -256,6 +256,8 @@ struct Still {
     e.hw.withIntrLock([&] {
       e.hw.vsyncArm();
       if (vblank.beginFlip(stretches ? quietFrames() : 0)) storeVsync(true);
+      // With the interrupt: the edge before afterFlush() would otherwise begin one more 30 Hz frame.
+      if (stretches && !video()) still(false);
     });
   }
   void endFlip()

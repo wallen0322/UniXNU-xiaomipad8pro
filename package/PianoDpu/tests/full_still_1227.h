@@ -276,6 +276,22 @@ void penAndResume()
   VERIFY(p.normal() && p.elapsed[0] == 6930 && p.lines[0] == 2310 && !p.cuts);
 }
 
+// An edge between a flip's vsync enable and its flush ends the long frame, and does not begin another.
+void flipLeaves()
+{
+  Panel p;
+  p.start(120);
+  p.advance(12);
+  VERIFY(p.longScan());
+  p.f.still.beginFlip();
+  p.advance(1);
+  VERIFY(p.normal() && !p.cuts);
+  p.f.still.afterFlush();
+  p.f.still.endFlip();
+  p.advance(12);
+  VERIFY(p.longScan() && !p.cuts);
+}
+
 void boundaries()
 {
   Panel p;
@@ -549,6 +565,7 @@ static void testFullStill()
   run("flip and cursor", flushAndCursor);
   run("video", video);
   run("pen and resume", penAndResume);
+  run("flip leaves", flipLeaves);
   run("boundaries", boundaries);
   run("line boundary", lineBoundary);
   run("missed edge", missedEdge);

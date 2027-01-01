@@ -244,7 +244,7 @@ func (u *ui) wifi() {
 	}
 	if u.proxied || u.proxy != "" {
 		u.input("proxy", u.t("代理，主机:端口", "Proxy, host:port"), rect{x, y, w, 138}, false)
-	} else {
+	} else if chosen != nil { // it goes with a network
 		u.plain("proxy", x-24, y, false, u.t("要用代理？", "Use a proxy?"), func() { u.proxied, u.field, u.focus, u.stale = true, "proxy", "", true })
 	}
 	if u.field != "" {

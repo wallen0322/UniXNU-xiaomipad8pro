@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""This repository's own macOS payload, made from a released one: the four archives the installer on the tablet takes, their manifest
+and their sums, in the release's own formats.
+
+    UNIXNU_RESEARCH=CHECKOUTS tooling/padctl/payload/build --release DIR --output DIR [--work DIR] [--base COMMIT] [--jobs N]
+
+--release  the released archives with PREBUILT-SHA256SUMS
+--base     the source they were built from (BASE below)
+--output   where the archives go, with members.txt: every member that is not the release's; outside the repository
+--work     scratch, kept for the next run (default out/payload)
+
+What our commits changed since --base is built here, everything else is the release's, byte for byte:
+
+  kernel     the released archive. A change under patches/k27* needs Apple's Kernel Debug Kit and ld-classic, which are not in Xcode:
+             it is named at the end and is NOT in the kernel.
+  kexts      the drivers a changed source reaches. Each is first built from --base too and must give the released objects: what then
+             differs is our commits and nothing of this Mac.
+  userland   tooling/userland/stage.py --live, with the release's files where neither the recipe nor its inputs changed
+  setup      the device tree of configs/k273-adt.toml, and the userland again
+  link       the kexts with the released kernel and Apple's collection, as the tablet does it (tooling/kc/check-kexts-fit.py)
+
+Needs a Mac with the Xcode the release was made with, and from Homebrew: dtc gnu-sed llvm zstd. The one download is Apple's collection,
+a range of the IPSW pinned in tooling/repro/apple-pieces.json (31 MiB); K273_KC names a copy that is already here.
+Nothing is sent anywhere and no tablet is touched. Commit first: the work tree has to be clean."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import glob
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import urllib.request
+import zlib
+
+REPO = Path(__file__).resolve().parents[3]
+sys.dont_write_bytecode = True
+sys.path[:0] = [str(REPO / 'tooling/installer'), str(REPO / 'tooling/build/support')]
+import apple_pieces  # noqa: E402
+import device_tree  # noqa: E402
+import prebuilt  # noqa: E402
+
+BASE = '413466e9b'   # upstream's v1.3.7
+# As .github/workflows/build.yml builds a release's kexts: no vendor image, no private key file.
+RELEASE_KEXTS = dict(PIANO_GPU_NO_FIRMWARE='1', PIANO_KEYBOARD_NO_FIRMWARE='1', PIANO_TOUCH_NO_FIRMWARE='1', PIANO_POWER_MIPPS='0',
+                     PIANO_AUDIO_SPK='0', PIANO_AUDIO_MIC_NS='0', PIANO_A830_HOST_TESTS='0', PIANO_NO_CCACHE='1')
+RECIPES = ('iokit/DEVELOPMENT/IOPlatformExpert.cpo.json', 'bsd/DEVELOPMENT/bsd_init.o.json')
+KDK_ONLY = re.compile(r"'(TrustCache|CoreEntitlements)/[\w/]+\.h' file not found")
+INCLUDE = re.compile(rb'^\s*#\s*include\s*["<](?:[^">]*/)?([^">/]+)[">]', re.M)
+SOURCES = {'.c', '.cpp', '.h', '.inc', '.S'}
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def git(*args):
+    return subprocess.check_output(['git', '-C', REPO, *args], text=True).strip()
+
+
+def module(path):
+    """The program at PATH as a module. It finds the modules beside it, as when it runs."""
+    sys.path.insert(0, str(path.parent))
+    spec = importlib.util.spec_from_file_location(path.stem.replace('-', '_'), path)
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def fresh(path):
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)
+    return path
+
+
+def logged(command, log, **options):
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open('wb') as out:
+        code = subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, **options).returncode
+    if code:
+        tail = '\n  '.join(log.read_text(errors='replace').splitlines()[-12:])
+        raise ValueError(f'{Path(str(command[-1])).name}: exit status {code}, {log}:\n  {tail}')
+
+
+# ---- the release and its source ----------------------------------------------------------------------------------------------------
+
+def released(source, work):
+    """The released archives, checked against their sums and unpacked into WORK/release."""
+    sums = dict(reversed(line.split('  ', 1)) for line in (source / prebuilt.SUMS_NAME).read_text().splitlines())
+    for name in (prebuilt.MANIFEST_NAME, *prebuilt.ARCHIVE_NAMES.values()):
+        if sha(source / name) != sums.get(name):
+            raise ValueError(f'{source / name}: not the file {prebuilt.SUMS_NAME} lists')
+    version, own = json.loads((source / prebuilt.MANIFEST_NAME).read_text())['version'], (REPO / 'VERSION').read_text().strip()
+    if version != own:
+        raise ValueError(f'the release is {version}, this source {own}')
+    output = fresh(work / 'release')
+    prebuilt.unpack(source, output)
+    return output
+
+
+def source_of(base, work):
+    """The files of the commit BASE in WORK/base. What an earlier run built there stays."""
+    tree, mark = work / 'base', work / 'base/.commit'
+    commit = git('rev-parse', base + '^{commit}')
+    if not mark.is_file() or mark.read_text() != commit:
+        fresh(tree)
+        with subprocess.Popen(['git', '-C', REPO, 'archive', commit], stdout=subprocess.PIPE) as archive:
+            subprocess.run(['tar', '-x', '-C', tree], stdin=archive.stdout, check=True)
+        if archive.returncode:
+            raise ValueError(f'git archive {base} failed')
+        mark.write_text(commit)
+    return tree
+
+
+# ---- what the kexts are compiled with ----------------------------------------------------------------------------------------------
+
+def with_private_slots(text):
+    """IONetworkController.h of the macOS SDK with the four virtual functions Apple took out of it: the family the tablet runs has them
+    in the slots the SDK calls reserved (package/PianoDwc3/PianoUsbNet.cpp, __PRIVATE_SPI__)."""
+    slots = '''#ifdef __PRIVATE_SPI__
+public:
+    virtual IOReturn outputStart(IONetworkInterface *interface, IOOptionBits options);
+    virtual IOReturn setInputPacketPollingEnable(IONetworkInterface *interface, bool enabled);
+    virtual void pollInputPackets(IONetworkInterface *interface, uint32_t maxCount, IOMbufQueue *pollQueue, void *context);
+    virtual IOReturn networkInterfaceNotification(IONetworkInterface *interface, uint32_t type, void *argument);
+private:
+#else
+\\g<0>#endif
+'''
+    text, found = re.subn(r'(?: *OSMetaClassDeclareReservedUnused\( *IONetworkController, *[2-5]\);\n){4}', slots, text)
+    if found != 1:
+        raise ValueError('IONetworkController.h of this SDK has no reserved slots 2 to 5 where they were')
+    return text
+
+
+def header_sets(tree, output):
+    """The four header sets of tooling/k27/kext-sdk.md from the macOS SDK. Three headers with private HID keys are not in it: they are
+    empty here, so a driver that used one of the keys would not compile."""
+    sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
+    headers = Path(sdk) / 'System/Library/Frameworks/Kernel.framework/Headers'
+    fresh(output)
+    for line in (tree / 'tooling/k27/k27-kext-inputs.txt').read_text().split():
+        prefix, _, name = line.removeprefix('headers/').partition('/')
+        if not line.startswith('headers/') or not prefix.startswith(('inc-', 'storage-abi')):
+            continue
+        target, source = output / prefix / name, headers / name.removeprefix('include/')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not source.is_file():
+            target.write_text('#pragma once   // a private header the macOS SDK does not have\n')
+        elif source.name == 'IONetworkController.h':
+            target.write_text(with_private_slots(source.read_text(encoding='latin-1')), encoding='latin-1')
+        else:
+            shutil.copyfile(source, target)
+    return output
+
+
+def kext_inputs(tree, research, work, jobs):
+    """The environment the kext builders of TREE take: XNU's compile recipes and exported headers for the released kernel. They need no
+    KDK. The few kernel sources that do are skipped (make -k), and nothing is linked."""
+    kernel = module(tree / 'tooling/kernel/build-kernel.py')
+    os.environ.update(JOBS=str(jobs), PIANO_K27_GPU_TIER_WC='1', PIANO_K27_ARMDT_OPTIONS='1', K27_BUILD_ROOT=str(work / 'xnu'),
+                      K27_SOURCE_REPO=str(research / 'xnu'), K27_PLATFORM_SOURCE_ROOT=str(research),
+                      K27_BASELINE_DIR=str(research / 'macOS-DroidVM/patches/xnu-12377'))
+    environment, tools = kernel.toolchain()
+    done = work / 'xnu/done.json'
+    key = dict(tools=tools, tree=(tree / '.commit').read_text())
+    if not done.is_file() or json.loads(done.read_text())['key'] != key:
+        fresh(work / 'xnu')
+        say('xnu: patching, then its headers and compile recipes (about 3 minutes)')
+        xnu = Path(subprocess.check_output([sys.executable, '-B', tree / 'tooling/kernel/build-kernel.py', '--line', 'k273', '--source-only'],
+                                           text=True).strip())
+        root = xnu.parent
+        fakeroot = kernel.build_fakeroot(root, xnu, '', kernel.inputs.source_pins(), environment)
+        (root / 'linker').mkdir()
+        (root / 'linker/ld').symlink_to(subprocess.check_output(['xcrun', '-f', 'ld'], text=True).strip())
+        (root / 'no-kdk').mkdir()
+        log = root / 'compile-recipes.log'
+        with log.open('wb') as out:
+            subprocess.run(['bash', tree / 'tooling/kernel/native-make.sh', 'recipes', xnu, root, fakeroot, root / 'no-kdk',
+                            tree / 'tooling/kernel/vma2-segaddrs.sh'], stdout=out, stderr=subprocess.STDOUT, env=dict(environment, MAKEFLAGS='k'))
+        errors = [line for line in log.read_text(errors='replace').splitlines() if re.search(r'\berror:', line)]
+        if other := [line for line in errors if not KDK_ONLY.search(line)]:
+            raise ValueError(f'XNU: an error that is not the missing KDK, {log}:\n  ' + '\n  '.join(other[:5]))
+        done.write_text(json.dumps(dict(key=key, root=str(root))))
+    root = Path(json.loads(done.read_text())['root'])
+    recipes = root / kernel.OBJ
+    if missing := [name for name in RECIPES if not (recipes / name).is_file()]:
+        raise ValueError(f'XNU made no {missing[0]}, see {root}/compile-recipes.log')
+    headers = header_sets(tree, work / 'kext-headers')
+    return dict(RELEASE_KEXTS, K27_RECIPE_DIR=str(recipes), K27_KEXT_HEADERS=str(headers), K27_HEADER_ROOT=str(headers),
+                K27_KEXT_HEADERS_SHA256=kernel.tree_digest(headers, kernel.KEXT_HEADERS), K27_PRIVATE_HEADERS=str(root / 'xnu/osfmk'),
+                UNIXNU_RESEARCH=str(research), PYTHONDONTWRITEBYTECODE='1')
+
+
+def apple_collection(work):
+    """Apple's kernel collection of the pinned macOS: K273_KC, or read from Apple's server."""
+    pin = json.loads(apple_pieces.PINS.read_text())['kernelcache']
+    place = Path(os.environ.get('K273_KC') or work / 'apple/kc273-mac17j.bin')
+    if not place.is_file() and not os.environ.get('K273_KC'):
+        row = next(row for row in apple_pieces.rows() if 'kernelcache' in row['path'])
+        say(f'download: {row["bytes"]} bytes of {row["url"]}')
+        request = urllib.request.Request(row['url'], headers={'Range': f'bytes={row["offset"]}-{row["offset"] + row["bytes"] - 1}'})
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            raw = answer.read(row['bytes'] + 1)
+        if hashlib.sha256(raw).hexdigest() != row['sha256']:
+            raise ValueError('the piece of the IPSW is not the pinned one')
+        data = zlib.decompress(raw, -15)
+        if hashlib.sha256(data).hexdigest() != row['file_sha256']:
+            raise ValueError('the kernelcache is not the pinned one')
+        place.parent.mkdir(parents=True, exist_ok=True)
+        member = place.with_name('kernelcache')
+        member.write_bytes(data)
+        subprocess.run([sys.executable, '-B', REPO / 'tooling/k273/decompress-kernelcache.py', member, place, '--sha256', pin['sha256']],
+                       check=True, stdout=subprocess.DEVNULL)
+        member.unlink()
+    if sha(place) != pin['sha256']:
+        raise ValueError(f'{place}: not the collection of {apple_pieces.PINS.name}')
+    return place
+
+
+# ---- the kexts ---------------------------------------------------------------------------------------------------------------------
+
+def reached(changed, files):
+    """The names of the files that CHANGED, {name}, reaches through #include in FILES, {path: bytes}."""
+    includes = {}
+    for path, data in files.items():
+        includes.setdefault(Path(path).name, set()).update(name.decode() for name in INCLUDE.findall(data))
+    names = set(changed)
+    while grown := {name for name, wants in includes.items() if name not in names and wants & names}:
+        names |= grown
+    return names
+
+
+def changed_kexts(tree, base):
+    """{kext: its builder} of the drivers a source that changed since BASE is compiled into."""
+    paths = [Path(line) for line in git('diff', '--name-only', base, 'HEAD', '--', 'package', 'tooling/k27', 'firmware/known-sets').splitlines()]
+    builders = {}
+    for path in sorted((REPO / 'tooling/k27').glob('build-native-*.sh')):
+        text = path.read_text()
+        if found := re.search(r'build-native-kext\.py" (\w+)', text):
+            builders[found[1]] = path, text
+    shared = {'build-native-kext.py', 'NativeKextGlue.cpp', 'k27-sdk-env.sh'}
+    if touched := [str(path) for path in paths if path.name in shared or path.parts[0] == 'firmware']:
+        raise ValueError(f'{", ".join(touched)}: every kext depends on this, and the release\'s no longer match')
+    sources = {path: path.read_bytes() for path in (REPO / 'package').rglob('*') if path.suffix in SOURCES and 'tests' not in path.parts}
+    names = reached({path.name for path in paths if path.suffix in SOURCES and 'tests' not in path.parts}, sources)
+    own = {path.name for path in paths}
+    return {name: path.relative_to(REPO) for name, (path, text) in builders.items()
+            if path.name in own or names & set(re.findall(r'/([\w.-]+\.(?:c|cpp|S))\b', text))}
+
+
+def objects(tree, name):
+    place = tree / 'out/native-kexts' / name
+    return [place / Path(path).name for path in json.loads((place / 'objects.json').read_text())]
+
+
+def kexts(base_tree, base, release, output, environment, collection, work, jobs, neutral):
+    environment = {**os.environ, **environment, 'K27_KERNEL': str(release / prebuilt.KERNEL),
+                   'KC_BASE': str(collection), 'K273_KC': str(collection), 'K27_KC': str(collection)}
+    ours = changed_kexts(base_tree, base)
+    runs = [(tree, builder) for tree, where in ((base_tree, 'base'), (REPO, 'own')) for name, builder in ours.items()
+            if where == 'own' or (base_tree / builder).is_file()]
+    say(f'kexts: {" ".join(ours)}, each with its host tests, from the release\'s source and from ours')
+    with ThreadPoolExecutor(jobs) as pool:
+        for job in [pool.submit(logged, ['bash', builder], work / 'log' / tree.name / f'{builder.stem}.log', cwd=tree, env=environment)
+                    for tree, builder in runs]:
+            job.result()
+    for name in ours:
+        place = output / 'native-kexts' / name
+        if place.is_dir():
+            for path in objects(base_tree, name):
+                if neutral(path.read_bytes()) != (place / path.name).read_bytes():
+                    raise ValueError(f'{name}: {path.name} built from {base} is not the released one: another toolchain or another source')
+        fresh(place)
+        built = objects(REPO, name)
+        for path in built:
+            (place / path.name).write_bytes(neutral(path.read_bytes()))
+        (place / 'objects.json').write_text(json.dumps([path.name for path in built], indent=1) + '\n')
+
+
+# ---- the userland ------------------------------------------------------------------------------------------------------------------
+
+def recipe(tree, f):
+    """What the file F of a manifest is made from in TREE: its own lines there, and the digest of every input."""
+    patterns = [*f['sources'], *f['inputs']]
+    paths = sorted({path for pattern in patterns for path in glob.glob(str(tree / pattern)) if Path(path).is_file()})
+    return {key: value for key, value in f.items() if key != 'inputs'}, {str(Path(path).relative_to(tree)): sha(path) for path in paths}
+
+
+def userland(base_tree, release, work, environment):
+    """WORK/userland/live, as the release's packer takes it."""
+    stage = module(REPO / 'tooling/userland/stage.py')
+    carried = fresh(work / 'carried')
+    with tarfile.open(release / 'userland/userland-update.tar') as tar:
+        tar.extractall(carried, filter='data')
+    carried /= 'userland'
+    rows = {row[8]: row for row in stage.read_staging(carried)[0]}
+    plan, before = stage.load_manifest(REPO / 'configs/userland.toml'), stage.load_manifest(base_tree / 'configs/userland.toml')
+    old = {(unit['name'], f['dest']): recipe(base_tree, f) for unit in before['units'] for f in unit['files']}
+    cache, kept, ours = fresh(work / 'unit-cache'), {}, []
+    for unit in plan['units']:
+        for f in () if unit['planned'] else unit['files']:
+            row = rows.get(f['dest'])
+            if row is None or old.get((unit['name'], f['dest'])) != recipe(REPO, f):
+                ours.append(f['dest'])
+                continue
+            kept[f['dest']] = row[6]
+            if f['build'] == 'copy':
+                continue
+            # stage.py takes a file whose recipe, inputs and toolchain are known from its cache: here that is the released file.
+            inputs = {Path(path) for pattern in f['inputs'] for path in glob.glob(str(REPO / pattern)) if Path(path).is_file()}
+            inputs = [REPO / path for path in f['sources']] + sorted(inputs) if f['build'] == 'cc' else sorted(inputs)
+            entry = cache / stage.unit_key(f, inputs)
+            entry.mkdir(exist_ok=True)
+            shutil.copyfile(carried / row[7], entry / 'file')
+            (entry / 'meta.json').write_text(json.dumps(dict(sha256=row[6], mode=0o755)))
+    names = {unit['name'] for unit in plan['units']} | set(plan['addons'])
+    gone = sorted({row[0] for row in rows.values()} - names)
+    say(f'userland: {len(ours)} files of ours, {len(kept)} of the release, its camera and Metal units; dropped: {" ".join(gone) or "nothing"}')
+    # The tablet makes its own trust cache of the package. stage.py wants one to pair with: an empty one.
+    trust = work / 'no-trust'
+    trust.write_bytes(struct.pack('<2II16sI', 1, 8, 2, bytes(16), 0))
+    live = fresh(work / 'userland') / 'live'
+    drops = [word for name in gone for word in ('--drop', name)]
+    logged([sys.executable, '-B', REPO / 'tooling/userland/stage.py', '--installed-trust', trust, '--carry', carried, *drops, '--live', live],
+           work / 'log/userland.log', cwd=REPO, env={**os.environ, **environment, 'PIANO_UNIT_CACHE': str(cache), 'PIANO_NPU_RUNTIME': 'off'})
+    made = {row[8]: row[6] for row in stage.read_staging(live / 'staging')[0]}
+    if wrong := [dest for dest, digest in kept.items() if made.get(dest) != digest]:
+        raise ValueError(f'userland: not the release\'s bytes: {wrong[:5]}')
+    return live
+
+
+# ---- the device tree, the archives and what is in them ------------------------------------------------------------------------------
+
+def kernel_adt(tree, work):
+    """The device tree of TREE's configuration, without a tablet's values."""
+    packer = runpy.run_path(str(tree / 'tooling/release/pack-maint-release.py'))
+    return device_tree.blank(packer['device_tree'](fresh(work / 'adt')).read_bytes())
+
+
+def members(source):
+    """{member: digest} of the four archives in SOURCE, and of every file inside userland-update.tar."""
+    found = {}
+    for name in prebuilt.ARCHIVE_NAMES.values():
+        for member, data in prebuilt.read_archive(source / name).items():
+            found[member] = hashlib.sha256(data).hexdigest()
+            if member == 'userland/userland-update.tar':
+                with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                    for inner in filter(tarfile.TarInfo.isfile, tar):
+                        found[f'{member}/{inner.name}'] = hashlib.sha256(tar.extractfile(inner).read()).hexdigest()
+    return found
+
+
+def compared(before, after):
+    """The lines of members.txt: what is ours, and how much is the release's."""
+    lines = [f'{"new" if name not in before else "gone" if name not in after else "ours"}\t{after.get(name, "-")}\t{name}'
+             for name in sorted(before.keys() | after.keys()) if before.get(name) != after.get(name)]
+    same = sum(before[name] == after.get(name) for name in before)
+    return [*lines, f'release\t{same} members, byte for byte']
+
+
+def traces(output, places):
+    """The files under OUTPUT that name one of PLACES, folders of this Mac."""
+    words = [str(place).encode() for place in places]
+    return [str(path.relative_to(output)) for path in sorted(output.rglob('*')) if path.is_file() and any(word in path.read_bytes() for word in words)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--release', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--work', type=Path, default=REPO / 'out/payload')
+    parser.add_argument('--base', default=BASE)
+    parser.add_argument('--jobs', type=int, default=4)
+    args = parser.parse_args()
+    source, dist, work = args.release.resolve(), args.output.resolve(), args.work.resolve()
+    if sys.platform != 'darwin' or not os.environ.get('UNIXNU_RESEARCH'):
+        parser.error('needs a Mac, and UNIXNU_RESEARCH: the checkouts of scripts/fetch-pins.py')
+    if dist.is_relative_to(REPO) or dist == source:
+        parser.error('--output has to be outside the repository, and not the release itself')
+    if changes := git('status', '--porcelain'):
+        raise ValueError(f'not committed, so nobody could make it again:\n{changes}')
+    research, revision = Path(os.environ['UNIXNU_RESEARCH']).resolve(), git('rev-parse', 'HEAD')
+    work.mkdir(parents=True, exist_ok=True)
+
+    release, base_tree = released(source, work), source_of(args.base, work)
+    environment = kext_inputs(base_tree, research, work, args.jobs)
+    collection = apple_collection(work)
+    output = work / 'output'
+    shutil.rmtree(output, ignore_errors=True)
+    shutil.copytree(release, output)
+    neutral = runpy.run_path(str(REPO / 'tooling/release/pack-maint-release.py'))['neutral']
+    kexts(base_tree, args.base, release, output, environment, collection, work, args.jobs, neutral)
+    live = userland(base_tree, release, work, environment)
+    for folder in ('setup', 'userland'):
+        for name in ('userland-update.tar', 'apply-update.sh'):
+            shutil.copyfile(live / name, output / folder / name)
+    os.environ['UNIXNU_RESEARCH'] = str(research)
+    if kernel_adt(base_tree, work) != (release / 'setup/kernel.adt').read_bytes():
+        raise ValueError(f'the device tree made from {args.base} is not the released one')
+    (output / 'setup/kernel.adt').write_bytes(kernel_adt(REPO, work))
+    shutil.rmtree(work / 'content', ignore_errors=True)
+    with tarfile.open(live / 'userland-update.tar') as tar:
+        tar.extractall(work / 'content', filter='data')
+    if named := traces(output, (REPO, work, research)) + traces(work / 'content', (REPO, work, research)):
+        raise ValueError(f'a folder of this Mac is named in {", ".join(named[:5])}')
+
+    say('link: as the tablet does it')
+    fit = subprocess.run([sys.executable, '-B', REPO / 'tooling/kc/check-kexts-fit.py', output / 'native-kexts', '--base', collection,
+                          '--kernel', output / prebuilt.KERNEL], text=True, capture_output=True)
+    (work / 'log/link.log').write_text(fit.stdout + fit.stderr)
+    if fit.returncode:
+        raise ValueError(f'the kernel collection does not link:\n{fit.stdout}{fit.stderr}')
+    say('  ' + fit.stdout.strip().splitlines()[-1])
+
+    fresh(dist)
+    shutil.copyfile(source / prebuilt.ARCHIVE_NAMES['kernel'], dist / prebuilt.ARCHIVE_NAMES['kernel'])
+    prebuilt.pack(output, dist, revision, ('kexts', 'userland', 'setup'))
+    prebuilt.seal(dist, revision)
+    prebuilt.verify_clean_prebuilt(dist, installer=False)
+    lines = compared(members(source), members(dist))
+    lines += [f'NOT IN THE KERNEL, which is the released one\t{path}'
+              for path in git('diff', '--name-only', args.base, 'HEAD', '--', 'patches').splitlines() if path.endswith('.patch')]
+    (dist / 'members.txt').write_text('\n'.join(lines) + '\n')
+    say('\n'.join(lines))
+    say((dist / prebuilt.SUMS_NAME).read_text().rstrip())
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f'payload/build: {error}')

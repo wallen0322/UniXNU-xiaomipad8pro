@@ -242,7 +242,11 @@ class LocalFastboot:
 
     def sysfs(self, name):
         for uevent in sorted(self.shell.path('/sys/class/block').glob('*/uevent')):
-            if f'PARTNAME={name}\n' in read_uevent(uevent.parent) + '\n':
+            try:
+                text = read_uevent(uevent.parent)
+            except FileNotFoundError:   # Android's partitions come and go here while stock_firmware.py reads them at the start
+                continue
+            if f'PARTNAME={name}\n' in text + '\n':
                 return uevent.parent
         raise ValueError(f'No partition named {name}')
 

@@ -129,6 +129,19 @@ class Partitions(unittest.TestCase):
         (other / 'uevent').write_bytes(b'DEVNAME=sda1\nPARTN=1\nPARTNAME=' + local.kernel_name('数据é盘').encode('latin-1') + b'\n')
         self.assertEqual(self.fastboot.active_slot(), 'a')
 
+    def test_a_device_that_goes_during_the_search_does_not_end_it(self):
+        gone = self.root / 'sys/class/block/dm-0'
+        gone.mkdir()
+        (gone / 'uevent').write_text('MAJOR=254\nDEVNAME=dm-0\nDEVTYPE=disk\n')
+        read = local.read_uevent
+
+        def removed_meanwhile(place):
+            if place == gone:
+                (gone / 'uevent').unlink()
+            return read(place)
+        with mock.patch.object(local, 'read_uevent', removed_meanwhile):
+            self.assertEqual(self.fastboot.sysfs('boot_a').name, 'sdc12')
+
     def test_a_table_that_names_no_slot_or_both_is_refused(self):
         for slots in ({12: '0' * 16, 48: '0' * 16}, {12: SLOTS[12], 48: SLOTS[12]}):
             self.shell.slots = slots

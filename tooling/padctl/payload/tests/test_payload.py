@@ -43,6 +43,14 @@ class Payload(unittest.TestCase):
         self.assertEqual(build.reached({'Low.h'}, files), {'Low.h', 'Middle.h', 'Driver.cpp'})
         self.assertEqual(build.reached(set(), files), set())
 
+    def test_a_known_set_reaches_the_drivers_that_read_what_changed(self):
+        known = {'id': 'os4', 'files': [{'name': 'adsp.mdt'}], 'mca': {'ids': {'pps': '0x21017'}}}
+        self.assertEqual(build.known_set_mark(known, {**known, 'mca': {'ids': {'pps': '0x21018'}}}), '/PianoMca.c')
+        self.assertEqual(build.known_set_mark(known, {**known, 'files': []}), 'make-fwset-header.py')
+        self.assertEqual(build.known_set_mark({}, known), 'make-fwset-header.py')
+        builders = {path.name for path in (build.REPO / 'tooling/k27').glob('build-native-*.sh') if '/PianoMca.c' in path.read_text()}
+        self.assertEqual(builders, {'build-native-piano-power.sh'})
+
     def test_only_the_missing_kdk_is_an_accepted_xnu_error(self):
         self.assertTrue(build.KDK_ONLY.search("pmap_cs.h:82:10: fatal error: 'TrustCache/API.h' file not found"))
         self.assertTrue(build.KDK_ONLY.search("amfi.h:35:10: fatal error: 'CoreEntitlements/V2/API.h' file not found"))

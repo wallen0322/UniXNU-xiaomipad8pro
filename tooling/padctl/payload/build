@@ -259,6 +259,18 @@ def reached(changed, files):
     return names
 
 
+def known_set_mark(before, after):
+    """What a driver's builder names when the known set BEFORE, now AFTER, is compiled into it: the codec of the charger's property ids
+    for the 'mca' block alone (no other driver reads it), the generator of the tables for anything else."""
+    rest = [{key: value for key, value in known.items() if key != 'mca'} for known in (before, after)]
+    return '/PianoMca.c' if rest[0] == rest[1] else 'make-fwset-header.py'
+
+
+def known_set_at(commit, path):
+    """The known set PATH at COMMIT, {} where it has none."""
+    return json.loads(git('show', f'{commit}:{path}')) if git('ls-tree', '--name-only', commit, '--', path) else {}
+
+
 def changed_kexts(tree, base):
     """{kext: its builder} of the drivers a source that changed since BASE is compiled into."""
     paths = [Path(line) for line in git('diff', '--name-only', base, 'HEAD', '--', 'package', 'tooling/k27', 'firmware/known-sets').splitlines()]
@@ -268,13 +280,15 @@ def changed_kexts(tree, base):
         if found := re.search(r'build-native-kext\.py" (\w+)', text):
             builders[found[1]] = path, text
     shared = {'build-native-kext.py', 'NativeKextGlue.cpp', 'k27-sdk-env.sh'}
-    if touched := [str(path) for path in paths if path.name in shared or path.parts[0] == 'firmware']:
+    if touched := [str(path) for path in paths if path.name in shared]:
         raise ValueError(f'{", ".join(touched)}: every kext depends on this, and the release\'s no longer match')
     sources = {path: path.read_bytes() for path in (REPO / 'package').rglob('*') if path.suffix in SOURCES and 'tests' not in path.parts}
     names = reached({path.name for path in paths if path.suffix in SOURCES and 'tests' not in path.parts}, sources)
     own = {path.name for path in paths}
+    marks = {known_set_mark(known_set_at(base, path), known_set_at('HEAD', path))
+             for path in paths if path.parts[0] == 'firmware' and path.suffix == '.json'}
     return {name: path.relative_to(REPO) for name, (path, text) in builders.items()
-            if path.name in own or names & set(re.findall(r'/([\w.-]+\.(?:c|cpp|S))\b', text))}
+            if path.name in own or any(mark in text for mark in marks) or names & set(re.findall(r'/([\w.-]+\.(?:c|cpp|S))\b', text))}
 
 
 def uuid_of(path):

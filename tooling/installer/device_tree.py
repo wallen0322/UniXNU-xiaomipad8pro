@@ -96,6 +96,14 @@ def with_product(data, template):
     return boot_args.serialize(root)
 
 
+def with_pins(data, pins):
+    """DATA with PINS, {property of /chosen: value}: this tablet's own files (own_files.py), which the drivers check by them."""
+    root, chosen = _load(data)
+    for name, value in pins.items():
+        put(chosen, name, value)
+    return boot_args.serialize(root)
+
+
 def blank(data):
     """The device tree DATA as a release has it: no tablet's values, and no volumes."""
     root, chosen = _load(data)
@@ -111,7 +119,7 @@ def blank(data):
     if len(UUID.findall(matching)) != 1:
         raise ValueError('the device tree does not name one root volume')
     put(chosen, 'root-matching', UUID.sub(b'00000000-0000-0000-0000-000000000000', matching))
-    chosen[0][:] = [p for p in chosen[0] if p[0] != 'owner-systemos-uuid']
+    chosen[0][:] = [p for p in chosen[0] if p[0] != 'owner-systemos-uuid' and not (p[0].startswith('piano-') and p[0].endswith('-pin'))]
     return boot_args.serialize(root)
 
 

@@ -32,6 +32,7 @@ import device_tree
 import macos_release
 import menu_config
 import network
+import own_files
 import release_files
 import stock_firmware
 import transfer
@@ -461,12 +462,13 @@ def programs(release, output, work):
     return files, trust_gate.inventory_records(stream)
 
 
-def kernel_arguments(window, known):
-    """The shipped arguments. boot_tree adds which version runs and which package of programs goes with it (piano-update.sh)."""
+def kernel_arguments(window, known, finger=False):
+    """The shipped arguments. boot_tree adds which version runs and which package of programs goes with it (piano-update.sh). FINGER: this
+    tablet's Android has the fingerprint sensor's files, without which its driver has nothing to do."""
     args = [*boot.arguments(window)]
     if known['short_name'] != 'os3':
         args.append('piano-fwset=' + known['short_name'])
-    return args
+    return args + [own_files.FINGERPRINT_ARGUMENT] * finger
 
 
 def boot_tree(release, output, work, record, seed, roots, apple, kernelcache, before=(), adopted=None):
@@ -483,6 +485,11 @@ def boot_tree(release, output, work, record, seed, roots, apple, kernelcache, be
         kc = collection(output, kernelcache, reader, known, release.status)
         release.status('drivers')
         driver_files(kc, reader, known, tree)
+        own, finger = own_files.for_drivers(reader), bool(own_files.fingerprint(reader))
+    for path, data in own.items():
+        place = tree / run_time_firmware.ESP_DIR / path
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_bytes(data)
     release.status('payload')
     apply = setup / userland_seed.APPLY
     if adopted:
@@ -495,9 +502,9 @@ def boot_tree(release, output, work, record, seed, roots, apple, kernelcache, be
                                          (kc.read_bytes(), trust, (setup / 'kernel.adt').read_bytes(), apply.read_bytes())))[:8]
     version = f'{release.version}-{mark}'
     folder = f'{menu_config.PAYLOADS}/v-{version}'
-    own = adopted.arguments if adopted else kernel_arguments(Window(**record['store']), known)
+    arguments = adopted.arguments if adopted else kernel_arguments(Window(**record['store']), known, finger)
     # First: kern.bootargs, where macOS's piano-update reads them, ends after 1023 bytes.
-    shipped = ['piano-version=' + version, 'piano-userland=' + userland_seed.digest(apply.read_bytes()), *own]
+    shipped = ['piano-version=' + version, 'piano-userland=' + userland_seed.digest(apply.read_bytes()), *arguments]
     menu, line = release.menu(folder, ' '.join(shipped))
     keep = adopted.added if adopted else ()
     words, tail = boot_args.fit(line.split(), menu_config.MACOS, extra_tail_keys=keep)
@@ -505,6 +512,7 @@ def boot_tree(release, output, work, record, seed, roots, apple, kernelcache, be
     template = (setup / 'kernel.adt').read_bytes()
     adt = (device_tree.with_product(adopted.adt, template) if adopted else
            device_tree.personalise(template, release.identity, release.hw_serial, record['boot']))
+    adt = device_tree.with_pins(adt, own_files.pins(own))
     if tail:
         adt = boot_args.with_set(adt, menu_config.MACOS, tail)
     parts['.adt'] = adt
@@ -591,6 +599,10 @@ class Making:
             overlay.unlink(missing_ok=True)
             account_seed.overlay(overlay, self.settings, archive)
             userland_seed.add(overlay, userland_seed.read(self.output / 'setup' / userland_seed.PACKAGE))
+            with stock_firmware.stock(release.shell) as reader:
+                finger = own_files.fingerprint(reader)
+            if finger:
+                own_files.add_fingerprint(overlay, finger, self.settings.get('user'))
             self.recipe['overlay'] = overlay
         release.status('volumes')
         return images

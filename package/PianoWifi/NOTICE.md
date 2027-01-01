@@ -29,3 +29,9 @@ Copyright (c) 2026 sqlsec and the Snapdragon Hackintosh contributors (`LICENSES/
   and `awdl_build_addba_action`, re-expressed in `WifiAwdlBridge.h` (`handleBaAction`, `buildBaResponse`, reorder-queue
   update) with the `awdl_bridge_host` checks. The reference's bulk hardware-data-path stall fallback has no counterpart in
   Piano's WMI data TX path, whose bounded NO_ACK retries and slot timeouts stand.
+
+## A network that became open
+
+yzddmr6/onepluspad-2pro-macos at cbb71e9771acabee8704ff1cb90c0aa7cf33ed0e (BSD-2-Clause-Patent, copyright (c) 2026 yzddMr6 and
+contributors; co-author cyq1017): in `WifiWmi.h` a whole, named beacon replaces the security of its scan entry, with the checks
+of `tests/wmi_host.cpp` (`testScanAddRenameAndHidden`). Piano's separate RSNXE copy is replaced in the same step.

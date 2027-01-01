@@ -772,7 +772,9 @@ class StockH4 {
 
   // ---- Vendor commands: Broadcom's and Apple's SRS (0xfdd0, two sub-opcodes first).
   static constexpr uint16_t kSrs = 0xfdd0, kReadErroneous = 0x0c5a, kWriteErroneous = 0x0c5b;
-  static constexpr uint8_t kChip = 0xb8;   // BCM4388C2, as the daemon reads it
+  // BCM4377. By this id bluetoothd picks the codec of the AirPods' voice link: for the BCM4388C2 (0xb8) stereo AAC-ELD in 2-EV5
+  // alone, which WCN7860 lacks (LMP feature 47) and refuses with 0x11; for this one mono, which 2-EV3 carries.
+  static constexpr uint8_t kChip = 0x92;
   // A Command Complete with up to two bytes after the status. The daemon's parser drops an error without them and then waits
   // 15 s for its time-out.
   static unsigned completion(uint8_t *dst, uint16_t op, uint8_t status, uint8_t credits, bool echo, uint8_t first, uint8_t second)

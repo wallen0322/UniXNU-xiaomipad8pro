@@ -90,3 +90,9 @@ sqlsec and the Snapdragon Hackintosh contributors (text in
 - `tools/stage1-kc/native-bt/test_bt_h4_madv.c` to `tests/stock_h4_host.cpp`
   (`madv`): the controller model with one legacy advertiser adapted to Piano's
   `Port` harness.
+
+### The chip that AirPods' voice link goes by
+
+yzddmr6/onepluspad-2pro-macos pull request 1285, commit f235ddc702997ce0b94e79799b410fe6ab9a01fa by nadelacruz-00
+(BSD-2-Clause-Patent): `StockH4.h` reports chip 0x92 in the three replies that name it, with the vectors of
+`tests/stock_h4_host.cpp`. The donor measured it on another WCN7860 tablet; it has not been measured on Piano.

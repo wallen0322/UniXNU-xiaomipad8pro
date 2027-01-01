@@ -161,7 +161,7 @@ static void replies()
   }
   // What the daemon and BlueTool ask of the controller of a Mac before they start it.
   const struct { uint16_t op; Bytes args, extra; } known[] = {
-    {0xfc79, {}, {0xb8,1,0,1,1,0}}, {0xfc5a, {}, {0xb8,1,0,0,0,0,0,0}}, {0xfdd0, {1,0x17}, {1,0x17,0xb8,0x79,1}},
+    {0xfc79, {}, {0x92,1,0,1,1,0}}, {0xfc5a, {}, {0x92,1,0,0,0,0,0,0}}, {0xfdd0, {1,0x17}, {1,0x17,0x92,0x79,1}},
     {0xfc01, {1,2,3,4,5,6}, {}}, {0xfc1a, {}, {}}, {0xfc1c, {1,2,0,1,1}, {}}, {0xfc1e, {0,0,0,0,0}, {}}, {0xfc7e, {1}, {}},
     {0x0c5a, {}, {0}}, {0x0c5b, {0}, {}},
   };

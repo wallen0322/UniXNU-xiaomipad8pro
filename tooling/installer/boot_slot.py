@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 # Copyright (c) 2026 yzddmr6
 # Origin: https://github.com/yzddmr6/onepluspad-2pro-macos 8ba1bacd308cd8c9f370867ffa0f331450a854c4, tools/installer/boot_slot.py.
-# Changed: paths and names.
+# Changed: paths and names, and make_active().
 """Mark slot A as started successfully in the GPT that holds boot_a. fastboot flash clears the mark, a partition
 written directly keeps whatever it had, and only Android sets it: without it ABL starts slot A 7 times and then stops in
 fastboot.
@@ -10,7 +10,10 @@ A table that marks neither slot active, or both, gets slot A as its one active s
 installation has just written boot_a and read it back. Only then boot_b's entry changes too, by its active bit; boot_b does not.
 
 The installer environment runs this file, `boot_slot.py ESP_DEVICE`. In both copies of the table it changes the eight A/B
-bits of boot_a's entry, that bit of boot_b's and the two CRCs over them, or nothing at all."""
+bits of boot_a's entry, that bit of boot_b's and the two CRCs over them, or nothing at all.
+
+`boot_slot.py home` goes back to slot A, in the same way, when the installer was started from boot_b (tooling/padctl): a restart then leads
+to Android again, and the installer finds the slots as it wants them."""
 from collections import namedtuple
 from contextlib import closing
 from dataclasses import dataclass
@@ -40,6 +43,9 @@ Entry = namedtuple('Entry', 'kind guid first last attributes name')
 SLOT = 48 + 6
 MARKED = 0x7F
 ACTIVE = 1 << 50
+SLOT_HOME = 'a'   # where the installed system starts from (board.SLOT)
+INSTALLER_MARK = b'piano.installer=1'   # on the installer's kernel command line (tablet.py)
+PRIORITY, SUCCESSFUL, UNBOOTABLE = 0x03, 0x40, 0x80   # in the slot byte
 WARNING = '''WARNING boot_a is not marked as started successfully: {}.
 The installation is complete and the tablet starts as usual, but without the mark the bootloader starts slot A only 7 times.
 If the tablet later stops in fastboot, run: fastboot --set-active=a && fastboot reboot
@@ -166,27 +172,20 @@ def put_back(disk, copies, numbers):
             raise Damaged(f'the partition table copy at sector {copy.fields.lba} could not be put back')
 
 
-def mark(disk, boot_a, keep, started=''):
-    """Mark BOOT_A, (number, first sector, last sector) as the kernel has it, in both copies of DISK's table, after
-    KEEP(copies) has saved them. STARTED is the slot suffix the bootloader gave the kernel. Returns what was done, '' when nothing was
-    written. A ValueError leaves the table as it was."""
+def both_copies(disk):
+    """(backup, primary), which hold the same and do not overlap."""
     primary = read_copy(disk, 1)
     backup = read_copy(disk, primary.fields.other)
     need(backup.fields.other == 1, 'the two GPT headers do not point at each other')
     need(backup.entries == primary.entries, 'the two copies of the GPT differ')
     sectors = [lba + i for copy in (backup, primary) for lba, data in copy.runs() for i in range(len(data) // disk.sector)]
     need(len(set(sectors)) == len(sectors), 'the two copies of the GPT overlap')
-    number, entry = primary.find('boot_a')
-    need((number, entry.first, entry.last) == boot_a, 'boot_a is elsewhere in the GPT than the kernel has it')
-    other, entry_b = primary.find('boot_b')
-    a, b = (bool(e.attributes & ACTIVE) for e in (entry, entry_b))
-    need(a or not b, 'slot B is the active one')
-    need((a and not b) or started == '_a', 'the table marks ' + ('both slots' if b else 'neither slot') + ' active, and the bootloader does '
-         'not say that it started slot A')
-    values = {number: MARKED, **({other: primary.slot(other) & ~(ACTIVE >> 48)} if b else {})}
-    if all(primary.slot(n) == value for n, value in values.items()):
-        return ''
-    keep((backup, primary))
+    return backup, primary
+
+
+def change(disk, copies, values):
+    """Give the partitions in VALUES their slot bytes in COPIES, (backup, primary) of DISK. A ValueError leaves the table as it was."""
+    backup, primary = copies
     undo = []
     try:
         # One copy at a time, each read back before the other is touched; the first again once both are written.
@@ -201,7 +200,43 @@ def mark(disk, boot_a, keep, started=''):
     except Exception as error:
         put_back(disk, undo, values)
         raise ValueError(f'{error}; the partition table was put back as it was') from error
+
+
+def mark(disk, boot_a, keep, started=''):
+    """Mark BOOT_A, (number, first sector, last sector) as the kernel has it, in both copies of DISK's table, after
+    KEEP(copies) has saved them. STARTED is the slot suffix the bootloader gave the kernel. Returns what was done, '' when nothing was
+    written. A ValueError leaves the table as it was."""
+    copies = both_copies(disk)
+    primary = copies[1]
+    number, entry = primary.find('boot_a')
+    need((number, entry.first, entry.last) == boot_a, 'boot_a is elsewhere in the GPT than the kernel has it')
+    other, entry_b = primary.find('boot_b')
+    a, b = (bool(e.attributes & ACTIVE) for e in (entry, entry_b))
+    need(a or not b, 'slot B is the active one')
+    need((a and not b) or started == '_a', 'the table marks ' + ('both slots' if b else 'neither slot') + ' active, and the bootloader does '
+         'not say that it started slot A')
+    values = {number: MARKED, **({other: primary.slot(other) & ~(ACTIVE >> 48)} if b else {})}
+    if all(primary.slot(n) == value for n, value in values.items()):
+        return ''
+    keep(copies)
+    change(disk, copies, values)
     return 'marked as started successfully' + ('' if a and not b else ' and made the one active slot')
+
+
+def make_active(disk, slot):
+    """Make SLOT, 'a' or 'b', the one active slot in both copies of DISK's table. It must have started successfully before: the bootloader
+    goes back to no other. Returns whether anything was written. A ValueError leaves the table as it was."""
+    copies = both_copies(disk)
+    primary = copies[1]
+    number, other = (primary.find('boot_' + name)[0] for name in (slot, 'ba'['ab'.index(slot)]))
+    now, left = primary.slot(number), primary.slot(other)
+    need(now & SUCCESSFUL and not now & UNBOOTABLE, f'slot {slot} is not marked as started successfully')
+    # As fastboot set_active leaves the two: this one with the highest priority and all its tries, the other one below it.
+    values = {number: MARKED, other: left & ~(ACTIVE >> 48 | PRIORITY) | min(left & PRIORITY, PRIORITY - 1)}
+    if all(primary.slot(n) == value for n, value in values.items()):
+        return False
+    change(disk, copies, values)
+    return True
 
 
 def keep_on_esp(shell, esp_device, disk, sector, copies):
@@ -224,19 +259,24 @@ def keep_on_esp(shell, esp_device, disk, sector, copies):
         shell.run(f'sync; umount {ESP_MOUNT}', quiet=True)
 
 
-def mark_live(shell, esp_device):
-    """mark() on the disk the kernel has boot_a on."""
-    node = LocalFastboot(shell, CFG['disk']).sysfs('boot_a')
+def boot_disk(shell, name='boot_a'):
+    """(disk, its sector size, (number, first sector, last sector)) of the partition NAME as the kernel has it."""
+    node = LocalFastboot(shell, CFG['disk']).sysfs(name)
     uevent = dict(line.split('=', 1) for line in (node / 'uevent').read_text().splitlines())
-    name = re.sub(r'\d+$', '', uevent['DEVNAME'])
-    sector = int(shell.path(f'/sys/class/block/{name}/queue/logical_block_size').read_text())
+    disk = re.sub(r'\d+$', '', uevent['DEVNAME'])
+    sector = int(shell.path(f'/sys/class/block/{disk}/queue/logical_block_size').read_text())
     # sysfs counts in 512-byte units whatever the disk's sector size.
     first, count = (int((node / key).read_text()) * 512 // sector for key in ('start', 'size'))
+    return disk, sector, (int(uevent['PARTN']), first, first + count - 1)
+
+
+def mark_live(shell, esp_device):
+    """mark() on the disk the kernel has boot_a on."""
+    name, sector, boot_a = boot_disk(shell)
     cmdline = shell.path(ABL_CMDLINE)
     started = cmdline_words(cmdline.read_text()).get('androidboot.slot_suffix', '') if cmdline.is_file() else ''
     with closing(Disk(shell.path('/dev/' + name), sector)) as disk:
-        return mark(disk, (int(uevent['PARTN']), first, first + count - 1),
-                    lambda copies: keep_on_esp(shell, esp_device, '/dev/' + name, sector, copies), started)
+        return mark(disk, boot_a, lambda copies: keep_on_esp(shell, esp_device, '/dev/' + name, sector, copies), started)
 
 
 def starts_a(shell):
@@ -270,5 +310,47 @@ def main(shell, esp_device):
         print((WARNING if starts_a(shell) else NOT_ACTIVE).format(error))
 
 
+def carried(path):
+    """Whether the boot partition at PATH holds the installer."""
+    with path.open('rb') as stream:
+        page = stream.read(4096)
+    return page.startswith(b'ANDROID!') and INSTALLER_MARK in page
+
+
+def go_home(shell):
+    """activate(SLOT_HOME) when the other slot is the active one and holds the installer, and nothing otherwise."""
+    other = 'ba'['ab'.index(SLOT_HOME)]
+    if LocalFastboot(shell, CFG['disk']).table_slots() != [other] or not carried(shell.path(f'/dev/disk/by-partlabel/boot_{other}')):
+        print(f'the installer was not started from slot {other}; the GPT was not written')
+        return
+    activate(shell, SLOT_HOME)
+
+
+def activate(shell, slot):
+    """make_active() on the disk the kernel has boot_a on, which is left as open to writes as it was."""
+    hold = shell.path(HOLD)
+    if hold.exists():
+        sys.exit(hold.read_text())
+    name, sector, _ = boot_disk(shell)
+    closed = shell.run(f'blockdev --getro /dev/{name}').strip() != '0'
+    shell.run(f'blockdev --setrw /dev/{name}')
+    try:
+        with closing(Disk(shell.path('/dev/' + name), sector)) as disk:
+            done = make_active(disk, slot)
+    except Damaged as error:
+        hold.write_text(DAMAGED.format(error))
+        sys.exit(hold.read_text())
+    except (OSError, ValueError) as error:
+        sys.exit(f'slot {slot} was not made active: {error}')
+    finally:
+        if closed:
+            shell.run(f'blockdev --setro /dev/{name}')
+    need(LocalFastboot(shell, CFG['disk']).table_slots() == [slot], f'the table does not show slot {slot} as the one active slot')
+    print(f'slot {slot} ' + ('is now' if done else 'was already') + ' the active one')
+
+
 if __name__ == '__main__':
-    main(LocalSerial(), sys.argv[1])
+    if sys.argv[1] == 'home':
+        go_home(LocalSerial())
+    else:
+        main(LocalSerial(), sys.argv[1])

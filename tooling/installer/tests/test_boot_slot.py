@@ -19,7 +19,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import boot_slot  # noqa: E402
-from boot_slot import Damaged, mark  # noqa: E402
+from boot_slot import Damaged, make_active, mark  # noqa: E402
 from local import LocalSerial  # noqa: E402
 
 SECTOR = 4096
@@ -284,6 +284,52 @@ class Mark(unittest.TestCase):
                     self.assertLessEqual(tables, whole, (fault, cut_at))
 
 
+# Slot B just set active by fastboot, slot A with a system that started; and what make_active('a') makes of it.
+IN_B = entries(flags={BOOT_A: 0x0073 << 48 | 1, BOOT_B: 0xA53F << 48 | 4})
+BACK_IN_A = image(entries(flags={BOOT_A: 0x007F << 48 | 1, BOOT_B: 0xA53A << 48 | 4}))
+
+
+class MakeActive(unittest.TestCase):
+    def test_only_the_two_slot_bytes_and_the_four_crcs_change(self):
+        disk = FakeDisk(image(IN_B))
+        self.assertTrue(make_active(disk, 'a'))
+        self.assertEqual(disk.stored, BACK_IN_A)
+        disk.written.clear()
+        self.assertFalse(make_active(disk, 'a'))
+        self.assertEqual(disk.written, [])
+
+    def test_a_slot_that_never_started_is_not_made_active(self):
+        for a in (0x0033, 0x00F3, 0x0000):   # no mark of success; marked unbootable too; nothing
+            disk = FakeDisk(image(entries(flags={BOOT_A: a << 48, BOOT_B: 0x003F << 48})))
+            with self.assertRaisesRegex(ValueError, 'slot a is not marked as started successfully'):
+                make_active(disk, 'a')
+            self.assertEqual(disk.written, [])
+        with self.assertRaisesRegex(ValueError, 'slot b is not marked'):
+            make_active(FakeDisk(image(IN_B)), 'b')
+
+    def test_copies_that_differ_are_not_written(self):
+        disk = FakeDisk(image(IN_B, backup=entries()))
+        with self.assertRaisesRegex(ValueError, 'differ'):
+            make_active(disk, 'a')
+        self.assertEqual(disk.written, [])
+
+    def test_a_power_cut_or_a_bad_write_leaves_a_complete_table(self):
+        whole = {complete(image(IN_B), 1), complete(BACK_IN_A, 1)}
+        for fault in [{}] + [{kind: {lba: times}} for kind in ('lose', 'spoil') for lba in
+                             (BACKUP_ENTRIES, BACKUP_ENTRIES + 1, LAST, ENTRIES, ENTRIES + 1, 1) for times in (1, 99)]:
+            uncut = FakeDisk(image(IN_B), **fault)
+            with contextlib.suppress(ValueError, Damaged):
+                make_active(uncut, 'a')
+            for cut_at in range(uncut.operations):
+                disk = FakeDisk(image(IN_B), cut_at=cut_at, **fault)
+                with self.assertRaises(PowerCut):
+                    make_active(disk, 'a')
+                for left in disk.after_cut():
+                    tables = {complete(left, lba) for lba in COPIES} - {None}
+                    self.assertTrue(tables, (fault, cut_at))
+                    self.assertLessEqual(tables, whole, (fault, cut_at))
+
+
 class ScratchShell(LocalSerial):
     """The installer environment over a scratch tree, the ESP a directory."""
 
@@ -293,6 +339,8 @@ class ScratchShell(LocalSerial):
                 disk.seek(ENTRIES * SECTOR + (int(match[1]) - 1) * ENTRY_SIZE + 48)
                 return f'Attribute flags: {struct.unpack("<Q", disk.read(8))[0]:016X}'
         self.commands.append(command)
+        if '--getro' in command:
+            return '1\n'
         point = self.path(boot_slot.ESP_MOUNT)
         if ' && mount ' in command:
             point.symlink_to(self.root / 'esp')
@@ -344,6 +392,48 @@ class OnTheTablet(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             boot_slot.main(self.shell, '/dev/sda18')
         return out.getvalue()
+
+    def activate(self, slot):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            boot_slot.activate(self.shell, slot)
+        return out.getvalue()
+
+    def test_makes_a_slot_active_and_leaves_the_disk_closed_to_writes(self):
+        self.store(image(IN_B))
+        self.assertEqual(self.activate('a'), 'slot a is now the active one\n')
+        self.assertEqual(self.stored(), BACK_IN_A)
+        self.assertEqual(self.shell.commands, ['blockdev --getro /dev/sde', 'blockdev --setrw /dev/sde', 'blockdev --setro /dev/sde'])
+        self.assertEqual(self.activate('a'), 'slot a was already the active one\n')
+
+    def test_goes_home_only_when_the_other_slot_holds_the_installer(self):
+        boot_b = self.root / 'dev/disk/by-partlabel/boot_b'
+        boot_b.parent.mkdir(parents=True)
+        installer = b'ANDROID!' + bytes(56) + b'rdinit=/init piano.installer=1\0'
+        for table, held, after in ((IN_B, installer, BACK_IN_A), (IN_B, b'ANDROID!' + bytes(100), image(IN_B)), (IN_B, b'', image(IN_B)),
+                                   (entries(), installer, image())):
+            self.store(image(table))
+            boot_b.write_bytes(held)
+            with contextlib.redirect_stdout(io.StringIO()):
+                boot_slot.go_home(self.shell)
+            self.assertEqual(self.stored(), after)
+
+    def test_the_names_shared_with_the_installer_agree(self):
+        import board
+        import tablet
+        self.assertEqual((boot_slot.SLOT_HOME, boot_slot.INSTALLER_MARK), (board.SLOT, tablet.INSTALLER_MARK))
+
+    def test_a_slot_that_cannot_be_made_active_is_a_failure(self):
+        self.store(image(entries(flags={BOOT_A: 0, BOOT_B: 0x003F << 48})))
+        before = self.stored()
+        with self.assertRaisesRegex(SystemExit, 'slot a was not made active: slot a is not marked'):
+            self.activate('a')
+        self.assertEqual(self.stored(), before)
+        self.assertEqual(self.shell.commands[-1], 'blockdev --setro /dev/sde')
+        with mock.patch.object(boot_slot, 'make_active', side_effect=Damaged('one copy is broken')), self.assertRaises(SystemExit):
+            self.activate('a')
+        with self.assertRaisesRegex(SystemExit, 'one copy is broken'):   # and nothing is tried again
+            self.activate('a')
 
     def test_marks_the_disk_and_keeps_its_sectors_on_the_esp(self):
         self.assertIn('marked as started successfully in both copies', self.main())

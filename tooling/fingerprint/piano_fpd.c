@@ -411,14 +411,16 @@ static FpCode enroll(Task *task, const FpRequest *req, FpDb *db, FpReply *reply)
     memcpy(reply->name, record->name, sizeof(reply->name));
     return FP_SUCCESS;
 }
-static FpCode remove_owned(Task *task, FpDb *db, const FpRequest *req, FpReply *reply) {
+static FpCode remove_owned(Task *task, FpDb *db, const FpRequest *req, bool listed, FpReply *reply) {
     if (!session_valid(false)) return FP_DENIED;
     for (size_t i = db->count; i > 0; --i) {
         GfFinger id = db->records[i - 1].id;
         if (req->action == FP_DELETE && id.fid != req->fid) continue;
         if (!keep_going(task)) return FP_CANCELLED;
         GfResult r = gf_delete(&engine, id);
-        if (r != GF_OK) return report_gf(r, reply);
+        // With nothing listed the trusted app may refuse the unknown ID.
+        // The listing below still has to confirm that it is gone.
+        if (r != GF_OK && (listed || r != GF_DEVICE)) return report_gf(r, reply);
         GfFinger remaining[GF_MAX_FINGERS];
         size_t count;
         r = gf_list(&engine, remaining, &count);
@@ -511,6 +513,13 @@ static FpCode perform(Task *task, const FpRequest *req, FpReply *reply) {
     size_t actual;
     FpCode code = enumerate(task, &db, reply, &actual);
     if (code != FP_SUCCESS) return code;
+    // Records without a single template: nothing to match or to add to until
+    // a later listing shows templates. Only an explicit deletion goes on.
+    if (!actual && db.count && req->action != FP_DELETE && req->action != FP_DELETE_ALL) {
+        strlcpy(reply->message, "The sensor lists no fingerprints. Saved records are kept. Try again, or delete them to start over.",
+                sizeof(reply->message));
+        return FP_UNAVAILABLE;
+    }
 
     reply->flags = db.flags;
     switch (req->action) {
@@ -538,7 +547,7 @@ static FpCode perform(Task *task, const FpRequest *req, FpReply *reply) {
         case FP_ENROLL: return enroll(task, req, &db, reply);
         case FP_DELETE:
         case FP_DELETE_ALL: {
-            FpCode result = remove_owned(task, &db, req, reply);
+            FpCode result = remove_owned(task, &db, req, actual != 0, reply);
             reply->flags = db.flags;
             return result;
         }

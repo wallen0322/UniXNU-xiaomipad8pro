@@ -81,6 +81,9 @@ void fp_db_remove(FpDb *db, size_t index) {
     if (!db->count) db->flags = 0;
 }
 bool fp_db_reconcile(FpDb *db, const GfFinger *actual, size_t count) {
+    // An empty listing can be a trusted app that lost sight of its store for
+    // a moment. It must not erase every record and opt-in for good.
+    if (!count) return false;
     bool changed = false;
     for (size_t i = db->count; i > 0; --i) {
         size_t n = 0;

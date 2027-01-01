@@ -1110,8 +1110,17 @@ the order in `perf::PowerState`. Startup uses `battery-auto` until the first pow
 - `sustain_s`: seconds with at least four cores over 80 % busy before both clusters are held at 2745.6 / 3072 MHz, the stock caps.
   Stock has them always. Here they hold in Automatic on battery only, because one or two heavy threads and short work lose speed by them,
   and on a charger the die trip at 95 C is the limit. Two seconds under four busy cores end them. `sustained=1` in
-  `machdep.piano_cpufreq_state` says that they hold. Measured without them: six busy threads 22145 work/s at 10.3 W, 95 C and
-  3028 / 3502 MHz on average. Their gain is not measured yet: `sustain_s=0` and `sustain_s=10` can be compared without a restart.
+  `machdep.piano_cpufreq_state` says that they hold.
+
+  Measured with 0.0.4 on battery (2027-01-02, one run each, six busy threads of an application for 64 s, from second 20 on):
+
+  | | work/s | power of the whole tablet |
+  |---|---|---|
+  | `sustain_s=0` | 22918, falling slowly, the die at 95 C | 11.2 W |
+  | `sustain_s=10` | 21365, constant | 9.0 W |
+
+  So 7 % less speed for 20 % less power. `light_mhz` 1689 against 960 on a still desktop: 3.83 and 3.70 W, in this order and once, so
+  the difference is small and not certain.
 
 - `machdep.piano_knob_table` reads all rows followed by `knob_state=<state>`. Root writes space-separated rows such as
   `hot=90 launch_clamp=0,0,0,1,1,1`. Supply one value to fill a row or six values in column order. Writes clamp values to each

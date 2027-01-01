@@ -9,20 +9,11 @@ enum {
     GROUP = 1014, LIST = 1015, IRQ = 1016, SCREEN_ON = 1017, SCREEN_OFF = 1018,
     MODEL = 1113, COMMON = 0x6c
 };
-static const struct {
-    uint32_t command, size, chunk;
-    const char *path;
-} initialization[] = {
-    {DETECT, 0x280, 0, "init/payload-1000.bin"},
-    {INIT, 0x168, 0, "init/payload-1001.bin"},
-    {MODEL, 0x7d014, 0, "init/payload-1113-asp-0.bin"},
-    {MODEL, 0x7d014, 1, "init/payload-1113-asp-1.bin"},
-    {MODEL, 0x7d014, 2, "init/payload-1113-asp-2.bin"},
-    {MODEL, 0x7d014, 0, "init/payload-1113-palm-0.bin"},
-    {MODEL, 0x7d014, 1, "init/payload-1113-palm-1.bin"},
-    {MODEL, 0x7d014, 2, "init/payload-1113-palm-2.bin"},
-    {INIT_DONE, 0x74, 0, "init/payload-1005.bin"},
-    {GROUP, 0x270, 0, "init/payload-1014.bin"}
+// A model goes to the secure application in parts of one structure, as hal_milan_init_model of the stock libgf_hal.so sends it. The sizes
+// of the three models are that library's (tooling/fingerprint/goodix_files.py takes them out of it).
+enum {
+    MODEL_BYTES = 0x124ff4, MODEL_PART = 0x7cf9c, MODEL_TAIL = 0x7d008, MODEL_KIND = 0x6c, MODEL_DATA = 0x70,
+    SPOOF_SIZE_AT = 0x1248b8, PALM_COUNT_AT = 0x124ff0, SPOOF_BYTES = 308544, PALM_BYTES = 298120
 };
 
 static uint32_t get32(const uint8_t *p) {
@@ -121,28 +112,60 @@ static GfResult load(GfEngine *e, const uint8_t *image, uint32_t bytes) {
     e->controller = response.controller;
     return GF_OK;
 }
-static GfResult init_payload(GfEngine *e, unsigned index) {
-    uint8_t *p = NULL;
-    uint32_t size = 0;
-    uint32_t id = initialization[index].command;
-    e->last_command = id;
-    if (!e->io.read_asset(e->io.ctx, initialization[index].path, initialization[index].size, &p, &size))
-        return GF_IO;
-    GfResult r = GF_PROTOCOL;
-    if (size != initialization[index].size || get32(p + 0x44) != index) goto done;
-    if (id == DETECT && p[0x278] != 4) goto done;
-    if (id == MODEL && (get32(p + 0x7d008) != initialization[index].chunk ||
-                        get32(p + 0x7d00c) != 0x124ff4 || get32(p + 0x7d010) != 1111)) goto done;
-    if (id == GROUP && (get32(p + 0x6c) != GF_GROUP ||
-                        memcmp(p + 0x70, "/data/vendor_de/0/fpdata", sizeof("/data/vendor_de/0/fpdata")))) goto done;
-    r = command(e, id, p, size);
-    if (r == GF_OK && id == DETECT) {
-        e->chip = p[0x70];
-        if (e->chip != 0x31) r = GF_PROTOCOL;
+// The commands of the start are numbered from 0.
+static GfResult start_command(GfEngine *e, uint32_t *step, uint32_t id, uint8_t *p, uint32_t size) {
+    put32(p + 0x44, (*step)++);
+    return command(e, id, p, size);
+}
+static GfResult send_model(GfEngine *e, uint32_t *step, const char *path, bool palm, GfContinue go, void *ctx) {
+    const uint32_t wanted = palm ? PALM_BYTES : SPOOF_BYTES;
+    uint8_t *data = NULL;
+    uint32_t bytes = 0;
+    e->last_command = MODEL;
+    if (!e->io.read_asset(e->io.ctx, path, wanted, &data, &bytes)) return GF_IO;
+    uint8_t *whole = bytes == wanted ? calloc(1, MODEL_BYTES) : NULL, *p = whole ? malloc(PIANO_FP_PAYLOAD_MAX) : NULL;
+    GfResult r = p ? GF_OK : bytes == wanted ? GF_IO : GF_PROTOCOL;
+    if (p) {
+        put32(whole + MODEL_KIND, palm);
+        memcpy(whole + MODEL_DATA, data, bytes);
+        if (palm) put32(whole + PALM_COUNT_AT, bytes / 4);
+        else put32(whole + SPOOF_SIZE_AT, bytes);
     }
-done:
+    for (uint32_t at = 0, part = 0; r == GF_OK && at < MODEL_BYTES; at += MODEL_PART, ++part) {
+        if (go && !go(ctx)) { r = GF_CANCELLED; break; }
+        memset(p, 0, PIANO_FP_PAYLOAD_MAX);
+        memcpy(p + COMMON, whole + at, MODEL_BYTES - at < MODEL_PART ? MODEL_BYTES - at : MODEL_PART);
+        put32(p + MODEL_TAIL, part);
+        put32(p + MODEL_TAIL + 4, MODEL_BYTES);
+        put32(p + MODEL_TAIL + 8, 1111);
+        r = start_command(e, step, MODEL, p, PIANO_FP_PAYLOAD_MAX);
+    }
     free(p);
+    free(whole);
+    free(data);
     return r;
+}
+static GfResult start_sensor(GfEngine *e, GfContinue go, void *ctx) {
+    uint32_t step = 0;
+    uint8_t detect[0x280] = {0}, init[0x168] = {0}, done[0x74] = {0}, group[0x270] = {0};
+    detect[0x278] = 4;
+    GfResult r = start_command(e, &step, DETECT, detect, sizeof(detect));
+    if (r != GF_OK) return r;
+    e->chip = detect[0x70];
+    if (e->chip != 0x31) return GF_PROTOCOL;
+    if (go && !go(ctx)) return GF_CANCELLED;
+    r = start_command(e, &step, INIT, init, sizeof(init));
+    // The sensor says which models it takes, and which of the two coatings it has.
+    if (r == GF_OK && detect[0x20d])
+        r = send_model(e, &step, detect[0x212] ? "models/cap-t.bin" : "models/cap-s.bin", false, go, ctx);
+    if (r == GF_OK && get32(detect + 0x1ec)) r = send_model(e, &step, "models/palm.bin", true, go, ctx);
+    if (r != GF_OK) return r;
+    if (go && !go(ctx)) return GF_CANCELLED;
+    r = start_command(e, &step, INIT_DONE, done, sizeof(done));
+    if (r != GF_OK) return r;
+    put32(group + 0x6c, GF_GROUP);
+    strcpy((char *)group + 0x70, "/data/vendor_de/0/fpdata");
+    return start_command(e, &step, GROUP, group, sizeof(group));
 }
 GfResult gf_init(GfEngine *e, GfContinue go, void *ctx) {
     if (go && !go(ctx)) return GF_CANCELLED;
@@ -183,11 +206,9 @@ GfResult gf_init(GfEngine *e, GfContinue go, void *ctx) {
         free(image);
     }
     if (r != GF_OK) return r;
-    for (unsigned i = 0; i < sizeof(initialization) / sizeof(*initialization); ++i) {
-        if (go && !go(ctx)) return GF_CANCELLED;
-        r = init_payload(e, i);
-        if (r != GF_OK) return r;
-    }
+    if (go && !go(ctx)) return GF_CANCELLED;
+    r = start_sensor(e, go, ctx);
+    if (r != GF_OK) return r;
     r = empty_command(e, SCREEN_ON);
     if (r == GF_OK) r = rearm(e);
     if (r == GF_OK) r = gf_info(e, &info);

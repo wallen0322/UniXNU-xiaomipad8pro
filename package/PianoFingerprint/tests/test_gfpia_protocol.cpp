@@ -26,11 +26,14 @@ struct Fixture {
     std::vector<Round> rounds;
     std::vector<Wait> waits;
     uint64_t sequence = 0;
-    unsigned generation = 7, count = 0, level = 0, init_index = 0;
+    unsigned generation = 7, count = 0, level = 0;
     unsigned round_index = 0, wait_index = 0, failed_command = 0;
     unsigned held_level = 0, timeout_count = 0;
     uint64_t clock = 0;
-    bool asset_needed = true, controller = false, bad_chip = false, corrupt_model = false;
+    bool asset_needed = true, controller = false, bad_chip = false, coating = false, wants_spoof = true, wants_palm = true;
+    unsigned models = 0, short_model = 0, step = 0;
+    std::vector<uint8_t> model;
+    std::vector<bool> sent;
     bool cancel_on_progress = false, proceed = true, check_continued_payload = false;
     bool wait_not_ready = false;
     uint32_t fid = 42;
@@ -57,37 +60,51 @@ struct Fixture {
             *data = static_cast<uint8_t *>(std::calloc(1, 64));
             return *data;
         }
-        static const char *paths[] = {"1000", "1001", "1113-asp-0", "1113-asp-1", "1113-asp-2",
-                                    "1113-palm-0", "1113-palm-1", "1113-palm-2", "1005", "1014"};
-        unsigned index = f.init_index++ % 10;
-        std::string expectation = std::string("init/payload-") + paths[index] + ".bin";
-        assert(expectation == path);
-        static const uint32_t sizes[] = {0x280, 0x168, 0x7d014, 0x7d014, 0x7d014, 0x7d014,
-                                         0x7d014, 0x7d014, 0x74, 0x270};
-        assert(maximum == sizes[index]);
-        *bytes = maximum;
-        auto *p = static_cast<uint8_t *>(std::calloc(1, maximum));
-        assert(p);
-        *data = p;
-        put(p + 0x44, index);
-        if (index == 0) p[0x278] = 4;
-        if (index >= 2 && index <= 7) {
-            put(p + 0x7d008, (index - 2) % 3);
-            put(p + 0x7d00c, 0x124ff4);
-            put(p + 0x7d010, f.corrupt_model ? 1112 : 1111);
-        }
-        if (index == 9) std::strcpy(reinterpret_cast<char *>(p + 0x70), "/data/vendor_de/0/fpdata");
+        const bool palm = !std::strcmp(path, "models/palm.bin");
+        assert(palm || !std::strcmp(path, f.coating ? "models/cap-t.bin" : "models/cap-s.bin"));
+        assert(maximum == (palm ? 298120u : 308544u));
+        ++f.models;
+        *bytes = maximum - f.short_model;
+        *data = static_cast<uint8_t *>(std::malloc(*bytes));
+        for (unsigned i = 0; i < *bytes; ++i) (*data)[i] = model_byte(palm, i);
         return true;
+    }
+    static uint8_t model_byte(bool palm, unsigned i) { return uint8_t(i * 7 + i / 251 + palm); }
+    // The structure a model's three parts make up, as the stock library fills it.
+    void model_part(const uint8_t *p, uint32_t bytes) {
+        assert(bytes == 0x7d014 && get(p + 0x7d008) == model.size() / 0x7cf9c && get(p + 0x7d00c) == 0x124ff4 && get(p + 0x7d010) == 1111);
+        const size_t take = std::min<size_t>(0x7cf9c, 0x124ff4 - model.size());
+        model.insert(model.end(), p + 0x6c, p + 0x6c + take);
+        for (size_t i = 0x6c + take; i < 0x7d008; ++i) assert(!p[i]);
+        if (model.size() < 0x124ff4) return;
+        const bool palm = get(&model[0x6c]);
+        const unsigned size = palm ? 298120 : 308544;
+        assert(get(&model[palm ? 0x124ff0 : 0x1248b8]) == (palm ? size / 4 : size));
+        for (unsigned i = 0; i < size; ++i) assert(model[0x70 + i] == model_byte(palm, i));
+        sent.push_back(palm);
+        model.clear();
     }
     int32_t send(const PianoFpSendRequestData &req, PianoFpSendResponse &out) {
         assert(controller && req.localTimeMs == 84000);
         assert(req.payloadInAddress == req.payloadOutAddress);
         auto *p = reinterpret_cast<uint8_t *>(req.payloadOutAddress);
+        if (req.command == 1000) step = 0;
+        if (!engine.ready && step < 10 && req.command != 1017) assert(get(p + 0x44) == step++);
         commands.push_back(req.command);
         out = {{0, 0, 1, 3, 1, 0}, 0x40, req.payloadBytes, 0, 0, {}};
         if (req.command == failed_command) { out.commandStatus = 1234; return 0; }
         switch (req.command) {
-            case 1000: p[0x70] = bad_chip ? 0x30 : 0x31; break;
+            case 1000:
+                assert(req.payloadBytes == 0x280 && p[0x278] == 4);
+                p[0x70] = bad_chip ? 0x30 : 0x31;
+                p[0x20d] = wants_spoof;
+                p[0x212] = coating;
+                p[0x1ec] = wants_palm;
+                break;
+            case 1001: assert(req.payloadBytes == 0x168); break;
+            case 1113: model_part(p, req.payloadBytes); break;
+            case 1005: assert(req.payloadBytes == 0x74); break;
+            case 1014: assert(req.payloadBytes == 0x270 && !std::strcmp(reinterpret_cast<char *>(p + 0x70), "/data/vendor_de/0/fpdata")); break;
             case 1006: put(p + 0x70, 0x12345678); put(p + 0x74, 0xfedcba09); break;
             case 1007:
                 assert(req.payloadBytes == 0xbc && get(p + 0x6c) == 0);
@@ -243,17 +260,22 @@ static void init_and_recovery() {
             std::vector<unsigned>{PianoFpGetInfo, PianoFpConfigureStorage, PianoFpQteeProbe, PianoFpQteeInit,
                                   PianoFpReset, PianoFpLoadTa, PianoFpLoadTa}));
     f.init();
-    assert(f.init_index == 10);
+    assert(f.models == 2 && (f.sent == std::vector<bool>{false, true}));
     f.controller = false;
     ++f.generation;
     f.init();
-    assert(f.init_index == 20 && f.engine.generation == f.generation);
+    assert(f.models == 4 && f.engine.generation == f.generation);
     assert(gf_screen(&f.engine, false) == GF_OK && f.commands.back() == 1018);
     Fixture wrong_chip;
     wrong_chip.bad_chip = true;
     assert(gf_init(&wrong_chip.engine, nullptr, nullptr) == GF_PROTOCOL && wrong_chip.commands.size() == 1);
+    Fixture other;   // another coating, and no palm model
+    other.coating = true;
+    other.wants_palm = false;
+    other.init();
+    assert((other.commands == std::vector<unsigned>{1000,1001,1113,1113,1113,1005,1014,1017}) && other.sent == std::vector<bool>{false});
     Fixture corrupted;
-    corrupted.corrupt_model = true;
+    corrupted.short_model = 1;
     assert(gf_init(&corrupted.engine, nullptr, nullptr) == GF_PROTOCOL && corrupted.commands.size() == 2);
 }
 

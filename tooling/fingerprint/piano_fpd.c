@@ -85,7 +85,7 @@ static bool dir_safe(const char *path) {
 static bool storage_tree_safe(void) {
     return dir_safe("/private/var/piano") &&
            dir_safe("/private/var/piano/fingerprint") &&
-           dir_safe(PIANO_FP_STORAGE_BASE "init") &&
+           dir_safe(PIANO_FP_STORAGE_BASE "models") &&
            dir_safe(PIANO_FP_STORAGE_BASE "firmware") && dir_safe(PIANO_FP_STORAGE_DEFAULT);
 }
 

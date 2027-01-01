@@ -12,25 +12,31 @@
 | 本地交互式 sudo、部分系统设置与安装器操作 | 可分别试用[指纹授权](../fingerprint-authorization.md)，不依赖 PianoUnlock。 |
 | 原生 Aqua 锁屏、FileVault、其他 App、钥匙串、购买 | 沿用现有验证方式。暂不支持熄屏单次按键同时唤醒和解锁。 |
 
-## 先保留本机材料
+## 传感器需要的文件从哪来
 
-**清除旧系统前做这一步。** 如果这台平板的旧安装使用 [PR #18](https://github.com/mccding/Snapdragon8Elite-Hackintosh/pull/18) 的目录结构，在旧系统本地从项目根目录执行下列命令。目标必须是不存在的新目录。需要 Python 3。也可以在 Mac 对这台设备已有的授权备份运行，将输入改成备份里的 `fingerprint` 目录。
+**不需要 root，也不需要旧系统或安卓用户数据。** 传感器的安全应用和三个模型都在平板自己的安卓系统分区里，装 macOS 时这些分区会保留。安装器读出它们，放进新系统的 `/private/var/piano/fingerprint`，归属记录写成安装时建的账户，并加上启动参数 `piano-fingerprint=1`。装完后只剩录入手指这一步。
+
+| 文件 | 来源 |
+|---|---|
+| `firmware/gfpia.mdt` | modem 分区 `image/gfpia.mdt` 和 `gfpia.b00` 起的各段，合成一个完整文件。由高通安全环境自己验签。 |
+| `models/cap-s.bin`、`cap-t.bin`、`palm.bin` | odm 分区 `lib64/libgf_hal.so` 里的三个数据表。用哪个由传感器自己报告。 |
+
+启动传感器的命令由服务现场生成，不再需要从旧系统抓取的初始化文件。校准由安全应用首次启动时从传感器的出厂数据建立，存在 `qtee-storage`。如果安卓分区缺文件，安装器只记一条日志并继续安装，指纹保持停用。
+
+安装时没建账户，或想在现有系统上补装，可手动提取。输入是上表两个来源，输出必须是不存在的新目录。
 
 ```sh
-sudo python3 tooling/fingerprint/stage-assets.py /private/var/piano/fingerprint \
-  --from-installed --output "$HOME/piano-fp-private"
+python3 tooling/fingerprint/goodix_files.py libgf_hal.so modem分区的image目录 ./piano-fp-private
 ```
 
-将输出安全保存到平板之外的私有存储，保留目录 0700 和文件 0600 权限。只允许原设备使用。工具只选取 16 个文件，包括完整的 `firmware/gfpia.mdt`、10 个初始化文件、4 个校准文件和版本文件，附带新生成的校验清单。它不会导出模板、账户、令牌或锁屏配置。已有原始材料目录时省略 `--from-installed`，文件名见[提取脚本](../../tooling/fingerprint/stage-assets.py)。
-
-如果路径不存在、文件缺失或校验失败，先保留旧系统。不同发行版布局可能不同，单独一份拆分的 MDT 头文件不够。请勿上传整个目录或与他人共用。
+输出只属于这台平板，不要上传或与他人共用。
 
 ## 构建与启用
 
 在 Mac 上按[本项目构建说明](../building.md)准备匹配的 K27 环境。旧的精简 SDK 如缺少私有 BSD 头文件，请按[精简 SDK 说明](../../tooling/k27/kext-sdk.md)使用新的输出目录重新生成。可先单独检查组件。
 
 ```sh
-python3 tooling/fingerprint/tests/test_stage_assets.py
+python3 tooling/fingerprint/tests/test_goodix_files.py
 bash tooling/k27/build-native-piano-fingerprint.sh
 bash tooling/fingerprint/build.sh
 bash tooling/fingerprint/pam/build.sh
@@ -38,12 +44,11 @@ bash tooling/fingerprint/admin/build.sh
 bash tooling/native/piano-unlock/tests/run-unlock-host.sh
 ```
 
-给测试镜像的构建环境添加 `PIANO_EXTRA_ARGS="${PIANO_EXTRA_ARGS:-} piano-fingerprint=1"` 并导出该变量。按原构建流程重建内核集合、完整用户空间及信任缓存，保留默认的 CDSP 和 FastRPC。仅更新桌面应用不会安装驱动与服务。不要在旧版上混装另一套解锁程序。
+用本项目安装器装的系统不用做下面的参数和 `install.sh` 两步。自己打测试镜像时，给构建环境添加 `PIANO_EXTRA_ARGS="${PIANO_EXTRA_ARGS:-} piano-fingerprint=1"` 并导出该变量。按原构建流程重建内核集合、完整用户空间及信任缓存，保留默认的 CDSP 和 FastRPC。仅更新桌面应用不会安装驱动与服务。不要在旧版上混装另一套解锁程序。
 
-在新系统上确认 `ioreg -r -c PianoFingerprint` 能列出服务。将本分支的 [install.sh](../../tooling/fingerprint/install.sh) 和私有目录放到当前路径。在目标账户的本地桌面终端运行，先验证传感器。
+在新系统上确认 `ioreg -r -c PianoFingerprint` 能列出服务。在目标账户的本地桌面终端运行，先验证传感器。没有归属记录时，先把 [install.sh](../../tooling/fingerprint/install.sh) 和私有目录放到当前路径，执行 `sudo /bin/bash ./install.sh "$(id -un)" ./piano-fp-private`。
 
 ```sh
-sudo /bin/bash ./install.sh "$(id -un)" ./piano-fp-private
 /usr/local/bin/piano-fp-cli status
 /usr/local/bin/piano-fp-cli init
 sudo /usr/local/bin/piano-fp-cli enroll Thumb

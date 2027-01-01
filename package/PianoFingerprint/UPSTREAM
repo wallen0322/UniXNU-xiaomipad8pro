@@ -7,6 +7,11 @@ the transport, protocol, database, IPC, broker and CLI), the kext descriptor
 and build wrapper. Upstream SPDX-License-Identifier: BSD-2-Clause-Patent.
 See LICENSE for the source license text and upstream MIT notice.
 
+The start commands are made by piano_gfpia.c from the models in the tablet's
+own libgf_hal.so (tooling/fingerprint/goodix_files.py) instead of ten captured
+files. Their layout follows hal_milan_init_model of that library; that project's
+v1.0.1-rc fills them the same way.
+
 Local changes use VM-owned low-address buffers, shared SCM, RPMh and the
 local QTEE bridge. The lock broker serves PianoUnlock with a fresh match.
 Enrollment is local and bound to one account. The optional sudo PAM module

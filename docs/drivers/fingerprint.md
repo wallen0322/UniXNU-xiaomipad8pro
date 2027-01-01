@@ -1,0 +1,71 @@
+# 小米平板 8 Pro 侧键指纹解锁
+
+**当前为实验功能，默认关闭。** 此分支还没有在平板上验证。目标是首次手动登录后，已锁定的平板亮屏时，轻触侧键即可通过 PianoUnlock 解锁。请保留可用的账户密码和可启动的原镜像。
+
+| 场景 | 本分支的行为 |
+|---|---|
+| 已锁屏，内屏从灭到亮 | 账户和锁定状态明确时自动请求一次新扫描，采集窗口最长约 6 秒。出现提示后轻触侧键，无需先点图标。 |
+| 屏幕亮着时手动锁定 | 不自动扫描，避免按锁屏键时马上解锁。可点指纹图标再触摸。 |
+| 启用了面容和指纹 | 唤醒时优先指纹。扫描结束仍未解锁，可手动重试或使用面容、PIN、手势、密码。 |
+| 无人触摸、休眠、账户变化 | 超时不计作指纹错误。休眠、换人或失去窗口会撤销本次验证。连续五次不匹配需重新手动验证。 |
+| 重启、注销或无法确认控制台账户 | 先手动验证。登录窗口若只报告系统账户，指纹保持停用。 |
+| 本地交互式 sudo、部分系统设置与安装器操作 | 可分别试用[指纹授权](../fingerprint-authorization.md)，不依赖 PianoUnlock。 |
+| 原生 Aqua 锁屏、FileVault、其他 App、钥匙串、购买 | 沿用现有验证方式。暂不支持熄屏单次按键同时唤醒和解锁。 |
+
+## 先保留本机材料
+
+**清除旧系统前做这一步。** 如果这台平板的旧安装使用 [PR #18](https://github.com/mccding/Snapdragon8Elite-Hackintosh/pull/18) 的目录结构，在旧系统本地从项目根目录执行下列命令。目标必须是不存在的新目录。需要 Python 3。也可以在 Mac 对这台设备已有的授权备份运行，将输入改成备份里的 `fingerprint` 目录。
+
+```sh
+sudo python3 tooling/fingerprint/stage-assets.py /private/var/piano/fingerprint \
+  --from-installed --output "$HOME/piano-fp-private"
+```
+
+将输出安全保存到平板之外的私有存储，保留目录 0700 和文件 0600 权限。只允许原设备使用。工具只选取 16 个文件，包括完整的 `firmware/gfpia.mdt`、10 个初始化文件、4 个校准文件和版本文件，附带新生成的校验清单。它不会导出模板、账户、令牌或锁屏配置。已有原始材料目录时省略 `--from-installed`，文件名见[提取脚本](../../tooling/fingerprint/stage-assets.py)。
+
+如果路径不存在、文件缺失或校验失败，先保留旧系统。不同发行版布局可能不同，单独一份拆分的 MDT 头文件不够。请勿上传整个目录或与他人共用。
+
+## 构建与启用
+
+在 Mac 上按[本项目构建说明](../building.md)准备匹配的 K27 环境。旧的精简 SDK 如缺少私有 BSD 头文件，请按[精简 SDK 说明](../../tooling/k27/kext-sdk.md)使用新的输出目录重新生成。可先单独检查组件。
+
+```sh
+python3 tooling/fingerprint/tests/test_stage_assets.py
+bash tooling/k27/build-native-piano-fingerprint.sh
+bash tooling/fingerprint/build.sh
+bash tooling/fingerprint/pam/build.sh
+bash tooling/fingerprint/admin/build.sh
+bash tooling/native/piano-unlock/tests/run-unlock-host.sh
+```
+
+给测试镜像的构建环境添加 `PIANO_EXTRA_ARGS="${PIANO_EXTRA_ARGS:-} piano-fingerprint=1"` 并导出该变量。按原构建流程重建内核集合、完整用户空间及信任缓存，保留默认的 CDSP 和 FastRPC。仅更新桌面应用不会安装驱动与服务。不要在旧版上混装另一套解锁程序。
+
+在新系统上确认 `ioreg -r -c PianoFingerprint` 能列出服务。将本分支的 [install.sh](../../tooling/fingerprint/install.sh) 和私有目录放到当前路径。在目标账户的本地桌面终端运行，先验证传感器。
+
+```sh
+sudo /bin/bash ./install.sh "$(id -un)" ./piano-fp-private
+/usr/local/bin/piano-fp-cli status
+/usr/local/bin/piano-fp-cli init
+sudo /usr/local/bin/piano-fp-cli enroll Thumb
+/usr/local/bin/piano-fp-cli verify
+```
+
+再用未录入的手指执行一次 `verify`，确认会拒绝。安装脚本用本地 UID 和目录服务 UUID 绑定一个账户。重复安装保留已有校准和模板，账户或固件冲突会停止。脚本不会自行修改登录规则。
+
+录入中锁屏或切换用户后，原任务应取消。返回原账户后用 `list` 核对没有新增指纹，再重新录入。若传感器服务断开，本次操作会失败。服务恢复后可重新发起请求，程序不会自动重放写操作。
+
+**使用 PianoUnlock 是单独的选择。** 先用 `sudo /usr/local/bin/piano-unlock-ctl status` 检查。已启用同一账户的 PIN 或手势就跳过设置。首次选择该锁屏时，可用 `sudo /usr/local/bin/piano-unlock-ctl setup-pin "$(id -un)" -` 交互设置。该命令会建立加密凭据库，启用项目的登录插件并关闭自动登录。先确认手动登录与系统密码可用，再开启指纹。
+
+```sh
+/usr/local/bin/piano-unlock-ctl set-prefs --prefer-native-lock 0
+sudo /usr/local/bin/piano-fp-cli lock-on
+```
+
+先在 PianoUnlock 手动验证一次，再锁屏、熄屏和唤醒。若冷启动时系统还未分配控制台账户，登录后可能还需要手动解锁一次。可用 `sudo /usr/local/bin/piano-fp-cli lock-off` 关闭指纹。若要同时恢复系统登录规则，使用现有的 `sudo /usr/local/bin/piano-unlock-ctl disable-authdb`，并恢复原先的锁屏偏好。去掉启动参数可停用驱动。
+
+## 实现和验收边界
+
+- 代码源自 [hlf1997 的移植](../../package/PianoFingerprint/UPSTREAM)。传感器由 Goodix 安全应用处理。服务使用随机挑战、已录入的指纹编号和账户归属检查。没有 Apple 安全隔区或独立的 KeyMint 令牌校验，不等同于 [Apple Touch ID](https://support.apple.com/guide/security/biometric-security-sec067eb0c9e/web)。
+- 只有本机的 `piano-unlockd` 可请求锁屏验证。它复用[已有凭据管理](../../tooling/native/piano-unlock/Face/README.md)，手动认证后将登录密码留在锁定内存页，解锁前再次检查系统账户。指纹服务本身不接收密码。独立的 sudo 和管理员插件不使用锁屏凭据，也不模拟按键或覆盖系统设置。
+- 驱动向内核申请低地址缓冲区，复用本项目的 SCM 调度和共享内存接口。没有借用 CDSP 保留区。若分配失败，指纹驱动停止启动。仍需验证真实安全应用、锁屏时的账户归属和系统唤醒时序。
+- 实机验收应比较启用前后的相同 NPU 推理任务，检查实际 DSP 后端、键盘连接、冷启动、睡眠后连续解锁、未录入的手指、切换账户以及扫描途中手动登录。若无法确认账户或传感器状态，继续使用手动登录。

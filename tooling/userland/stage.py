@@ -1330,10 +1330,11 @@ def build_file(f, build_dir):
     except (OSError, ValueError, KeyError):
         pass
     produced, made = D / f['output'] if f['build'] == 'script' else out, None
-    if f['build'] == 'script' and desktop_destination(f['dest']):
+    if f['build'] == 'script' and (desktop_destination(f['dest']) or
+                                   f['dest'].startswith(AUTH_PLUGINS + '/PianoAdmin.bundle/')):
         script_output = D / command[-1]
         if produced.is_relative_to(script_output):
-            # The stock app builders produce several rows in one bundle. Keep
+            # App and administrator plug-in builders produce several rows in one bundle. Keep
             # their temporary outputs inside this stage's own build directory.
             private_output = build_dir / '.desktop-bundles' / script_output.name
             produced = private_output / produced.relative_to(script_output)

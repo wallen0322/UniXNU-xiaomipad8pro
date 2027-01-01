@@ -136,9 +136,17 @@ def manifest_tests(tmp):
     plan = stage.load_manifest(D / 'configs/userland.toml')
     names = {u['name']: u for u in plan['units']}
     display_scale_tests(tmp / 'display', dict(plan, units=[names['piano-display-scales']]))
-    check(set(names) >= {'pianousb-shell', 'piano-policy-agent', 'piano-rotated', 'piano-torch', 'piano-ir', 'piano-pmset-defaults',
+    check(set(names) >= {'pianousb-shell', 'piano-policy-agent', 'piano-rotated', 'piano-torch', 'piano-ir', 'piano-fingerprint', 'piano-pmset-defaults',
                          'piano-still-wallpaper', 'piano-wifi', 'piano-boot-quiet', 'piano-job-lists', 'piano-keepawake',
                          'piano-swap-vm', 'piano-vm'}, 'configs/userland.toml: the expected units')
+    admin_dir = '/Library/Security/SecurityAgentPlugins/PianoAdmin.bundle/Contents/'
+    fp = {f['dest']: f for f in names['piano-fingerprint']['files']}
+    binaries = {'/usr/local/bin/piano-fp-cli', '/usr/local/libexec/piano-fpd',
+                '/usr/local/lib/pam_piano_fp.so', admin_dir + 'MacOS/PianoAdmin'}
+    check(set(fp) == binaries | {admin_dir + 'Info.plist', admin_dir + '_CodeSignature/CodeResources'} and
+          all(f['build'] == 'script' and f.get('trust', True) == (dest in binaries) and
+              f['mode'] == ('0755' if dest in binaries else '0644') for dest, f in fp.items()),
+          'fingerprint: only signed components and seals, no live PAM configuration or credentials')
     ane_files = names['piano-ane-helper']['files']
     rpc_files = names['piano-fastrpc-tools']['files']
     rpc_links = names['piano-fastrpc-tools']['links']
@@ -2016,9 +2024,14 @@ def live_tests(tmp):
     check(code == 0, 'configs/userland.toml --live: every real unit builds and checks' + ('' if code == 0 else ':\n' + text[-1500:]))
     if code == 0:
         real = json.loads((tmp / 'real/live/live.json').read_text())
+        admin = '/Library/Security/SecurityAgentPlugins/PianoAdmin.bundle/Contents/MacOS/PianoAdmin'
+        check(any(f['dest'] == admin and set(f.get('slice_cdhashes', {})) == {'arm64', 'arm64e'}
+                  for f in real['files']), 'PianoAdmin has trust entries for both Apple host architectures')
         machos = {f['dest']: f['cdhash'] for f in real['files'] if f['cdhash']}
         check(set(machos) == {'/usr/local/libexec/pianousb-shell', '/usr/local/libexec/piano-rotated', '/usr/local/bin/piano-torch',
                               '/usr/local/bin/piano-ir',
+                              '/usr/local/bin/piano-fp-cli', '/usr/local/libexec/piano-fpd',
+                              '/usr/local/lib/pam_piano_fp.so',
                               '/usr/local/libexec/piano-wifi-join', '/usr/local/bin/piano-camera-grab',
                               '/usr/local/libexec/piano-camera-activate',
                               '/usr/local/libexec/piano-wifi-supplicant', '/usr/local/bin/piano-camera-default',
@@ -2071,6 +2084,8 @@ def live_tests(tmp):
                   '/usr/local/libexec/piano-update/piano-esp-fat',
                   '/usr/local/bin/piano-unlock-ctl',
                   '/usr/local/libexec/piano-unlockd',
+                  '/usr/local/bin/piano-fp-cli', '/usr/local/libexec/piano-fpd',
+                  '/usr/local/lib/pam_piano_fp.so',
                   '/usr/local/libexec/piano-unlock/piano-facecam',
                   '/Library/Security/SecurityAgentPlugins/PianoUnlock.bundle/Contents/MacOS/PianoUnlock',
                   '/usr/local/libexec/piano-sleepd',
@@ -2089,6 +2104,10 @@ def live_tests(tmp):
         want = set()   # the three startup jobs are view plists: launchd reads them at boot, an install loads nothing
         check(code == 0 and rig.loaded() == want and rig.root('/usr/local/bin/piano-torch').is_file() and
               rig.root('/usr/local/bin/piano-ir').is_file() and
+              rig.root('/usr/local/bin/piano-fp-cli').is_file() and
+              rig.root('/usr/local/libexec/piano-fpd').is_file() and
+              rig.root('/usr/local/lib/pam_piano_fp.so').is_file() and
+              rig.root('/Library/Security/SecurityAgentPlugins/PianoAdmin.bundle/Contents/MacOS/PianoAdmin').is_file() and
               rig.root('/usr/local/lib/libcdsprpc.dylib').is_file() and
               rig.root('/usr/local/lib/libcdsprpc.so').is_symlink() and
               os.readlink(rig.root('/usr/local/lib/libcdsprpc.so')) == 'libcdsprpc.dylib' and

@@ -30,6 +30,8 @@ package('PianoDpu', 'dpu_dp_scanout dpu_dp_smmu dpu_flip_ring dpu_initial_mode d
 package('PianoCdsp', 'cdsp_plan rpmh')
 package('PianoFingerprint', 'fingerprint')
 NATIVE['tooling/native/piano-unlock/tests/fingerprint_reply_test.cpp'] = 'PianoFingerprint'
+NATIVE['tooling/fingerprint/pam/tests/sudo_policy_test.c'] = 'PianoFingerprint'
+NATIVE['tooling/fingerprint/admin/tests/admin_policy_test.cpp'] = 'PianoFingerprint'
 package('PianoIR', 'enc', 'c')
 package('PianoIR', 'ir gpi setpower')
 package('PianoPolicy', 'sched')

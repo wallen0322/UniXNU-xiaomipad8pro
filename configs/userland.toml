@@ -1390,7 +1390,7 @@ mode = "0755"
 
 [[unit]]
 name = "piano-fingerprint"
-about = "Goodix fingerprint broker and enrollment CLI. All authentication paths require separate opt-in. No firmware, private data or live policy changes."
+about = "Goodix fingerprint broker, enrollment CLI and optional sudo and administrator plug-ins. All authentication paths require separate opt-in. No firmware, private data or live policy changes."
 default_on = true
 
 [[unit.file]]
@@ -1410,6 +1410,51 @@ inputs = ["tooling/fingerprint/build.sh", "tooling/fingerprint/*.c", "tooling/fi
           "package/PianoFingerprint/PianoFingerprintAbi.h", "tooling/native/piano-sleepd/SleepPolicy.h"]
 dest = "/usr/local/bin/piano-fp-cli"
 mode = "0755"
+
+[[unit.file]]
+build = "script"
+command = ["bash", "tooling/fingerprint/pam/build.sh", "out/piano-fingerprint"]
+output = "out/piano-fingerprint/pam_piano_fp.so"
+inputs = ["tooling/fingerprint/pam/build.sh", "tooling/fingerprint/pam/*.h", "tooling/fingerprint/pam/*.c",
+          "tooling/fingerprint/pam/tests/*.c",
+          "tooling/fingerprint/piano_ipc*.c", "tooling/fingerprint/piano_ipc.h", "tooling/fingerprint/consent_watch.h"]
+dest = "/usr/local/lib/pam_piano_fp.so"
+mode = "0755"
+
+[[unit.file]]
+build = "script"
+command = ["bash", "tooling/fingerprint/admin/build.sh", "out/piano-fingerprint"]
+output = "out/piano-fingerprint/PianoAdmin.bundle/Contents/MacOS/PianoAdmin"
+inputs = ["tooling/fingerprint/admin/build.sh", "tooling/fingerprint/admin/Info.plist", "tooling/fingerprint/admin/*.h",
+          "tooling/fingerprint/admin/*.cpp", "tooling/fingerprint/admin/tests/*.cpp",
+          "tooling/fingerprint/piano_ipc*.c", "tooling/fingerprint/piano_ipc.h", "tooling/fingerprint/consent_watch.h"]
+dest = "/Library/Security/SecurityAgentPlugins/PianoAdmin.bundle/Contents/MacOS/PianoAdmin"
+staged = "files/piano-fingerprint/PianoAdmin.bundle/Contents/MacOS/PianoAdmin"
+mode = "0755"
+
+[[unit.file]]
+build = "script"
+command = ["bash", "tooling/fingerprint/admin/build.sh", "out/piano-fingerprint"]
+output = "out/piano-fingerprint/PianoAdmin.bundle/Contents/Info.plist"
+inputs = ["tooling/fingerprint/admin/build.sh", "tooling/fingerprint/admin/Info.plist", "tooling/fingerprint/admin/*.h",
+          "tooling/fingerprint/admin/*.cpp", "tooling/fingerprint/admin/tests/*.cpp",
+          "tooling/fingerprint/piano_ipc*.c", "tooling/fingerprint/piano_ipc.h", "tooling/fingerprint/consent_watch.h"]
+dest = "/Library/Security/SecurityAgentPlugins/PianoAdmin.bundle/Contents/Info.plist"
+staged = "files/piano-fingerprint/PianoAdmin.bundle/Contents/Info.plist"
+mode = "0644"
+trust = false
+
+[[unit.file]]
+build = "script"
+command = ["bash", "tooling/fingerprint/admin/build.sh", "out/piano-fingerprint"]
+output = "out/piano-fingerprint/PianoAdmin.bundle/Contents/_CodeSignature/CodeResources"
+inputs = ["tooling/fingerprint/admin/build.sh", "tooling/fingerprint/admin/Info.plist", "tooling/fingerprint/admin/*.h",
+          "tooling/fingerprint/admin/*.cpp", "tooling/fingerprint/admin/tests/*.cpp",
+          "tooling/fingerprint/piano_ipc*.c", "tooling/fingerprint/piano_ipc.h", "tooling/fingerprint/consent_watch.h"]
+dest = "/Library/Security/SecurityAgentPlugins/PianoAdmin.bundle/Contents/_CodeSignature/CodeResources"
+staged = "files/piano-fingerprint/PianoAdmin.bundle/Contents/_CodeSignature/CodeResources"
+mode = "0644"
+trust = false
 
 [[unit]]
 name = "piano-unlock"

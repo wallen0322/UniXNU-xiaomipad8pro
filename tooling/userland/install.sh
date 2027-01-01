@@ -570,6 +570,24 @@ MANIFEST=$S/manifest.tsv
 if [ -f "$S/manifest.packs.tsv" ]; then MANIFEST=$S/manifest.packs.tsv; fi
 [ -f "$MANIFEST" ] || { say "no manifest at $MANIFEST"; exit 1; }
 valid_rows "$MANIFEST" || { say 'manifest has malformed or duplicate rows'; exit 1; }
+# A missing module can prevent PAM from starting at all. Keep an active
+# deployment intact until its owner restores the original policies. An
+# unchanged kit and unrelated pack updates may proceed normally.
+if [ "$MODE" != --check ] && [ -f "$STATE/receipt.tsv" ] &&
+   ! awk -F '\t' '
+      $1 != "piano-fingerprint" {next}
+      FILENAME == ARGV[1] {old[$9]=$7; next}
+      {if (old[$9] != $7) changed=1; delete old[$9]}
+      END {for (p in old) changed=1; exit changed}
+    ' "$STATE/receipt.tsv" "$MANIFEST"; then
+  fp_pam="$R/private/etc/pam.d/sudo_local"
+  if [ -L "$fp_pam" ] || { [ -f "$fp_pam" ] && { [ ! -r "$fp_pam" ] || grep -qF pam_piano_fp.so "$fp_pam"; }; } ||
+     [ -e "$R/private/var/db/piano-admin/active.system.preferences" ] ||
+     [ -e "$R/private/var/db/piano-admin/active.system.install.software" ]; then
+    say 'piano-fingerprint: disable the sudo and administrator fingerprint policies before replacing or removing their modules'
+    exit 1
+  fi
+fi
 SIGNED_BUNDLES=$(staged_signed_bundles) || exit 1
 # Use the outermost .bundle and preserve the manifest's path spelling.
 STAGED_BUNDLES=$(LC_ALL=C awk -F '\t' '!/^#/ && match($9, /\.[bB][uU][nN][dD][lL][eE]\//) {

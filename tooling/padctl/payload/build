@@ -3,18 +3,21 @@
 """This repository's own macOS payload, made from a released one: the four archives the installer on the tablet takes, their manifest
 and their sums, in the release's own formats.
 
-    UNIXNU_RESEARCH=CHECKOUTS tooling/padctl/payload/build --release DIR --output DIR [--kernel FILE] [--work DIR] [--base COMMIT] [--jobs N]
+    UNIXNU_RESEARCH=CHECKOUTS tooling/padctl/payload/build --release DIR --output DIR [--kernel FILE] [--uefi DIR] [--work DIR] [--base COMMIT] [--jobs N]
 
 --release  the released archives with PREBUILT-SHA256SUMS
 --base     the source they were built from (BASE below)
 --output   where the archives go, with members.txt: every member that is not the release's; outside the repository
 --kernel   a kernel tooling/kernel/daily-kernel.sh built from this commit's patches, with its kernel.build-record.json in the build root
+--uefi     the boot firmware of this commit's firmware/: uefi.recipe.json and uefi.own.bin from tooling/firmware/release-uefi.py
 --work     scratch, kept for the next run (default out/payload)
 
 What our commits changed since --base is built here, everything else is the release's, byte for byte:
 
   kernel     the one of --kernel, which needs Apple's Kernel Debug Kit and ld-classic (docs/ci.md). Without it the released archive: a
              change under patches/ is then named at the end and is NOT in the kernel.
+  firmware   the one of --uefi: the boot menu with its Tools and the start picture. Without it the released one, and a change under firmware/
+             is named at the end as NOT in the package.
   kexts      the drivers a changed source reaches. Each is first built from --base too and must give the released objects: what then
              differs is our commits and nothing of this Mac.
   userland   tooling/userland/stage.py --live, with the release's files where neither the recipe nor its inputs changed
@@ -49,6 +52,7 @@ sys.path[:0] = [str(REPO / 'tooling/installer'), str(REPO / 'tooling/build/suppo
 import apple_pieces  # noqa: E402
 import device_tree  # noqa: E402
 import prebuilt  # noqa: E402
+import release_files  # noqa: E402
 
 BASE = '413466e9b'   # upstream's v1.3.7
 # As .github/workflows/build.yml builds a release's kexts: no vendor image, no private key file.
@@ -419,6 +423,7 @@ def main():
     parser.add_argument('--release', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--kernel', type=Path)
+    parser.add_argument('--uefi', type=Path)
     parser.add_argument('--work', type=Path, default=REPO / 'out/payload')
     parser.add_argument('--base', default=BASE)
     parser.add_argument('--jobs', type=int, default=4)
@@ -441,6 +446,9 @@ def main():
     shutil.copytree(release, output)
     if args.kernel:
         own_kernel(args.kernel.resolve(), output)
+    if args.uefi:
+        for name in release_files.RECIPE:
+            shutil.copyfile(args.uefi / name, output / 'setup' / name)
     neutral = runpy.run_path(str(REPO / 'tooling/release/pack-maint-release.py'))['neutral']
     kexts(base_tree, args.base, release, output, environment, collection, work, args.jobs, neutral)
     live = userland(base_tree, release, work, environment)
@@ -451,6 +459,8 @@ def main():
     if kernel_adt(base_tree, work) != (release / 'setup/kernel.adt').read_bytes():
         raise ValueError(f'the device tree made from {args.base} is not the released one')
     (output / 'setup/kernel.adt').write_bytes(kernel_adt(REPO, work))
+    if found := release_files.problems(output / 'setup'):
+        raise ValueError('setup: ' + '; '.join(found))
     shutil.rmtree(work / 'content', ignore_errors=True)
     with tarfile.open(live / 'userland-update.tar') as tar:
         tar.extractall(work / 'content', filter='data')
@@ -474,8 +484,9 @@ def main():
     prebuilt.seal(dist, revision)
     prebuilt.verify_clean_prebuilt(dist, installer=False)
     lines = compared(members(source), members(dist))
-    lines += [f'NOT IN THE KERNEL, which is the released one\t{path}'
-              for path in git('diff', '--name-only', args.base, 'HEAD', '--', 'patches').splitlines() if path.endswith('.patch') and not args.kernel]
+    for made, folder, suffix, whose in ((args.kernel, 'patches', '.patch', 'KERNEL'), (args.uefi, 'firmware', '', 'FIRMWARE')):
+        lines += [f'NOT IN THE {whose}, which is the released one\t{path}' for path in git('diff', '--name-only', args.base, 'HEAD', '--', folder).splitlines()
+                  if path.endswith(suffix) and not made and '/test' not in path]
     (dist / 'members.txt').write_text('\n'.join(lines) + '\n')
     say('\n'.join(lines))
     say((dist / prebuilt.SUMS_NAME).read_text().rstrip())

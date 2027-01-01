@@ -26,6 +26,7 @@
 - 驱动和程序用 [payload/build](payload/build) 从这个仓库编译的，安装器只认这一份的校验值。
 - macOS 的内核也可以用自己编译的：`tooling/kernel/daily-kernel.sh` 编好后，把 `--kernel-path` 给出的文件交给 `payload/build --kernel`。内核用的补丁和仓库里的对不上时会拒绝。
 - 小米的文件不在安装包里。快充密钥、音响保护和指纹的文件，安装时从平板自己的安卓分区读出来。缺哪个就跳过哪个，不影响安装。
+- 开机菜单和开机画面也是自己的：在 Mac 上用 `tooling/firmware/build-fd.sh --bundled-sprites` 编译，再用 `tooling/firmware/release-uefi.py` 做成一个文件夹，交给 `payload/build --uefi`。不给的话用的还是上游的开机菜单，最后会列出哪些改动没进去。
 - 安装器的内核、系统程序和字体不变。
 - 反馈按钮不再把日志发给上游，更新只看你自己的仓库。
 

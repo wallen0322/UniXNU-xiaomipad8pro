@@ -100,7 +100,7 @@ func build(c *config.Config) error {
 
 // since is which sources of the kernel, the drivers and the programs are others than at COMMIT, which the payload was made from.
 func since(repo, commit string) ([]string, error) {
-	out, err := output(repo, nil, "git", "diff", "--no-renames", "--name-only", "-z", commit, "--", "package", "patches", "dts", "configs", "tooling/fingerprint",
+	out, err := output(repo, nil, "git", "diff", "--no-renames", "--name-only", "-z", commit, "--", "firmware", "package", "patches", "dts", "configs", "tooling/fingerprint",
 		"tooling/k27", "tooling/kc", "tooling/kernel", "tooling/native", "tooling/padctl/payload", "tooling/update", "tooling/userland", ":(exclude)*.md", ":(exclude)*test*")
 	if err != nil {
 		return nil, err

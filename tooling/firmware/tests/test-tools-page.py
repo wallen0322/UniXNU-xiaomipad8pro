@@ -3,7 +3,7 @@
 """The boot menu's Tools pages and the start picture, on the host.
 
   - every character of the menu's texts has its glyph (bake-guard-font.py --check);
-  - tools_page.c drives Menu.c and PianoTools.c as setup-mu.sh stages them. It needs the checkouts of a firmware build
+  - tools_page.c drives Menu.c, PianoTools.c and the loop of Main.c as setup-mu.sh stages them. It needs the checkouts of a firmware build
     (UNIXNU_RESEARCH, else unixnu-research) and is skipped without them;
   - the default start picture is the macOS logo where the macOS start draws it (needs Pillow).
 
@@ -40,12 +40,25 @@ class ToolsPage(unittest.TestCase):
             tmp = Path(tmp)
             (tmp / 'PianoPicker').mkdir()
             (tmp / 'PianoPicker/touch').symlink_to(ROOT / 'firmware/bootmenu/touch')
+            # The selector's record is at an address of the tablet.
+            menu = (LIB / 'Menu.c').read_text()
+            self.assertEqual(menu.count('(volatile UINT64 *)UEFI_PICKER_RECORD_ADDRESS'), 1)
+            (tmp / 'Menu.c').write_text(menu.replace('(volatile UINT64 *)UEFI_PICKER_RECORD_ADDRESS',
+                                                     '({ extern UINT64 selector_record[]; selector_record; })'))
+            # The loop of the start menu, without the log and the guard's disk access before it.
+            loop = (LIB / 'Main.c').read_text()
+            (tmp / 'loop.c').write_text(
+                '#include "Internal.h"\n#include "PianoPicker/piano_tools_logic.h"\n#include "PianoPicker/touch/confirm.h"\n'
+                '#include "piano_gh_wdt.h"\n'
+                'EFI_STATUS PianoMenuBegin (UNIXNU_CONFIG *Config, UNIXNU_UI *Ui);\nEFI_STATUS PianoTerminal (BOOLEAN ForceFastboot);\n'
+                'EFI_STATUS PianoStart (EFI_HANDLE Image, UNIXNU_CONFIG *Config, UNIXNU_ENTRY *Entry, UINTN Index);\n'
+                + loop[loop.index('EFI_STATUS\nEFIAPI\nUniXNURun ('):])
             subprocess.run(
                 [os.environ.get('CC', 'cc'), '-std=gnu11', '-fshort-wchar', '-fno-builtin', '-Wall', '-Werror',
                  '-Wno-unused-function', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                  '-DPIANO_TOOLS_UNIXNULIB', '-DPIANO_GH_WDT_HOST', f'-DIDLE_SECONDS={idle}',
                  *(f'-I{d}' for d in (LIB, tmp, PACKAGE / 'Include', mde / 'Include', mde / 'Include/AArch64')),
-                 LIB / 'Menu.c', LIB / 'PianoTools.c', LIB / 'PianoPicker/piano_tools_logic.c',
+                 tmp / 'Menu.c', LIB / 'PianoTools.c', LIB / 'PianoPicker/piano_tools_logic.c', tmp / 'loop.c',
                  Path(__file__).with_name('tools_page.c'), '-o', tmp / 'tools_page'], check=True)
             subprocess.run([tmp / 'tools_page', *([tmp] if PICTURES else [])], check=True)
             if PICTURES:

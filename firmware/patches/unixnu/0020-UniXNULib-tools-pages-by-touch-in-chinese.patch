@@ -1,8 +1,39 @@
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h
-index 6722a31..e5f7853 100644
+index 6722a31..bf3a505 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
 +++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
-@@ -723,6 +723,35 @@ UniXNUToolsFlushKeys (
+@@ -687,12 +687,29 @@ UniXNUMenuRun (
+ /**
+   Show the Tools menu, run the selected plugin, and return when the user
+   chooses Back (NULL) or a plugin requests launching a config entry.
++
++  UniXNU-piano: a tap on the picker's Tools button returns the installer's entry
++  at once, with Opening set, unless something speaks for the pages. Called again
++  with Opening set, it opens them: the installer came back.
+ **/
+ UNIXNU_ENTRY *
+ UniXNUMenuRunTools (
+   IN EFI_HANDLE     ImageHandle,
+   IN UNIXNU_UI      *Ui,
+-  IN UNIXNU_CONFIG  *Config
++  IN UNIXNU_CONFIG  *Config,
++  IN OUT BOOLEAN    *Opening
++  );
++
++// UniXNU-piano: starts of macOS that did not get to its login are on record (PianoLaunch.inc)
++BOOLEAN
++PianoMacosFailed (
++  VOID
++  );
++
++// UniXNU-piano: whether the next start is the updater's, which the installer is told (PianoLaunch.inc)
++VOID
++PianoRequestUpdate (
++  IN BOOLEAN  Update
+   );
+ 
+ // UniXNU-piano: unified ConIn + Pogo keyboard input and lifecycle helpers for Tools (Menu.c)
+@@ -723,6 +740,35 @@ UniXNUToolsFlushKeys (
    VOID
    );
  
@@ -38,12 +69,13 @@ index 6722a31..e5f7853 100644
  BOOLEAN
  UniXNUToolsStopPogo (
    VOID
-@@ -777,6 +806,18 @@ PianoToolsSetContext (
+@@ -777,6 +823,20 @@ PianoToolsSetContext (
    OUT UNIXNU_ENTRY   **LaunchEntry
    );
  
 +/**
-+  The list of the tools. Returns when one is chosen, with its number in Plugins plus one, or 0 for Back.
++  The list of the tools. Returns when one is chosen, with its number in Plugins plus one, or 0 for Back. Notice, if any, is why the
++  list is there instead of the installer.
 +**/
 +UINTN
 +PianoToolsChoose (
@@ -51,17 +83,27 @@ index 6722a31..e5f7853 100644
 +  IN CONST UNIXNU_PLUGIN_RECT        *Content,
 +  IN UNIXNU_MENU_PLUGIN_PROTOCOL     **Plugins,
 +  IN UINTN                           Count,
-+  IN UNIXNU_MENU_PLUGIN_DRAW_STATUS  DrawStatus
++  IN UNIXNU_MENU_PLUGIN_DRAW_STATUS  DrawStatus,
++  IN CONST CHAR16                    *Notice OPTIONAL
 +  );
 +
  /**
    Ask the user to confirm an entry that has a `confirm` text. Without choices only the Enter key (the power key on a device with
    hardware keys) confirms and any other key cancels. With choices, Up/Down step through them and a final Cancel (selected first),
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Main.c b/package/UniXNUPkg/Library/UniXNULib/Main.c
-index a901b07..8a19e13 100644
+index a901b07..a7b7233 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Main.c
 +++ b/package/UniXNUPkg/Library/UniXNULib/Main.c
-@@ -152,7 +152,7 @@ ConfirmEntry:
+@@ -134,6 +134,8 @@ UniXNURun (
+   Countdown = TRUE;
+   for ( ; ;) {
+     BOOLEAN  ToolLaunch = FALSE;
++    BOOLEAN  Opening    = FALSE;
++    UINTN    Tools      = 0;
+     UINTN    Choice;
+     CHAR16   *ConfirmArgs = NULL;
+ 
+@@ -152,7 +154,7 @@ ConfirmEntry:
          UniXNUUiDrawEntry (&Ui, &Config, Index, TRUE);
        }
  
@@ -70,8 +112,38 @@ index a901b07..8a19e13 100644
          piano_confirm_begin (Ui.Gop, Config.FallbackTimeout);
        }
        Confirmed = UniXNUMenuConfirm (&Ui, Entry, &Choice);
+@@ -168,7 +170,8 @@ ConfirmEntry:
+     }
+ 
+     if ((Entry->Type == UniXNUEntryAction) && (Entry->Action == UniXNUActionTools)) {
+-      Entry = UniXNUMenuRunTools (ImageHandle, &Ui, &Config);
++      Tools = Index;
++      Entry = UniXNUMenuRunTools (ImageHandle, &Ui, &Config, &Opening);
+       Countdown = FALSE;
+       if (Entry == NULL) {
+         continue;
+@@ -226,6 +229,19 @@ ConfirmEntry:
+       continue;
+     }
+ 
++    //
++    // UniXNU-piano: the installer that the Tools button started came back. The
++    // pages open in its place and say so.
++    //
++    if (Opening) {
++      UniXNULog ("menu: the installer returned %r", Status);
++      gBS->SetWatchdogTimer (0, 0, 0, NULL);
++      ConfirmArgs = NULL;
++      Index       = Tools;
++      Entry       = &Config.Entries[Tools];
++      goto ConfirmEntry;
++    }
++
+     //
+     // The payload returned or failed: back to the menu, without the
+     // countdown so a broken default cannot loop on a machine with input.
 diff --git a/package/UniXNUPkg/Library/UniXNULib/Menu.c b/package/UniXNUPkg/Library/UniXNULib/Menu.c
-index c526612..4c69164 100644
+index c526612..9a3e02f 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/Menu.c
 +++ b/package/UniXNUPkg/Library/UniXNULib/Menu.c
 @@ -16,6 +16,7 @@
@@ -82,17 +154,18 @@ index c526612..4c69164 100644
  #include "PianoPicker/pogo_uefi_platform.h"
  #include "PianoPicker/uefi_picker_disk_detect.h"
  #include "PianoPicker/uefi_picker_glue.h"
-@@ -76,7 +77,8 @@ STATIC UINT64                    mPogoStartTicks;
+@@ -76,7 +77,9 @@ STATIC UINT64                    mPogoStartTicks;
  STATIC BOOLEAN                   mPogoPreparing;
  STATIC BOOLEAN                   mPogoActive;
  STATIC BOOLEAN                   mPogoFirst;
 -STATIC BOOLEAN                   mInToolsMenu;
 +STATIC UNIXNU_UI                 *mToolsUi;       // the Tools pages are on the screen
 +STATIC UINT64                    mToolsEnter;     // see StaleEnter
++STATIC BOOLEAN                   mToolsTapped;    // the picker's Tools button, not held
  STATIC EFI_HANDLE                mPogoQuiesceHandle;
  
  typedef struct {
-@@ -312,7 +314,8 @@ UniXNUMenuInputPublish (
+@@ -312,7 +315,8 @@ UniXNUMenuInputPublish (
  //
  // UniXNU-piano: the picker's own preparation of the cover's controller. It only
  // loads the firmware here. The picker's loop takes the steps, about 1.6 s of
@@ -102,7 +175,7 @@ index c526612..4c69164 100644
  //
  STATIC
  BOOLEAN
-@@ -373,10 +376,76 @@ UniXNUToolsPogoStatus (
+@@ -373,10 +377,76 @@ UniXNUToolsPogoStatus (
      *Attached = IsReady && mPogoSession.backend.keyboard.attached;
    }
    if (Reason != NULL) {
@@ -180,7 +253,7 @@ index c526612..4c69164 100644
  STATIC
  BOOLEAN
  ToolsReadKey (
-@@ -394,6 +463,7 @@ ToolsReadKey (
+@@ -394,6 +464,7 @@ ToolsReadKey (
      *FromPogo = FALSE;
    }
  
@@ -188,7 +261,7 @@ index c526612..4c69164 100644
    Kb = (mPogoActive && (mPogoSession.backend.state == POGO_SM8750_READY))
         ? pogo_sm8750_keyboard (&mPogoSession.backend)
         : NULL;
-@@ -439,7 +509,7 @@ UniXNUToolsPollKey (
+@@ -439,7 +510,7 @@ UniXNUToolsPollKey (
    Tpl = gBS->RaiseTPL (TPL_CALLBACK);
    Ready = ToolsReadKey (Key, FromPogo);
    gBS->RestoreTPL (Tpl);
@@ -197,7 +270,7 @@ index c526612..4c69164 100644
  }
  
  BOOLEAN
-@@ -469,11 +539,16 @@ UniXNUToolsFlushKeys (
+@@ -469,11 +540,16 @@ UniXNUToolsFlushKeys (
    EFI_INPUT_KEY  Key;
    UINTN          Limit;
  
@@ -214,7 +287,36 @@ index c526612..4c69164 100644
  }
  
  STATIC
-@@ -814,9 +889,7 @@ UniXNUMenuRun (
+@@ -524,6 +600,8 @@ UniXNUPickerMenuRun (
+   UNIXNU_ENTRY                *Entry;
+   UINTN                       Maint;
+ 
++  mToolsTapped = FALSE;
++  PianoRequestUpdate (FALSE);
+   if ((Ui->Mode != UniXNUUiGraphics) || (Ui->Notice[0] != L'\0') ||
+       (Config->Error[0] != '\0') ||
+       (gST->ConIn == NULL))
+@@ -625,6 +703,7 @@ UniXNUPickerMenuRun (
+         uefi_picker_record_wants_maint (Fields, sizeof (Fields), FlagRead ? LiveFlag : 0, FlagRead))
+     {
+       UniXNULog ("picker: once-maintenance, starting %a", Config->Entries[Maint].Id);
++      PianoRequestUpdate (TRUE);
+       *Selected = Maint;
+       return TRUE;
+     }
+@@ -708,6 +787,11 @@ UniXNUPickerMenuRun (
+     return FALSE;
+   }
+ 
++  mToolsTapped = (Action == PICKER_TOOLS);
++  if (Action == PICKER_TOOL_PAGES) {
++    Action = PICKER_TOOLS;
++  }
++
+   if ((Status != EFI_SUCCESS) || ((Bound & (1u << Action)) == 0)) {
+     return FALSE;
+   }
+@@ -814,9 +898,7 @@ UniXNUMenuRun (
    UniXNUUiDrawStatus (
      Ui,
      1,
@@ -225,7 +327,7 @@ index c526612..4c69164 100644
               : L"No input device: the default entry boots when the timer ends"
      );
    if (Ui->Notice[0] != L'\0') {
-@@ -937,9 +1010,6 @@ UniXNUMenuRun (
+@@ -937,9 +1019,6 @@ UniXNUMenuRun (
        } else if (TKey == PIANO_TKEY_SELECT) {
          UniXNULog ("menu: enter, selecting %u", (UINT32)Selected);
          break;
@@ -235,7 +337,7 @@ index c526612..4c69164 100644
        }
      }
  
-@@ -957,28 +1027,7 @@ UniXNUMenuRun (
+@@ -957,34 +1036,14 @@ UniXNUMenuRun (
    return Selected;
  }
  
@@ -265,7 +367,15 @@ index c526612..4c69164 100644
  
  UNIXNU_ENTRY *
  UniXNUMenuRunTools (
-@@ -993,26 +1042,17 @@ UniXNUMenuRunTools (
+   IN EFI_HANDLE     ImageHandle,
+   IN UNIXNU_UI      *Ui,
+-  IN UNIXNU_CONFIG  *Config
++  IN UNIXNU_CONFIG  *Config,
++  IN OUT BOOLEAN    *Opening
+   )
+ {
+   EFI_STATUS                   Status;
+@@ -993,26 +1052,22 @@ UniXNUMenuRunTools (
    UINTN                        Index;
    UINTN                        PluginCount;
    UNIXNU_MENU_PLUGIN_PROTOCOL  **Plugins;
@@ -275,8 +385,9 @@ index c526612..4c69164 100644
    UNIXNU_PLUGIN_RECT           Content;
    UINTN                        Selected;
 -  CHAR16                       SavedNotice[sizeof (Ui->Notice) / sizeof (Ui->Notice[0])];
++  CONST CHAR16                 *Why;
  
-   LaunchEntry = NULL;
+-  LaunchEntry = NULL;
    if (Ui->Mode != UniXNUUiGraphics) {
      return NULL;
    }
@@ -284,15 +395,18 @@ index c526612..4c69164 100644
 -  if (!UniXNUToolsPreparePogo (Config->Volume)) {
 -    UniXNUPogoTeardownNotice (Ui->Notice, sizeof (Ui->Notice));
 -    return NULL;
--  }
--
++  LaunchEntry = ToolsInstaller (Ui, Config, Opening, &Why);
++  if (LaunchEntry != NULL) {
++    return LaunchEntry;
+   }
+ 
    Handles     = NULL;
    Plugins     = NULL;
 -  Entries     = NULL;
    PluginCount = 0;
  
    Status = gBS->LocateHandleBuffer (
-@@ -1052,50 +1092,27 @@ UniXNUMenuRunTools (
+@@ -1052,50 +1107,28 @@ UniXNUMenuRunTools (
      goto Done;
    }
  
@@ -341,7 +455,7 @@ index c526612..4c69164 100644
    for ( ; ;) {
 -    Selected = UniXNUMenuRun (Ui, &Tools, FALSE);
 -    if ((Selected == 0) || (Selected > PluginCount)) {
-+    Selected = PianoToolsChoose (Ui->Gop, &Content, Plugins, PluginCount, ToolsDrawStatus);
++    Selected = PianoToolsChoose (Ui->Gop, &Content, Plugins, PluginCount, ToolsDrawStatus, Why);
 +    if (Selected == 0) {
        break;
      }
@@ -351,12 +465,13 @@ index c526612..4c69164 100644
 -    Content.Width  = Ui->Width;
 -    Content.Height = (UINT32)((Ui->ContentBottom > Ui->ContentTop) ? Ui->ContentBottom - Ui->ContentTop : 0);
 -
++    Why         = NULL;
      LaunchEntry = NULL;
 -    mToolsUi    = Ui;
      PianoToolsSetContext (ImageHandle, Config, &LaunchEntry);
      Plugins[Selected - 1]->Run (
                              Plugins[Selected - 1],
-@@ -1104,25 +1121,21 @@ UniXNUMenuRunTools (
+@@ -1104,25 +1137,21 @@ UniXNUMenuRunTools (
                              ToolsDrawStatus
                              );
      PianoToolsSetContext (NULL, NULL, NULL);
@@ -386,8 +501,19 @@ index c526612..4c69164 100644
    if (Plugins != NULL) {
      FreePool (Plugins);
    }
+@@ -1131,6 +1160,10 @@ Done:
+     FreePool (Handles);
+   }
+ 
++  if ((LaunchEntry != NULL) && PianoMaintenance (LaunchEntry)) {
++    ToolsOpening (Ui);
++  }
++
+   return LaunchEntry;
+ }
+ 
 diff --git a/package/UniXNUPkg/Library/UniXNULib/PianoTools.c b/package/UniXNUPkg/Library/UniXNULib/PianoTools.c
-index bb1aeb9..f297d8f 100644
+index bb1aeb9..df88750 100644
 --- a/package/UniXNUPkg/Library/UniXNULib/PianoTools.c
 +++ b/package/UniXNUPkg/Library/UniXNULib/PianoTools.c
 @@ -16,23 +16,23 @@
@@ -514,7 +640,7 @@ index bb1aeb9..f297d8f 100644
    ToolsText (Gop, Content, X + Cw * 2, Y + (H > Ch ? (H - Ch) / 2 : 0), Label, Scale, Fg, Bg, W > Cw * 3 ? W - Cw * 3 : 0);
  }
  
-@@ -392,34 +457,124 @@ STATIC
+@@ -392,34 +457,125 @@ STATIC
  BOOLEAN
  ConfirmToolAction (
    IN UNIXNU_MENU_PLUGIN_PROTOCOL     *This,
@@ -573,7 +699,8 @@ index bb1aeb9..f297d8f 100644
 +  IN CONST UNIXNU_PLUGIN_RECT        *Content,
 +  IN UNIXNU_MENU_PLUGIN_PROTOCOL     **Plugins,
 +  IN UINTN                           Count,
-+  IN UNIXNU_MENU_PLUGIN_DRAW_STATUS  DrawStatus
++  IN UNIXNU_MENU_PLUGIN_DRAW_STATUS  DrawStatus,
++  IN CONST CHAR16                    *Notice OPTIONAL
 +  )
 +{
 +  UINTN    Scale = ToolsScale (Content);
@@ -599,7 +726,7 @@ index bb1aeb9..f297d8f 100644
 +        (I == 0) ? L"Back" : Plugins[I - 1]->Title, Scale, I == Sel, TRUE
 +        );
 +    }
-+    DrawStatus (NULL, 0, L"");
++    DrawStatus (NULL, 0, (Notice != NULL) ? Notice : L"");
 +    DrawStatus (NULL, 1, L"Tap to open    Vol/Arrows + Power/Enter    L: language");
 +
 +    if (!Opened) {
@@ -646,7 +773,7 @@ index bb1aeb9..f297d8f 100644
  // ---------------------------------------------------------------------------
  // Tool 1: Default Boot OS Switcher (SDAM 0x7100[0x49])
  // ---------------------------------------------------------------------------
-@@ -438,7 +593,7 @@ ToolDefaultOsRun (
+@@ -438,7 +594,7 @@ ToolDefaultOsRun (
    UINTN   Ch    = UNIXNU_GLYPH_HEIGHT * Scale;
    UINTN   Left  = Content->X + Content->Width / 12;
    UINTN   Width = Content->Width - (Content->Width / 6);
@@ -655,7 +782,7 @@ index bb1aeb9..f297d8f 100644
    UINTN   Sel   = 6; // Back
    CHAR16  Feedback[128];
  
-@@ -479,12 +634,12 @@ ToolDefaultOsRun (
+@@ -479,12 +635,12 @@ ToolDefaultOsRun (
      Enabled[5] = Readable && Info.owned && Ee0;
      Enabled[6] = TRUE;
  
@@ -670,7 +797,7 @@ index bb1aeb9..f297d8f 100644
      if (!Readable) {
        ToolsText (Gop, Content, Left + Ch / 2, Y + Ch / 2, L"SDAM 0x7149 unreadable (SPMI error)", Scale, mErrFg, mCard, Width - Ch);
      } else {
-@@ -511,11 +666,12 @@ ToolDefaultOsRun (
+@@ -511,11 +667,12 @@ ToolDefaultOsRun (
      }
  
      DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Toggle default OS with read-back verification");
@@ -684,7 +811,7 @@ index bb1aeb9..f297d8f 100644
      TKey = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
      if (TKey == PIANO_TKEY_UP) {
        Sel = (Sel + 6) % 7;
-@@ -534,7 +690,7 @@ ToolDefaultOsRun (
+@@ -534,7 +691,7 @@ ToolDefaultOsRun (
          UnicodeSPrint (Feedback, sizeof (Feedback), L"Action unavailable for current SDAM state");
          continue;
        }
@@ -693,7 +820,7 @@ index bb1aeb9..f297d8f 100644
          Sel = 6;
          continue;
        }
-@@ -607,7 +763,7 @@ ToolBootGuardRun (
+@@ -607,7 +764,7 @@ ToolBootGuardRun (
    UINTN   Ch    = UNIXNU_GLYPH_HEIGHT * Scale;
    UINTN   Left  = Content->X + Content->Width / 12;
    UINTN   Width = Content->Width - (Content->Width / 6);
@@ -702,7 +829,7 @@ index bb1aeb9..f297d8f 100644
    UINTN   Sel   = 4; // Back
    CHAR16  Feedback[128];
  
-@@ -647,12 +803,12 @@ ToolBootGuardRun (
+@@ -647,12 +804,12 @@ ToolBootGuardRun (
      Enabled[3] = Ee0;
      Enabled[4] = TRUE;
  
@@ -717,7 +844,7 @@ index bb1aeb9..f297d8f 100644
      if (!Readable) {
        ToolsText (Gop, Content, Left + Ch / 2, Y + Ch / 2, L"SDAM 0x714A unreadable (SPMI error)", Scale, mErrFg, mCard, Width - Ch);
      } else {
-@@ -696,11 +852,12 @@ ToolBootGuardRun (
+@@ -696,11 +853,12 @@ ToolBootGuardRun (
      }
  
      DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Inspect/clear guard or launch recovery payload");
@@ -731,7 +858,7 @@ index bb1aeb9..f297d8f 100644
      TKey = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
      if (TKey == PIANO_TKEY_UP) {
        Sel = (Sel + 4) % 5;
-@@ -721,6 +878,8 @@ ToolBootGuardRun (
+@@ -721,6 +879,8 @@ ToolBootGuardRun (
        }
        if (!ConfirmToolAction (
               This,
@@ -740,7 +867,7 @@ index bb1aeb9..f297d8f 100644
               DrawStatus,
               ((Sel == 1) || (Sel == 2)) ? L"Clear any failed attempts and launch the selected recovery entry?" : Items[Sel]
               ))
-@@ -879,13 +1038,13 @@ ToolHealthCardRun (
+@@ -879,13 +1039,13 @@ ToolHealthCardRun (
  
      MemOk = QueryMemorySummary (&Mem);
  
@@ -756,7 +883,7 @@ index bb1aeb9..f297d8f 100644
      Y += Ch / 3;
  
      if (Ok48) {
-@@ -940,7 +1099,8 @@ ToolHealthCardRun (
+@@ -940,7 +1100,8 @@ ToolHealthCardRun (
        Line,
        sizeof (Line),
        L"Pogo Cover:    %a  (reason=%a)",
@@ -766,7 +893,7 @@ index bb1aeb9..f297d8f 100644
        PogoReason
        );
      ToolsText (Gop, Content, Left + Ch / 2, Y, Line, Scale, PogoReady ? mOkFg : mDim, mCard, Width - Ch);
-@@ -993,8 +1153,10 @@ ToolHealthCardRun (
+@@ -993,8 +1154,10 @@ ToolHealthCardRun (
        );
      ToolsText (Gop, Content, Left + Ch / 2, Y, Line, Scale, mDim, mCard, Width - Ch);
  
@@ -778,7 +905,7 @@ index bb1aeb9..f297d8f 100644
  
      if (!UniXNUToolsWaitKey (&Key, NULL)) {
        break;
-@@ -1029,7 +1191,7 @@ ToolMaintOsRun (
+@@ -1029,7 +1192,7 @@ ToolMaintOsRun (
    UINTN         Ch         = UNIXNU_GLYPH_HEIGHT * Scale;
    UINTN         Left       = Content->X + Content->Width / 12;
    UINTN         Width      = Content->Width - (Content->Width / 6);
@@ -787,7 +914,7 @@ index bb1aeb9..f297d8f 100644
    UNIXNU_ENTRY  *Maint     = FindConfigEntryByRole (PIANO_ROLE_MAINT_LINUX);
    BOOLEAN       MaintReady = EntryMaintPayloadPresent (Maint);
    UINTN         Sel        = MaintReady ? 0 : 2;
-@@ -1053,18 +1215,18 @@ ToolMaintOsRun (
+@@ -1053,18 +1216,18 @@ ToolMaintOsRun (
      Enabled[1] = TRUE;
      Enabled[2] = TRUE;
  
@@ -809,7 +936,7 @@ index bb1aeb9..f297d8f 100644
                   : L"Payload: NOT STAGED (build ESP with --maint-from boot-ram-maintenance.img)",
        Scale,
        MaintReady ? mOkFg : mWarnFg,
-@@ -1080,11 +1242,15 @@ ToolMaintOsRun (
+@@ -1080,11 +1243,15 @@ ToolMaintOsRun (
      }
  
      DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Boot Maintenance Linux from ESP or enter ABL Fastboot");
@@ -826,7 +953,7 @@ index bb1aeb9..f297d8f 100644
      TKey = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
      if (TKey == PIANO_TKEY_UP) {
        Sel = (Sel + 2) % 3;
-@@ -1172,8 +1338,8 @@ RunActiveUsbMsd (
+@@ -1172,8 +1339,8 @@ RunActiveUsbMsd (
      goto Cleanup;
    }
  
@@ -837,7 +964,7 @@ index bb1aeb9..f297d8f 100644
    ToolsText (Gop, Content, Left + Ch / 2, Content->Y + Ch + Ch / 2, L"USB MASS STORAGE ACTIVE  (Raw UFS LUN 0)", Scale, mText, mWarnBg, Width - Ch);
    ToolsText (Gop, Content, Left + Ch / 2, Content->Y + Ch * 3, L"Eject/unmount on the host Mac BEFORE exiting!", Scale, mWarnFg, mWarnBg, Width - Ch);
    ToolsText (Gop, Content, Left + Ch / 2, Content->Y + Ch * 4 + Ch / 2, L"Press Volume Up or Esc to stop USB Mass Storage", Scale, mText, mWarnBg, Width - Ch);
-@@ -1248,7 +1414,7 @@ ToolUsbMsdRun (
+@@ -1248,7 +1415,7 @@ ToolUsbMsdRun (
    UINTN                   Ch      = UNIXNU_GLYPH_HEIGHT * Scale;
    UINTN                   Left    = Content->X + Content->Width / 12;
    UINTN                   Width   = Content->Width - (Content->Width / 6);
@@ -846,7 +973,7 @@ index bb1aeb9..f297d8f 100644
    PIANO_USB_MSD_PROTOCOL  *UsbMsd = NULL;
    EFI_BLOCK_IO_PROTOCOL   *UfsLu0 = NULL;
    PIANO_FASTBOOT_YIELD_PROTOCOL  *Yield = NULL;
-@@ -1283,12 +1449,12 @@ ToolUsbMsdRun (
+@@ -1283,12 +1450,12 @@ ToolUsbMsdRun (
      Labels[PIANO_MSD_OPT_MAINT]    = L"Install, update or maintain (Linux on the ESP)";
      Labels[PIANO_MSD_OPT_FASTBOOT] = L"Enter ABL Fastboot (cold reboot)";
  
@@ -861,7 +988,7 @@ index bb1aeb9..f297d8f 100644
      ToolsText (Gop, Content, Left + Ch / 2, Y + Ch / 2, L"WARNING: Exposes RAW UFS LUN 0 (GPT, ESP, macOS, Android) over USB!", Scale, mWarnFg, mWarnBg, Width - Ch);
      ToolsText (Gop, Content, Left + Ch / 2, Y + Ch * 2, L"Host writes can corrupt partitions. Prefer the installer or maintenance Linux.", Scale, mText, mWarnBg, Width - Ch);
      ToolsText (
-@@ -1317,11 +1483,14 @@ ToolUsbMsdRun (
+@@ -1317,11 +1484,14 @@ ToolUsbMsdRun (
      }
  
      DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Default is Cancel; explicitly choose CONFIRM to enable");
@@ -877,7 +1004,7 @@ index bb1aeb9..f297d8f 100644
      TKey = piano_tools_map_key (Key.ScanCode, Key.UnicodeChar, NULL);
      Step = piano_msd_guard_handle (&Guard, TKey);
      if (Step == PIANO_MSD_CANCELLED) {
-@@ -1371,7 +1540,7 @@ ToolShellRun (
+@@ -1371,7 +1541,7 @@ ToolShellRun (
    UINTN    Ch      = UNIXNU_GLYPH_HEIGHT * Scale;
    UINTN    Left    = Content->X + Content->Width / 12;
    UINTN    Width   = Content->Width - (Content->Width / 6);
@@ -886,7 +1013,7 @@ index bb1aeb9..f297d8f 100644
    BOOLEAN  UseEsp  = (mCtxConfig != NULL) && (mCtxConfig->Volume != NULL) &&
                       UniXNUFileExists (mCtxConfig->Volume, mEspShellPath);
    UINTN    Sel     = 0;  // Default to Back so accidental Enter won't drop into Shell without USB keyboard.
-@@ -1386,18 +1555,18 @@ ToolShellRun (
+@@ -1386,18 +1556,18 @@ ToolShellRun (
      EFI_INPUT_KEY         Key;
      enum piano_tools_key  TKey;
  
@@ -908,7 +1035,7 @@ index bb1aeb9..f297d8f 100644
               : L"Source: Built-in Firmware Volume (Shell.efi)",
        Scale,
        mOkFg,
-@@ -1413,11 +1582,15 @@ ToolShellRun (
+@@ -1413,11 +1583,15 @@ ToolShellRun (
      }
  
      DrawStatus (This, 0, Feedback[0] != L'\0' ? Feedback : L"Launch UEFI Shell or return to Tools");

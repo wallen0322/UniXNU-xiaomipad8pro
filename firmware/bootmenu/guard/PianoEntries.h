@@ -86,6 +86,7 @@ struct piano_menu {
     UINTN idle_seconds;
     INTN resume_seconds;
     int no_auto;
+    BOOLEAN update;
 };
 
 static inline int PianoDiscover(struct piano_menu *m, UNIXNU_CONFIG *c, int ram,

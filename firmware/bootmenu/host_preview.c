@@ -21,7 +21,8 @@ static void input_tests(void)
         {0, '\r', PICKER_CONFIRM}, {0, '\n', PICKER_CONFIRM}, {0, ' ', PICKER_CONFIRM},
         {0x17, 0, PICKER_BACK}, {0, '\b', PICKER_BACK}, {0, 0x1b, PICKER_BACK},
         {0, 0, PICKER_IGNORE}, {0, 'x', PICKER_IGNORE}, {0x08, 0, PICKER_IGNORE},
-        {0x0102, 0, PICKER_IGNORE}, {0x08, ' ', PICKER_IGNORE}
+        {0x0102, 0, PICKER_IGNORE}, {0x08, ' ', PICKER_IGNORE},
+        {0, 't', PICKER_PAGES}, {0, 'T', PICKER_PAGES}, {0x08, 't', PICKER_IGNORE}
     };
     for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; ++i)
         assert(picker_event_from_uefi_key(keys[i].scan, keys[i].character) == keys[i].event);
@@ -86,6 +87,15 @@ static void nav_tests(void)
     assert(picker_handle(&s, PICKER_CONFIRM, 0) == PICKER_NO_ACTION && s.in_options);
     assert(picker_handle(&s, PICKER_BACK, 0) == PICKER_NO_ACTION && !s.in_options);
     assert(s.selected == PICKER_OPTIONS);
+
+    /* T opens the Tools pages from Options alone, whatever has the focus there, and does not stop the countdown outside. */
+    picker_init(&s, PICKER_MACOS, PICKER_AVAIL_ALL, PICKER_ALL_OPTIONS, 8000);
+    assert(picker_handle(&s, PICKER_PAGES, 0) == PICKER_NO_ACTION && s.remaining_ms == 8000 && picker_hold_card(&s) < 0);
+    assert(picker_handle(&s, PICKER_PREVIOUS, 0) == PICKER_NO_ACTION && picker_handle(&s, PICKER_CONFIRM, 0) == PICKER_NO_ACTION);
+    assert(s.in_options && s.option == 0 && picker_hold_card(&s) == 1);
+    assert(picker_handle(&s, PICKER_PAGES, 0) == PICKER_TOOL_PAGES);
+    s.option_actions &= ~(1u << PICKER_TOOLS);
+    assert(picker_hold_card(&s) < 0 && picker_handle(&s, PICKER_PAGES, 0) == PICKER_NO_ACTION);
 }
 
 static int rect_contains(struct picker_rect r, int x, int y)

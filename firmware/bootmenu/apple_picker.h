@@ -10,7 +10,8 @@ enum picker_item {
 };
 
 enum picker_event {
-    PICKER_TICK, PICKER_PREVIOUS, PICKER_NEXT, PICKER_CONFIRM, PICKER_BACK, PICKER_IGNORE
+    PICKER_TICK, PICKER_PREVIOUS, PICKER_NEXT, PICKER_CONFIRM, PICKER_BACK, PICKER_IGNORE,
+    PICKER_PAGES /* T, or a hold on the card of picker_hold_card */
 };
 
 enum picker_button {
@@ -19,7 +20,8 @@ enum picker_button {
 
 enum picker_action {
     PICKER_NO_ACTION = 0, PICKER_BOOT_MACOS, PICKER_BOOT_ANDROID,
-    PICKER_BOOT_UBUNTU, PICKER_BOOT_WINDOWS, PICKER_FASTBOOT, PICKER_TOOLS, PICKER_SHUTDOWN, PICKER_RESTART
+    PICKER_BOOT_UBUNTU, PICKER_BOOT_WINDOWS, PICKER_FASTBOOT, PICKER_TOOLS, PICKER_SHUTDOWN, PICKER_RESTART,
+    PICKER_TOOL_PAGES /* no card of its own: the Tools card, past the installer it starts */
 };
 
 enum {
@@ -71,6 +73,9 @@ enum picker_action picker_handle(struct picker_state *state, enum picker_event e
 /* Enabled card under a GOP pixel centre, or -1. The index belongs to the
  * current scene (selected on the main screen, option in Options). */
 int picker_hit_test(const struct picker_surface *surface, const struct picker_state *state, int x, int y);
+
+/* The card in the current scene that a hold answers with PICKER_PAGES: Tools in Options, else -1. */
+int picker_hold_card(const struct picker_state *state);
 
 /* Full surface on initial paint (before == NULL) or on entering/leaving Options. */
 struct picker_rect picker_dirty(const struct picker_surface *surface,

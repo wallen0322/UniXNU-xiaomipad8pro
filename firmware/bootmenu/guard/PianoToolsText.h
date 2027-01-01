@@ -25,6 +25,10 @@ STATIC CONST PIANO_PHRASE mPhrases[] = {
   { L"Tap to open    Vol/Arrows + Power/Enter    L: language", L"点一下打开，也可以用音量键选择、电源键确定" },
   { L"Tap, or Vol/Arrows + Power/Enter    Esc: back", L"点一下选择，也可以用音量键选择、电源键确定" },
   { L"Tap twice, or Vol/Arrows + Power/Enter    Esc: back", L"点一下选中，再点一下执行，也可以用音量键选择、电源键确定" },
+  { L"Opening the installer...", L"正在打开安装工具…" },
+  { L"The installer did not open", L"安装工具没有打开" },
+  { L"The installer is not on this tablet", L"平板里没有安装工具" },
+  { L"macOS did not start last time; see Recovery & Bootloop Guard", L"macOS 上次没有启动成功，可以在“恢复与启动保护”里处理" },
 
   /* Default system */
   { L"Default Boot OS Switcher  (SDAM 0x7100[0x49])", L"默认启动哪个系统" },

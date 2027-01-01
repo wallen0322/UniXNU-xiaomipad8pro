@@ -23,6 +23,7 @@ enum {
     CONFIRM_QUIET_NS = 600000000, /* UsbKbDxe starts repeating after 500 ms. */
     TAP_MIN_NS = 35000000, /* The panel is read by hand in 39 ms: a short tap is down in one read and up in the next. */
     TAP_MAX_NS = 750000000,
+    HOLD_NS = 1000000000, /* On the card that takes a hold, a tap is anything shorter. */
     TAP_QUIET_NS = 100000000,
     NS_PER_MS = 1000000
 };
@@ -216,7 +217,8 @@ static int contact_update(struct contact *c, const EFI_ABSOLUTE_POINTER_STATE *s
     c->down = false;
     c->quiet_until = now + TAP_QUIET_NS;
     uint64_t held = now - c->pressed;
-    if (held < TAP_MIN_NS || held > TAP_MAX_NS || hit != c->target)
+    uint64_t longest = state && hit == picker_hold_card(state) ? HOLD_NS : TAP_MAX_NS;
+    if (held < TAP_MIN_NS || held > longest || hit != c->target)
         return -1;
     return hit;
 }
@@ -416,6 +418,9 @@ static EFI_STATUS run_picker(const EFI_GRAPHICS_OUTPUT_PROTOCOL *gop,
          * never changes focus or extends the deadline. Expiry beats lift. */
         int hit = contact_update(&contact, received ? &sample : NULL, &surface, &state,
                                  now, event != PICKER_IGNORE);
+        if (contact.source && contact.down && contact.target >= 0 &&
+            contact.target == picker_hold_card(&state) && now - contact.pressed >= HOLD_NS)
+            event = PICKER_PAGES;
         if (event == PICKER_CONFIRM && !from_pogo) {
             if (confirm_guard && now - last_confirm < CONFIRM_QUIET_NS)
                 event = PICKER_IGNORE;

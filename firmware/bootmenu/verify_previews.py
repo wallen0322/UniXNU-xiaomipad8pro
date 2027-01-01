@@ -17,8 +17,8 @@ SELECTED = (245, 245, 247)
 UNSELECTED = (142, 142, 147)
 HINT = (99, 99, 102)
 # Decoded bundled v5 scanlines with the numeric countdown (five tiles: the
-# Windows tile sits between Ubuntu and Options).
-BUNDLED_V5 = "ad8b352a59950b44591f0007f7ffcfcc511ad4fc78a634cd9b4ec0758dc6b701"
+# Windows tile sits between Ubuntu and Options) and 工具 in Options.
+BUNDLED_V5 = "d86f9bfe424d598187d23bfc28fb4fa6de27427d67b70fc721c12c40b018eecd"
 
 
 def decode(path, scale):

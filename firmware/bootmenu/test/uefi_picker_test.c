@@ -1260,6 +1260,54 @@ static void pointer_layout_tests(void)
     ++pointer_cases;
 }
 
+/* Tools: a tap of less than a second starts the installer, a second's hold opens the pages with the finger still on the
+ * panel, and so does T. A hold that moved off, one on another card, and T outside Options do nothing. */
+static void tools_button_tests(void)
+{
+#define INTO_OPTIONS {20,288,109,1}, {100,288,109,0}
+#define TOOLS 118,118
+#define FASTBOOT 75,118
+    static const struct {
+        struct sample frames[6];
+        unsigned count, ms;
+        enum picker_action action;
+    } cases[] = {
+        {{INTO_OPTIONS, {400,TOOLS,1}, {480,TOOLS,0}}, 4, 480, PICKER_TOOLS},
+        {{INTO_OPTIONS, {400,TOOLS,1}, {1380,TOOLS,0}}, 4, 1380, PICKER_TOOLS},
+        {{INTO_OPTIONS, {400,TOOLS,1}, {3000,TOOLS,0}}, 4, 1400, PICKER_TOOL_PAGES},
+        {{INTO_OPTIONS, {400,TOOLS,1}, {900,FASTBOOT,1}, {1000,TOOLS,1}, {3000,TOOLS,0}}, 6, 0, PICKER_NO_ACTION},
+        {{INTO_OPTIONS, {400,FASTBOOT,1}, {3000,FASTBOOT,0}}, 4, 0, PICKER_NO_ACTION},
+    };
+    enum picker_action action;
+    uefi_picker_set_idle(8);
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        queue_tap();
+        touch.samples = cases[i].frames;
+        touch.count = cases[i].count;
+        EFI_STATUS status = uefi_picker_run(&gop, PICKER_MACOS, PICKER_AVAIL_ALL, PICKER_ALL_OPTIONS, 0, &action);
+        assert(action == cases[i].action && status == (action ? EFI_SUCCESS : EFI_ABORTED));
+        assert(!action || clock_ns == (uint64_t)cases[i].ms * MS);
+        ++pointer_cases;
+    }
+    /* The panel went away under the finger: no hold. */
+    queue_tap();
+    touch.samples = cases[2].frames;
+    touch.count = 4;
+    touch.unplug_ms = 800;
+    assert(uefi_picker_run(&gop, PICKER_MACOS, PICKER_AVAIL_ALL, PICKER_ALL_OPTIONS, 0, &action) == EFI_ABORTED);
+    assert(action == PICKER_NO_ACTION);
+    ++pointer_cases;
+
+    static const struct scheduled_key t[] = {{100, {0, 't'}}, {200, {LEFT, 0}}, {300, {0, '\r'}}, {1000, {0, 'T'}}};
+    setup(t, 4);
+    assert(uefi_picker_run(&gop, PICKER_MACOS, PICKER_AVAIL_ALL, PICKER_ALL_OPTIONS, 2000, &action) == EFI_SUCCESS);
+    assert(action == PICKER_TOOL_PAGES && clock_ns == 1000ull * MS);
+    uefi_picker_set_idle(15);
+#undef INTO_OPTIONS
+#undef TOOLS
+#undef FASTBOOT
+}
+
 int main(void)
 {
     enum picker_action idle;
@@ -1286,6 +1334,7 @@ int main(void)
     provider_tests();
     pointer_key_tests();
     pointer_layout_tests();
+    tools_button_tests();
     printf("PASS: %u absolute pointer loop cases with mock time, input arbitration and watchdog checks\n", pointer_cases);
     puts("PASS: mock ESP files, Windows scan and volume specifiers, OS subsets, GOP guards, ConIn and Pogo, numeric countdown, eight actions, teardown and selector decision records");
     return 0;

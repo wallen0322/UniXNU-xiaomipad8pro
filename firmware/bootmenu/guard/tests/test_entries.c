@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../../piano_tools_logic.c"
 #include "../../uefi_picker_record.c"
@@ -57,6 +58,7 @@ static BOOLEAN UniXNUToolsPollKey(EFI_INPUT_KEY *k,BOOLEAN *p)
     (void)p; k->ScanCode=0; k->UnicodeChar=lang==2?'2':'L';
     return (lang==1 && stalls==1) || (lang==2 && stalls==1802);
 }
+static UINTN StrLen(const CHAR16 *s) {UINTN n=0; while (s[n]) n++; return n;}
 static int StrCmp(const CHAR16 *a,const CHAR16 *b) {while (*a && *a==*b) {a++;b++;} return *a-*b;}
 #define UnicodeSPrint(d,n,f,c,...) ((d)[0]=(c)[0], (d)[1]=0)
 #define UniXNUPogoFailed() 0
@@ -116,8 +118,15 @@ enum { EFI_NOT_FOUND=20, UniXNUActionExit, EfiResetCold };
 static int mInventoryGuid;
 static unsigned resets, launches;
 static int launched[4], ramdisk[4];
+static const CHAR16 *want_args;
+static CHAR16 *args_file;
 static EFI_STATUS boot(int image, UNIXNU_CONFIG *config, UNIXNU_ENTRY *e)
 {
+    if (e->Type==UniXNUEntryLinux) {
+        assert(image && config && !published && StrLen(e->Args)==StrLen(want_args) && !StrCmp(e->Args,want_args));
+        ++launches;
+        return EFI_NOT_FOUND;
+    }
     assert(image && config && published==&menu.inventory && launches<ARRAY_SIZE(launched));
     launched[launches]=e->Path;
     ramdisk[launches++]=e->Initrd;
@@ -130,12 +139,24 @@ static void reset(int t, EFI_STATUS st, unsigned n, void *arg)
 static struct runtime {void (*ResetSystem)(int,EFI_STATUS,unsigned,void *);} rt={reset},*gRT=&rt;
 #define UniXNUBootEntry boot
 #define UniXNULog(...) ((void)0)
-#define PianoLegacyGuard() FALSE
+static BOOLEAN legacy;
+#define PianoLegacyGuard() legacy
 #define PianoGhWdtDisarm() ((void)0)
 #define PianoGhWdtArm() ((void)0)
-#define PianoLoadEntryArgs(...) EFI_NOT_FOUND
+#define PianoLoadEntryArgs(v,f,a,out) (*(out)=args_file, args_file ? EFI_SUCCESS : EFI_NOT_FOUND)
 #define EFI_ERROR(st) ((st)!=EFI_SUCCESS)
-#define FreePool(a) ((void)(a))
+#define FreePool(a) ((a)==args_file ? (void)0 : free(a))
+static BOOLEAN no_memory;
+static void *AllocatePool(UINTN n) {return no_memory ? NULL : malloc(n);}
+#define CopyMem memcpy
+static int guard_byte;  /* -1: not readable */
+static INTN PianoSpmiFindPpid(UINT16 ppid, BOOLEAN *ee0) {assert(ppid==PIANO_BOOTGUARD_PPID && !ee0); return 3;}
+static int PianoSpmiRead8(INTN apid, UINT8 offset, UINT8 *v)
+{
+    assert(apid==3 && offset==PIANO_BOOTGUARD_OFFSET);
+    *v=(UINT8)guard_byte;
+    return guard_byte<0;
+}
 #define mMenu menu
 #include "../PianoLaunch.inc"
 static UINT8 journal[2][64];
@@ -158,6 +179,53 @@ static void launch_pair(void)
     assert(PianoStart(1,&c,&entries[0],0)==EFI_NOT_FOUND);
     assert(launches==3 && launched[2]==2 && ramdisk[2]==3 && resets==2);
     assert(menu.session.guard.macos==3 && menu.session.guard.boot_bin==2);
+    /* What the pages and the picker's button ask: those starts are on record until one arrives. */
+    assert(PianoMacosFailed() && !boot_guard_clear(&io) && !PianoMacosFailed());
+    menu.session.io=NULL;
+    assert(!PianoMacosFailed());
+    legacy=TRUE;
+    for (guard_byte=-1;guard_byte<256;guard_byte++)
+        assert(PianoMacosFailed()==(guard_byte>=0x50 && guard_byte<=0x5f));
+    legacy=FALSE;
+}
+/* The updater's restart tells the installer so, once. No other start does, and never at the price of the command line. */
+static void update_argument(void)
+{
+#define LINE L"rdinit=/init piano.installer=1 piano.initrd_sha256=00"
+#define TOLD L" piano.update=1"
+    static CHAR16 line[PIANO_LINUX_ARGS];
+    UNIXNU_ENTRY entries[]={
+        {.Type=UniXNUEntryLinux,.Volume=1,.Path=8,.Args=LINE,.Id="maint-linux"},
+        {.Type=UniXNUEntryLinux,.Volume=1,.Path=4,.Args=LINE,.Id="ubuntu"}};
+    UNIXNU_CONFIG c={entries,2,0,15,3,1};
+    launches=0;
+#define START(i,want) (want_args=(want), assert(PianoStart(1,&c,&entries[i],i)==EFI_NOT_FOUND))
+    START(0,LINE);                                          /* a tap */
+    PianoRequestUpdate(TRUE); START(0,LINE TOLD);
+    START(0,LINE);                                          /* and again after it came back */
+    PianoRequestUpdate(TRUE); PianoRequestUpdate(FALSE); START(0,LINE);
+    PianoRequestUpdate(TRUE); START(1,LINE); START(0,LINE);
+    assert(entries[0].Args[StrLen(LINE)]==0 && launches==6);
+    no_memory=TRUE; PianoRequestUpdate(TRUE); START(0,LINE); no_memory=FALSE;
+    /* 2047 characters are what Linux takes. */
+    for (UINTN i=0;i<PIANO_LINUX_ARGS-1;i++) line[i]=L'a';
+    entries[0].Args=line;
+    PianoRequestUpdate(TRUE); START(0,line);
+    UINTN full=PIANO_LINUX_ARGS-ARRAY_SIZE(TOLD);
+    line[full+1]=0; PianoRequestUpdate(TRUE); START(0,line);
+    static CHAR16 whole[PIANO_LINUX_ARGS];
+    line[full]=0; memcpy(whole,line,sizeof(line)); memcpy(whole+full,TOLD,sizeof(TOLD));
+    assert(StrLen(whole)==PIANO_LINUX_ARGS-1);
+    PianoRequestUpdate(TRUE); START(0,whole);
+    entries[0].Args=NULL; PianoRequestUpdate(TRUE); START(0,TOLD);
+    /* Arguments out of a file, and a file that cannot be read. */
+    static CHAR16 file[]=LINE;
+    entries[0].ArgsFile=7; args_file=file;
+    PianoRequestUpdate(TRUE); START(0,LINE TOLD);
+    START(0,LINE);
+    unsigned before=launches;
+    args_file=NULL; PianoRequestUpdate(TRUE); START(0,LINE);
+    assert(launches==before);
 }
 /* A persistent HyperOS default, from the selector through the real menu policy to what starts, with nothing pressed. HyperOS
  * cannot write the flag, so every pass has to show the menu, and nothing may restart for ever (W-425). */
@@ -301,6 +369,7 @@ int main(void)
     }
     tools_text();
     launch_pair();
+    update_argument();
     // The current 27.3 menu has an inline Ubuntu set and XNU fastboot.
     // A staged post-upgrade set replaces Ubuntu, preserving a single tile.
     for (int staged=0;staged<=1;staged++) {

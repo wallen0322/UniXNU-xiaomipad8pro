@@ -121,6 +121,9 @@ enum picker_event picker_event_from_uefi_key(uint16_t scan_code, uint16_t unicod
     case '\b':
     case 0x1b:
         return PICKER_BACK;
+    case 't':
+    case 'T':
+        return PICKER_PAGES;
     default:
         return PICKER_IGNORE;
     }
@@ -140,6 +143,11 @@ enum picker_event picker_event_from_button(enum picker_button button)
     }
 }
 
+int picker_hold_card(const struct picker_state *s)
+{
+    return s->in_options && (s->option_actions & (1u << PICKER_TOOLS)) ? PICKER_TOOLS - PICKER_FASTBOOT : -1;
+}
+
 enum picker_action picker_handle(struct picker_state *s, enum picker_event event,
                                  uint32_t elapsed_ms)
 {
@@ -155,6 +163,8 @@ enum picker_action picker_handle(struct picker_state *s, enum picker_event event
         s->remaining_ms = 0;
         return boot_actions[s->selected];
     }
+    if (event == PICKER_PAGES)
+        return picker_hold_card(s) < 0 ? PICKER_NO_ACTION : PICKER_TOOL_PAGES;
     s->remaining_ms = 0;
     if (event == PICKER_CONFIRM) {
         if (s->in_options) {

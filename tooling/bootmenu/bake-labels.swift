@@ -8,7 +8,7 @@ let labels: [(String, String, CGFloat)] = [
     ("macos", "macOS", 56), ("hyperos", "HyperOS", 56), ("ubuntu", "Ubuntu", 56),
     ("windows", "Windows", 56),
     ("options", "选项", 56),
-    ("fastboot", "Fastboot", 48), ("tools", "Tools", 48), ("shutdown", "关机", 48),
+    ("fastboot", "Fastboot", 48), ("tools", "工具", 48), ("shutdown", "关机", 48),
     ("restart", "重启", 48), ("return", "返回", 48),
     ("hints", "方向键 / 音量键 选择   ·   回车 / 电源键 确认", 36),
     ("back_hints", "方向键 / 音量键 选择   ·   回车 / 电源键 确认   ·   Esc 返回", 36)

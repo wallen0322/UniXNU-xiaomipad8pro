@@ -51,6 +51,40 @@ STATIC VOID ToolsBlank (UNIXNU_UI *Ui)
   FillRect (Ui->Gop, 0, 0, Ui->Width, Ui->Height, mToolsBg);
 }
 
+/* On the screen from the tap until the installer's own first picture. */
+STATIC VOID ToolsOpening (UNIXNU_UI *Ui)
+{
+  ToolsBlank (Ui);
+  DrawBand (Ui->Gop, (Ui->Height - PICKER_FONT_HEIGHT) / 2, ToolsLine (L"Opening the installer..."), mPal[C_FG], mToolsBg);
+}
+
+/* The entry that the picker's Tools button starts at once, or NULL for the
+ * pages: they were asked for (a hold, T, the full menu), or Why says what keeps
+ * the installer from opening. Opening is still TRUE when it came back. */
+STATIC UNIXNU_ENTRY *ToolsInstaller (
+  UNIXNU_UI *Ui, UNIXNU_CONFIG *Config, BOOLEAN *Opening, CONST CHAR16 **Why)
+{
+  BOOLEAN  Tapped = mToolsTapped;
+  BOOLEAN  Back   = *Opening;
+
+  mToolsTapped = *Opening = FALSE;
+  *Why = Back ? L"The installer did not open" : NULL;
+  if (Back || !Tapped)
+    return NULL;
+  *Why = L"macOS did not start last time; see Recovery & Bootloop Guard";
+  if (PianoMacosFailed ())
+    return NULL;
+  for (UINTN i = 0; i < Config->EntryCount; ++i) {
+    if (PianoMaintenance (&Config->Entries[i])) { /* PianoDiscover keeps it only with its files */
+      ToolsOpening (Ui);
+      *Opening = TRUE;
+      return &Config->Entries[i];
+    }
+  }
+  *Why = L"The installer is not on this tablet";
+  return NULL;
+}
+
 /* The two lines at the foot of a page: what a tool has to say, then the keys. */
 STATIC VOID EFIAPI ToolsDrawStatus (
   IN CONST UNIXNU_MENU_PLUGIN_PROTOCOL *This, IN UINTN Line, IN CONST CHAR16 *Text)

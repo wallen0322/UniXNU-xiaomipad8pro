@@ -25,7 +25,8 @@ What our commits changed since --base is built here, everything else is the rele
   link       the kexts with the released kernel and Apple's collection, as the tablet does it (tooling/kc/check-kexts-fit.py)
 
 Needs a Mac with the Xcode the release was made with, and from Homebrew: dtc gnu-sed llvm zstd. The one download is Apple's collection,
-a range of the IPSW pinned in tooling/repro/apple-pieces.json (31 MiB); K273_KC names a copy that is already here.
+a range of the IPSW pinned in tooling/repro/apple-pieces.json (31 MiB); K273_KC names a copy that is already here. A change of the display
+driver takes the one of tooling/repro/pins.json too; its copy is IOMFB_ABI_REFERENCE_KC.
 Nothing is sent anywhere and no tablet is touched. Commit first: the work tree has to be clean."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -237,6 +238,16 @@ def apple_collection(work):
 
 # ---- the kexts ---------------------------------------------------------------------------------------------------------------------
 
+def display_reference(work):
+    """The collection of macOS 27.0.1 that names the display family's pure virtual slots, which the pinned macOS's does not:
+    IOMFB_ABI_REFERENCE_KC, or read from Apple's server."""
+    place, tool = Path(os.environ.get('IOMFB_ABI_REFERENCE_KC') or work / 'apple/kc27.bin'), REPO / 'tooling/repro/k27-inputs.py'
+    place.parent.mkdir(parents=True, exist_ok=True)
+    step = ['kc', 'k27', place] if place.is_file() else ['fetch-k27', place]
+    logged([sys.executable, '-B', tool, *step], work / 'log/display-reference.log', cwd=REPO)
+    return place
+
+
 def reached(changed, files):
     """The names of the files that CHANGED, {name}, reaches through #include in FILES, {path: bytes}."""
     includes = {}
@@ -311,6 +322,8 @@ def kexts(base_tree, base, release, output, environment, collection, work, jobs,
     environment = {**os.environ, **environment, 'K27_KERNEL': str(release / prebuilt.KERNEL),
                    'KC_BASE': str(collection), 'K273_KC': str(collection), 'K27_KC': str(collection)}
     ours = changed_kexts(base_tree, base)
+    if 'NativeGopDisplay' in ours:
+        environment['IOMFB_ABI_REFERENCE_KC'] = str(display_reference(work))
     runs = [(tree, builder) for tree, where in ((base_tree, 'base'), (REPO, 'own')) for name, builder in ours.items()
             if where == 'own' or (base_tree / builder).is_file()]
     say(f'kexts: {" ".join(ours)}, each with its host tests, from the release\'s source and from ours')

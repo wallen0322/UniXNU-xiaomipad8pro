@@ -140,7 +140,7 @@ def main():
         (W / folder).mkdir(parents=True)
     sgdisk = '#!/bin/sh\necho "table of $2" >"${1#--backup=}"\n'
     for name, text in (('adb', ADB), ('fastboot', FASTBOOT), ('sgdisk', sgdisk), ('ask-fastbootd', ASK), ('ask-state', STATE), ('python3', PYTHON), ('reboot', REBOOT)):
-        (W / 'bin' / name).write_text(text.replace('@', str(W)))
+        (W / 'bin' / name).write_text(re.sub(r'(?<!\$)@', lambda _: str(W), text))   # not the one of "$@"
         (W / 'bin' / name).chmod(0o755)
     image, kernel = installer(), W / 'mac/install/cache/kernel.tar.zst'
     kernel.write_bytes(os.urandom(5 * UNIT))

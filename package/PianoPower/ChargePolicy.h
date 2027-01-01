@@ -531,7 +531,9 @@ static inline unsigned piano_skin_level(PianoSkinStage *stage, int valid, int dc
 }
 
 /* D3828. Level zero withdraws the vote. Divider operation has its own
- * total current column, not the stand-alone buck input vote (G32302). */
+ * total current column, not the stand-alone buck input vote (G32302).
+ * The input column is a 9 V buck's (1800 mA: 16.2 W). At 5 V it stands for the same power, not the same current: taken as it is, it
+ * held a 5 V 3 A source at 1800 mA, 8.7 W, from a skin of 35 C until it was back at 32 C (measured 2027-01-02). */
 static inline void piano_wired_buck(unsigned level, int hv, uint32_t *icl, uint32_t *fcc)
 {
     static const uint16_t rows[][3] = {
@@ -542,7 +544,8 @@ static inline void piano_wired_buck(unsigned level, int hv, uint32_t *icl, uint3
     };
     if (!level || level > sizeof rows / sizeof rows[0]) return;
     const uint16_t *row = rows[level - 1];
-    if (*icl > row[0]) *icl = row[0];
+    const uint32_t input = hv ? row[0] : row[0] * 9u / 5u;
+    if (*icl > input) *icl = input;
     if (*fcc > row[1 + !!hv]) *fcc = row[1 + !!hv];
 }
 

@@ -1046,7 +1046,10 @@ int main() {
     uint32_t a = 3000, b = 4000, c = 3000, d = 4000;
     piano_wired_buck(level, 0, &a, &b);
     piano_wired_buck(level, 1, &c, &d);
-    CHECK(a == input[level] && c == a);
+    // 5 V: the power of the 9 V row, so a 3 A source is held back only from level 10 (a skin of 44 C), never at 35 C
+    CHECK(c == input[level] && a == (input[level] * 9 / 5 < 3000 ? input[level] * 9 / 5 : 3000));
+    CHECK(level > 9 || a == 3000);
+    CHECK(!level || a * 5 <= input[level] * 9);
     CHECK(b == (!level ? 4000u : level <= 10 ? 3000u : level == 11 ? 1250u : level == 12 ? 1000u : 750u));
     CHECK(d == (!level ? 4000u : level <= 9 ? 3500u : level == 15 ? 700u : 8000u - 500u * level));
     a = b = 500;

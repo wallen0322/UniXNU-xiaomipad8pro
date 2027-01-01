@@ -655,7 +655,8 @@ static void safety()
     captured(r);
     r.runTo(cap::kListVerifiedMs + 30000);
     summary("0x21010 not 1", r);
-    CHECK(r.count(PIANO_MCA_PD_FIXED) == 0 && r.busMv < 6000 && r.props[PIANO_MCA_ICL] == 1800);
+    // the model's skin is 36 C: the 9 V row's 1800 mA is 16.2 W, so the contract's 5 V 3 A is the limit
+    CHECK(r.count(PIANO_MCA_PD_FIXED) == 0 && r.busMv < 6000 && r.props[PIANO_MCA_ICL] == 3000);
   }
   {   // the firmware answers at its usual speed through the exchange (the slow answers are an inference): the same result
     Rig r(NineObject2);

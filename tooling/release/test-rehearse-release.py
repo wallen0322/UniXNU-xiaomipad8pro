@@ -163,7 +163,7 @@ def make_userland_package(
          '/usr/local/libexec/piano-update/stage_system.py', '0644',
          (REPO / 'tooling/update/stage_system.py').read_bytes()),
     ]
-    if not omit_v130_units and rehearse_mod._version_tuple(version) >= (1, 3, 0):
+    if not omit_v130_units and rehearse_mod._has_v130_units(version):
         staged_entries.extend([
             ('piano-unlock', 'files/piano-unlock/piano-unlockd', '/usr/local/libexec/piano-unlockd', '0755',
              make_signed_macho('com.unixnu.piano-unlockd')),

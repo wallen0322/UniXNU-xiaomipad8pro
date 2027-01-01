@@ -1,6 +1,9 @@
 # Problem feedback
 
-In PianoMonitor, open 问题反馈, choose a category and press 提交反馈 to send a report. Opening Control Center, recording,
+`endpoint` is empty in this repository: a report is saved on the tablet's desktop and nothing is ever sent, and the installer shows
+no 提交反馈. What follows describes both clients with an address in it.
+
+In the tablet's settings app, open 保存问题记录, choose a category and press 提交反馈 to send a report. Opening Control Center, recording,
 previewing and saving are local. Release checks have their own explicit controls. On the installer's error page, 提交反馈
 sends a snapshot of the installation log. Enter defaults to retrying installation. Neither client pings the inbox, follows
 redirects or retries a failed submission automatically.

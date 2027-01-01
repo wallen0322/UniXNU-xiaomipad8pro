@@ -33,6 +33,13 @@ public enum PianoL10n {
   public static func s(en: String, zh: String) -> String {
     isChinese ? zh : en
   }
+
+  /// What a person calls this app: InfoPlist.strings has the same for Finder and System Settings.
+  public static var appName: String { s(en: "Tablet Settings", zh: "平板设置") }
+}
+
+public enum PianoSystemSettings {
+  public static let displays = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension")!
 }
 
 // MARK: - 1. Touch Mode (Direct Touch <-> Virtual Trackpad)
@@ -553,10 +560,6 @@ public enum PianoRefreshPreset: Int, CaseIterable, Identifiable, Sendable {
 
   public var id: Int { rawValue }
 
-  static var unavailableText: String {
-    PianoL10n.s(en: "No rates available at this resolution.", zh: "当前分辨率下没有可选档位。")
-  }
-
   public var shortTitle: String {
     switch self {
     case .power60: return PianoL10n.s(en: "Saver", zh: "省电")
@@ -865,39 +868,6 @@ public enum PianoProMotionBridge {
     }
     notify_post(notifyName)
     return true
-  }
-}
-
-// MARK: - 5. Smoothness First: macOS's own Reduce Transparency, which spares WindowServer the blur and glass passes on the GPU
-
-public enum PianoReduceTransparencyBridge {
-  public static let library =
-    "/System/Library/PrivateFrameworks/UniversalAccess.framework/Frameworks/UniversalAccessCore.framework/UniversalAccessCore"
-  public static let setterName = "UAReduceTransparencySetEnabled"
-  public static let settingsURL = "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?Seeing_Display"
-  private typealias Setter = @convention(c) (Bool) -> Void
-
-  // The setter System Settings uses: it writes com.apple.universalaccess reduceTransparency and posts the change to every process,
-  // WindowServer among them. The bare preference write is refused without Full Disk Access and tells nobody.
-  private static let setter: Setter? = {
-    guard let handle = dlopen(library, RTLD_LAZY | RTLD_LOCAL), let symbol = dlsym(handle, setterName) else { return nil }
-    return unsafeBitCast(symbol, to: Setter.self)
-  }()
-
-  public static var isAvailable: Bool { setter != nil }
-
-  public static func read() -> Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
-
-  // False when this macOS lacks the setter: the caller opens System Settings instead of showing a choice nobody took.
-  public static func write(_ enabled: Bool) -> Bool {
-    guard let setter else { return false }
-    setter(enabled)
-    return true
-  }
-
-  @MainActor
-  public static func openSettings() {
-    if let url = URL(string: settingsURL) { NSWorkspace.shared.open(url) }
   }
 }
 

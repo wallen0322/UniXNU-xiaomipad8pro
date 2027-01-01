@@ -24,26 +24,18 @@
 "version.componentsPending" = "%@ (sync pending)";
 "version.kernelOlder" = "%@ (older kernel)";
 
-"login.errorTitle" = "Unable to Change Open at Login";
 "switch.default" = "Make %@ the Default and Restart";
 
 "changelog.upgrade" = "Upgrade";
 "changelog.close" = "Close";
-"upgrade.precheckTitle" = "Not Ready for Online Upgrade";
-"upgrade.confirmTitle" = "Prepare & Restart to Upgrade?";
-"upgrade.confirmBody" = "macOS will download and SHA-256-verify the new maintenance environment and upgrade packages into the hidden ESP partition (cleaned up automatically after completion), then restart to finish upgrading offline in one pass — keeping all personal data and apps.";
-"upgrade.keepSharedCheckbox" = "Keep Shared volume (%d GB) — uncheck to reclaim & merge into OS storage";
-"upgrade.confirmButton" = "Prepare & Upgrade";
+"upgrade.precheckTitle" = "Not Ready to Update";
+"upgrade.confirmTitle" = "Restart and Update?";
+"upgrade.confirmBody" = "The tablet restarts into the installer, which downloads and installs the new version by itself and then starts macOS. Your files, accounts and settings stay. The first time, connect to Wi-Fi there.";
+"upgrade.confirmButton" = "Restart and Update";
 "upgrade.newsButton" = "See what's new";
-"upgrade.againTitle" = "Install v%@ Again?";
-"upgrade.againBody" = "The installed v%@ is the newest version. Continuing installs the same version again: macOS downloads and verifies the packages, then restarts to install them — keeping all personal data and apps.";
-"upgrade.againButton" = "Install Again";
-"upgrade.unknownBody" = "It is not known yet whether there is a new version; v%@ is installed. If that is the newest one, the same version is installed again.";
-"upgrade.stagingTitle" = "Preparing Upgrade";
-"upgrade.stagingHeading" = "Downloading & verifying %@…";
-"upgrade.stagingBody" = "Using your active macOS network & proxy to stage verified packages onto the hidden ESP and update the installer. The tablet will restart automatically when ready.";
-"upgrade.stageFailedTitle" = "Pre-Download Did Not Complete";
-"upgrade.stageFailedBody" = "%@\n\nYou can still restart into the touch-screen wizard and connect Wi-Fi there to upgrade.";
-"upgrade.stageFallbackBtn" = "Restart into Wizard Anyway";
-"upgrade.errorTitle" = "Unable to Start Online Upgrade";
+"upgrade.againTitle" = "v%@ Is the Newest Version";
+"upgrade.againBody" = "There is nothing newer. To install macOS again or go back to Android, restart into the installer and choose there; nothing changes before you do.";
+"upgrade.againButton" = "Restart into the Installer";
+"upgrade.unknownBody" = "It is not known yet whether there is a new version; v%@ is installed.";
+"upgrade.errorTitle" = "Could Not Restart into the Installer";
 

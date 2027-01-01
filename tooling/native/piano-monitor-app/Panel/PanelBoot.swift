@@ -5,12 +5,7 @@ import Foundation
 // Never infer installed systems from the persisted default or a pending byte.
 struct PanelBoot {
   static let minUpgradeBatteryPercent = 30
-  static let stockSharedMaxBytes: Int64 = 8 * (1 << 30)
-  static let systemSharedNames: Set<String> = [
-    "piano-update", "piano-rc-stage", "piano-cache", ".Spotlight-V100", ".fseventsd", ".Trashes",
-    ".TemporaryItems", ".DocumentRevisions-V100", ".PKInstallSandboxManager-SystemSoftware",
-    ".HFS+ Private Directory Data\r", ".journal", ".journal_info_block", ".DS_Store", ".kind",
-  ]
+  static let byMenu = "重启平板，在开机菜单里点“选项 › 工具”，也能打开安装页面。"   // the way that needs no start flag
   static let maintConfigPaths = [
     "/Volumes/ESP/EFI/UniXNU/unixnu.toml",
     "/Volumes/EFI/EFI/UniXNU/unixnu.toml",
@@ -18,68 +13,17 @@ struct PanelBoot {
 
   let probe: any BootTargetProbing
   let request: (String, String?) -> BootFlagReply
-  let stageRequest: ((String?, Bool?) -> BootFlagReply)?
   let maintEntryPresent: () -> Bool?
   let restartAE: () -> OSStatus
 
   init(probe: any BootTargetProbing,
        request: @escaping (String, String?) -> BootFlagReply,
-       stageRequest: ((String?, Bool?) -> BootFlagReply)? = nil,
        maintEntryPresent: @escaping () -> Bool? = PanelBoot.detectMaintEntry,
        restartAE: @escaping () -> OSStatus = { PianoRequestAERestart() }) {
     self.probe = probe
     self.request = request
-    self.stageRequest = stageRequest
     self.maintEntryPresent = maintEntryPresent
     self.restartAE = restartAE
-  }
-
-  static func inspectSharedVolume(at path: String = "/Volumes/Shared",
-                                  overrideSizeBytes: Int64? = nil) -> (present: Bool, gib: Int, defaultKeep: Bool) {
-    let fm = FileManager.default
-    var isDir: ObjCBool = false
-    guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return (false, 0, false) }
-    var efiDir: ObjCBool = false
-    if fm.fileExists(atPath: (path as NSString).appendingPathComponent("EFI/UniXNU"), isDirectory: &efiDir), efiDir.boolValue {
-      return (false, 0, false)
-    }
-    let sizeBytes: Int64
-    if let overrideSizeBytes {
-      sizeBytes = overrideSizeBytes
-    } else if let attrs = try? fm.attributesOfFileSystem(forPath: path),
-              let num = attrs[.systemSize] as? NSNumber {
-      sizeBytes = num.int64Value
-    } else {
-      return (true, 0, true)
-    }
-    var hasUserFiles = false
-    if let entries = try? fm.contentsOfDirectory(atPath: path) {
-      for name in entries where !systemSharedNames.contains(name) && !name.hasPrefix("._") {
-        let full = (path as NSString).appendingPathComponent(name)
-        var subDir: ObjCBool = false
-        if fm.fileExists(atPath: full, isDirectory: &subDir) {
-          if !subDir.boolValue { hasUserFiles = true; break }
-          if let e = fm.enumerator(atPath: full) {
-            while let item = e.nextObject() as? String {
-              let base = (item as NSString).lastPathComponent
-              if base == ".DS_Store" || base.hasPrefix("._") { continue }
-              var leafDir: ObjCBool = false
-              let leafPath = (full as NSString).appendingPathComponent(item)
-              if fm.fileExists(atPath: leafPath, isDirectory: &leafDir), !leafDir.boolValue {
-                hasUserFiles = true
-                break
-              }
-            }
-          }
-          if hasUserFiles { break }
-        }
-      }
-    } else {
-      hasUserFiles = true
-    }
-    let gib = max(1, Int((sizeBytes + (1 << 29)) >> 30))
-    let defaultKeep = sizeBytes > stockSharedMaxBytes || hasUserFiles
-    return (true, gib, defaultKeep)
   }
 
   // Returns nil when the ESP is unmounted (normal macOS state), true/false when mounted and readable.
@@ -114,75 +58,40 @@ struct PanelBoot {
     return state
   }
 
-  // Friendly pre-check before showing the zero-data-loss confirmation dialog for bootflag=11.
+  // What would stop an update, before the question is asked.
   func checkMaintUpgradeReady(batteryPercent: Int?, hasBattery: Bool, onAC: Bool) -> String? {
     if hasBattery && !onAC, let pct = batteryPercent, pct < Self.minUpgradeBatteryPercent {
-      return "当前电量仅 \(pct)% 且未连接充电器。为防止升级过程中断电，请先接上电源或充至 30% 以上再试。"
+      return "电量只有 \(pct)%。先插上充电器，或者充到 30% 再更新。"
     }
     let reply = request("bootflag", nil)
-    if !reply.ok {
-      if reply.bfstatus == Int(PS_BF_READ_FAILED.rawValue) {
-        return "读不到启动标志（PS_BF_READ_FAILED）。请在电脑上运行一次 ./install.sh 完成在线升级组件安装。"
-      }
-      if reply.bfstatus == Int(PS_BF_WRITE_REFUSED.rawValue) {
-        return "启动标志写入被内核拒绝（PS_BF_WRITE_REFUSED）。请确认启动参数包含 piano-bootflag-write=1，或在电脑上运行一次 ./install.sh。"
-      }
-      return "无法连接电源与启动服务（piano-power-settings 未运行）。请在电脑上运行一次 ./install.sh 完成配置。"
-    }
-    if reply.bootflag < 0 {
-      return "无法读取启动标志（PS_BF_READ_FAILED）。可能尚未安装支持在线升级的驱动或引导，请在电脑上运行一次 ./install.sh。"
-    }
-    if !BootFlag.decode(reply.bootflag).ours {
-      return "启动标志当前由其他程序占用，无法自动切换至升级向导。请在电脑上运行一次 ./install.sh 修复。"
-    }
-    if maintEntryPresent() == false {
-      return "未在 ESP 中检测到触屏升级向导（maint-linux）。请在电脑上运行一次 ./install.sh 补齐在线升级环境。"
-    }
+    guard reply.ok || reply.bfstatus != 0 else { return "后台服务没有运行（piano-power-settings）。\(Self.byMenu)" }
+    if let refused = Self.refused(reply.bfstatus) { return refused }
+    if reply.bootflag < 0 { return Self.refused(Int(PS_BF_READ_FAILED.rawValue)) }
+    if !BootFlag.decode(reply.bootflag).ours { return Self.refused(Int(PS_BF_FOREIGN.rawValue)) }
+    if maintEntryPresent() == false { return "平板里没有安装工具（maint-linux），要插线用电脑装一次。" }
     return nil
   }
 
-  // Pre-downloads the release into hidden ESP (EFI/UniXNU/Cache) and updates ESP EFI/UniXNU/Installer in place
-  // while still in running macOS (using macOS's Wi-Fi & proxy), before setting bootflag=11.
-  // Returns (ok, unsupportedByOlderDaemon, errorMessage).
-  func stageMaintUpgrade(version: String? = nil, keepShared: Bool? = nil) -> (ok: Bool, unsupported: Bool, error: String) {
-    let reply = stageRequest?(version, keepShared) ?? request("stage-update", version)
-    if reply.ok { return (true, false, "") }
-    if reply.error.contains("unknown operation") || reply.error.hasPrefix("op must be ") {
-      return (false, true, reply.error)
+  private static func refused(_ status: Int) -> String? {
+    switch status {
+    case 0: return nil
+    case Int(PS_BF_BAD_REQUEST.rawValue): return "后台服务太旧，还不认识这个请求（PS_BF_BAD_REQUEST）。\(byMenu)"
+    case Int(PS_BF_WRITE_REFUSED.rawValue): return "系统不让改启动方式（PS_BF_WRITE_REFUSED）。\(byMenu)"
+    case Int(PS_BF_FOREIGN.rawValue): return "启动方式被别的程序改过（PS_BF_FOREIGN）。\(byMenu)"
+    case Int(PS_BF_READ_FAILED.rawValue): return "读不到启动方式（PS_BF_READ_FAILED）。\(byMenu)"
+    default: return "\(BootFlag.errorText(status))\(byMenu)"
     }
-    let detail = reply.error.isEmpty ? "升级依赖包预下载未完成" : reply.error
-    return (false, false, detail)
   }
 
-  // Writes bootflag-set = 11 via piano-power-settings, verifies 0xB0 family, and triggers CoreServices kAERestart.
+  // Asks the boot menu for the installer, once (request 11), and restarts. The installer looks for a new version and puts it on by itself.
   func performMaintUpgrade() -> String? {
     let reply = request("bootflag-set", String(BootFlag.reqOnceMaint))
-    if reply.bfstatus != 0 {
-      switch reply.bfstatus {
-      case Int(PS_BF_BAD_REQUEST.rawValue):
-        return "当前系统后台服务尚未支持「安装与更新」请求（bootflag=11），请在电脑上运行一次 ./install.sh 更新组件。"
-      case Int(PS_BF_WRITE_REFUSED.rawValue):
-        return "内核拒绝写入启动标志（PS_BF_WRITE_REFUSED）：请在启动参数加入 piano-bootflag-write=1，或在电脑上运行一次 ./install.sh。"
-      case Int(PS_BF_FOREIGN.rawValue):
-        return "启动标志当前由其他程序占用，无法切换至「安装与更新」。请在电脑上运行一次 ./install.sh。"
-      case Int(PS_BF_READ_FAILED.rawValue):
-        return "读不到启动标志（PS_BF_READ_FAILED），请在电脑上运行一次 ./install.sh。"
-      default:
-        return BootFlag.errorText(reply.bfstatus)
-      }
-    }
-    guard reply.ok else {
-      let detail = reply.error.isEmpty ? "无法写入启动标志（bootflag=11）" : reply.error
-      return "\(detail)\n请在电脑上运行一次 ./install.sh 完成在线升级初始化。"
-    }
+    if let refused = Self.refused(reply.bfstatus) { return refused }
+    guard reply.ok else { return "\(reply.error.isEmpty ? "启动方式没有改成" : reply.error)。\(Self.byMenu)" }
     let flag = BootFlag.decode(reply.bootflag)
-    guard flag.ours, flag.once == BootFlag.maint else {
-      return "启动标志写入后校验未通过，未触发重启。请在电脑上运行一次 ./install.sh 检查。"
-    }
+    guard flag.ours, flag.once == BootFlag.maint else { return "启动方式写进去后核对不上，没有重启。\(Self.byMenu)" }
     let status = restartAE()
-    guard status == noErr else {
-      return "已写入下次启动进入「安装与更新」（bootflag=11），但系统未能自动重启（OSStatus \(status)）。请手动点击重新启动。"
-    }
+    guard status == noErr else { return "已经准备好了，但没能自动重启（\(status)）。请手动重启平板。" }
     return nil
   }
 

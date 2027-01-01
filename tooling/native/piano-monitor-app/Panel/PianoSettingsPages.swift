@@ -27,14 +27,15 @@ struct PianoTouchPage: View {
       }
     }
     PianoPenGroup(pen: model.pen)
-    PianoGroup(header: PianoL10n.s(en: "Mouse and trackpad", zh: "鼠标和触控板")) {
+    PianoGroup(header: PianoL10n.s(en: "Mouse and trackpad", zh: "鼠标和触控板"),
+               footer: PianoL10n.s(en: "Natural scrolling in System Settings turns both at once; here each one has its own.", zh: "「系统设置」里的「自然滚动」会一起改两个；只想改其中一个时用这里。")) {
       scroll("settings.reverseMouse", "reverse-mouse", PianoL10n.s(en: "Reverse the mouse wheel", zh: "鼠标滚轮反向"))
       PianoLine()
       scroll("settings.reverseTrackpad", "reverse-trackpad", PianoL10n.s(en: "Reverse trackpad scrolling", zh: "触控板滚动反向"))
       if ["reverse-mouse", "reverse-trackpad"].contains(where: { model.control($0)?.state == .needsAuthorization }) {
         PianoLine()
         PianoLinkRow(id: "settings.allowScroll", title: PianoL10n.s(en: "Allow it in System Settings…", zh: "去「系统设置」里允许…"),
-                     note: PianoL10n.s(en: "Switch on Piano Monitor under Accessibility", zh: "在「辅助功能」里打开 Piano Monitor"), symbol: "arrow.up.forward") {
+                     note: PianoL10n.s(en: "Switch on \(PianoL10n.appName) under Accessibility", zh: "在「辅助功能」里打开「\(PianoL10n.appName)」"), symbol: "arrow.up.forward") {
           model.host?.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
         }
       }
@@ -54,6 +55,7 @@ struct PianoTouchPage: View {
 // MARK: - 显示与手电筒
 
 struct PianoDisplayPage: View {
+  let model: PianoSettingsModel
   @ObservedObject var store: PianoControlCenterStore
 
   var body: some View {
@@ -63,10 +65,9 @@ struct PianoDisplayPage: View {
                        note: store.adaptiveNote, isOn: store.adaptiveChosen, enabled: store.refreshWish == nil) { store.setAdaptiveRefresh($0) }
         PianoLine()
       }
-      if store.refreshPresets.isEmpty { PianoNote(text: PianoRefreshPreset.unavailableText) }
-      ForEach(store.refreshPresets) { p in
-        if p != store.refreshPresets.first { PianoLine() }
-        PianoChoiceRow(id: "settings.rate.\(p.rawValue)", title: "\(p.rawValue) Hz", note: p.plainNote, chosen: store.refreshPreset == p) { store.selectRefreshPreset(p) }
+      PianoLinkRow(id: "settings.displays", title: PianoL10n.s(en: "A fixed rate, 60 to 144 Hz…", zh: "固定刷新率（60 到 144 Hz）…"),
+                   note: PianoL10n.s(en: "Opens Displays in System Settings", zh: "打开「系统设置」里的「显示器」"), symbol: "arrow.up.forward") {
+        model.host?.open(PianoSystemSettings.displays)
       }
     }
     switch store.rateLowered {
@@ -85,9 +86,6 @@ struct PianoDisplayPage: View {
     PianoGroup {
       PianoSwitchRow(id: "tile.autoRotate.row", title: PianoL10n.s(en: "Auto-rotate", zh: "自动旋转"),
                      note: PianoL10n.s(en: "The picture turns with the tablet", zh: "画面跟着平板转"), isOn: store.autoRotateOn) { _ in store.toggleAutoRotate() }
-      PianoLine()
-      PianoSwitchRow(id: "tile.smoothFirst", title: PianoL10n.s(en: "Smoothness first", zh: "流畅优先"),
-                     note: PianoL10n.s(en: "Windows lose their see-through effect; moving them gets smoother", zh: "关掉窗口的透明效果，拖动和切换更流畅"), isOn: store.smoothFirstOn) { _ in store.toggleSmoothFirst() }
     }
     PianoGroup(header: PianoL10n.s(en: "Flashlight brightness", zh: "手电筒打开时的亮度"),
                footer: PianoL10n.s(en: "A light that is on changes at once.", zh: "手电筒亮着时，选了就变。")) {
@@ -125,7 +123,7 @@ struct PianoEnergyPage: View {
     PianoGroup(header: PianoL10n.s(en: "Battery", zh: "电池")) { lines(r.battery) }
     PianoGroup {
       PianoLinkRow(id: "telemetry.copy", title: model.copied == "telemetry" ? PianoL10n.s(en: "Copied", zh: "已复制") : PianoL10n.s(en: "Copy these readings", zh: "复制这些数据"),
-                   note: PianoL10n.s(en: "For a question or a report; without serial number, network name or address", zh: "提问或反馈时用；不含序列号、网络名称和地址"),
+                   note: PianoL10n.s(en: "Without serial number, network name or address", zh: "不含序列号、网络名称和地址"),
                    symbol: model.copied == "telemetry" ? "checkmark" : "doc.on.doc") { model.copy(diagnostics, as: "telemetry") }
       PianoLine()
       PianoLinkRow(id: "settings.toCover", title: PianoL10n.s(en: "Cover, power key and battery…", zh: "合盖、电源键与电池…"),
@@ -143,7 +141,7 @@ struct PianoEnergyPage: View {
 
   private var diagnostics: String {
     let r = store.reading, info = model.host?.info
-    var text = ["Device: Xiaomi Pad 8 Pro (piano)", "System: \(info?.macOSLabel ?? "-") · UniXNU \(info?.systemVersion ?? "-")", "Kernel: \(info?.kernelRelease ?? "-")",
+    var text = ["Device: Xiaomi Pad 8 Pro (piano)", "System: \(info?.macOSLabel ?? "-") · \(info?.systemVersion ?? "-")", "Kernel: \(info?.kernelRelease ?? "-")",
                 "Battery: \(r.percent.map { "\($0)%" } ?? "-") · \(r.supplyText) · \(r.heatText)"]
     text += (r.power + r.speed + r.battery).map { "\($0.title): \($0.value)" }
     let policy = model.monitor.sample.policy
@@ -295,38 +293,16 @@ struct PianoBootPage: View {
 
 // MARK: - 更新与帮助
 
-enum PianoPack: CaseIterable { case metal, inference }
-
-/// An enhancement pack's own manifest, read without root or network.
-struct PianoPackInfo {
-  var installed = false
-  var detail = ""
-
-  static func read(_ pack: PianoPack) -> PianoPackInfo {
-    let (name, key) = pack == .metal ? ("directmetal", "a830_user_client") : ("directinfer", "piano_ane_control")
-    let files = FileManager.default
-    if let data = files.contents(atPath: "/private/var/piano/userland/files/\(name)/manifest.json"),
-       let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-      let version = (obj["version"] as? String).map { $0.hasPrefix("v") ? $0 : "v\($0)" }
-      let abi = ((obj["abi_requirements"] as? [String: Any])?[key] as? Int).map { "ABI \($0)" }
-      return PianoPackInfo(installed: true, detail: [version ?? PianoL10n.s(en: "Installed", zh: "已安装"), abi].compactMap { $0 }.joined(separator: " · "))
-    }
-    let own = pack == .metal ? ["/private/var/ngpu/app-library/Frameworks/NativeAdrenoMetal6.bundle", "/Library/GPUBundles/NativeAdrenoMetal6.bundle"] : ["/usr/local/libexec/piano-aned-helper"]
-    if own.contains(where: files.fileExists(atPath:)) { return PianoPackInfo(installed: true, detail: PianoL10n.s(en: "Came with the system", zh: "随系统内置")) }
-    return PianoPackInfo(detail: PianoL10n.s(en: "Not installed", zh: "未安装"))
-  }
-}
-
 struct PianoHelpPage: View {
   let model: PianoSettingsModel
   @ObservedObject var store: PianoControlCenterStore
 
   var body: some View {
-    let info = model.host?.info
-    PianoGroup(header: PianoL10n.s(en: "Version", zh: "版本"), footer: store.updateFailure.map { PianoL10n.s(en: "The last update did not finish: \($0)", zh: "上次更新没有完成：\($0)") }) {
-      if let version = store.newVersion {
+    let info = model.host?.info, version = PianoL10n.s(en: "Version \(info?.systemVersion ?? "—")", zh: "版本 \(info?.systemVersion ?? "—")")
+    PianoGroup(header: PianoL10n.s(en: "This tablet", zh: "这台平板"), footer: store.updateFailure.map { PianoL10n.s(en: "The last update did not finish: \($0)", zh: "上次更新没有完成：\($0)") }) {
+      if let new = store.newVersion {
         VStack(alignment: .leading, spacing: 0) {
-          PianoRowLabel(title: PianoL10n.s(en: "New version \(version)", zh: "新版本 \(version)"), note: model.host?.newVersionHeadline) { EmptyView() }.lineLimit(2)
+          PianoRowLabel(title: PianoL10n.s(en: "New version \(new)", zh: "新版本 \(new)"), note: model.host?.newVersionHeadline) { EmptyView() }.lineLimit(2)
           HStack(spacing: 12) {
             update
             PianoPill(id: "menu.showChangelog", title: PianoL10n.s(en: "See what's new", zh: "看更新内容")) { model.host?.showChangelog() }
@@ -334,66 +310,24 @@ struct PianoHelpPage: View {
           .padding(.horizontal, 16).padding(.bottom, 14)
         }
         PianoLine()
-        PianoRowLabel(title: "UniXNU \(info?.systemVersion ?? "—")", note: info?.macOSLabel) { Text(PianoL10n.s(en: "Installed", zh: "已安装")).font(.system(size: 15)).foregroundStyle(.secondary) }
+        PianoRowLabel(title: version, note: info?.macOSLabel) { Text(PianoL10n.s(en: "Installed", zh: "已安装")).font(.system(size: 15)).foregroundStyle(.secondary) }
       } else {
-        PianoRowLabel(title: "UniXNU \(info?.systemVersion ?? "—")", note: info?.macOSLabel) { update }
+        PianoRowLabel(title: version, note: info?.macOSLabel) { update }
         PianoLine()
         PianoLinkRow(id: "menu.showChangelog", title: PianoL10n.s(en: "What's new…", zh: "更新日志…")) { model.host?.showChangelog() }
       }
       PianoLine()
       PianoLinkRow(id: "panel.upgrade", title: PianoL10n.s(en: "Install & Update…", zh: "安装与更新…"),
-                   note: PianoL10n.s(en: "Installs the newest version, or the same one again as a repair; your data and apps stay", zh: "安装最新版本，或把当前版本重装一遍来修复；保留个人数据与应用")) { model.host?.askToUpgrade() }
+                   note: PianoL10n.s(en: "Restarts into the installer, which updates the tablet by itself; your data and apps stay", zh: "重启进安装页面，自动更新；文件、账户和设置都保留")) { model.host?.askToUpgrade() }
     }
     PianoGroup(header: PianoL10n.s(en: "Something does not work?", zh: "哪里不对？")) {
-      PianoLinkRow(id: "panel.report", title: PianoL10n.s(en: "Report a problem…", zh: "反馈问题…"),
-                   note: PianoL10n.s(en: "Say what happened; the logs that help are added, and you see them before anything is sent", zh: "说说发生了什么；会附上有用的日志，发送前你可以先看")) { model.openFeedback() }
-      PianoLine()
-      PianoLinkRow(id: "panel.guide", title: PianoL10n.s(en: "Show the welcome guide again…", zh: "重新看一遍新手引导…")) { model.openGuide() }
-    }
-    PianoGroup(header: PianoL10n.s(en: "Enhancement packs", zh: "增强包"),
-               footer: PianoL10n.s(en: "Paste the copied command into Terminal to install or update the pack.", zh: "把复制的命令粘贴到「终端」里运行，就会安装或更新。")) {
-      pack("packs.metal", .metal, PianoL10n.s(en: "DirectMetal (graphics)", zh: "DirectMetal（图形加速）"))
-      PianoLine()
-      pack("packs.inference", .inference, PianoL10n.s(en: "DirectInfer (AI on the NPU)", zh: "DirectInfer（NPU 上的 AI 加速）"))
-    }
-    PianoGroup(header: PianoL10n.s(en: "About", zh: "关于")) {
-      HStack(spacing: 14) {
-        picture("xiaohongshu-avatar").frame(width: 52, height: 52).clipShape(Circle())
-        VStack(alignment: .leading, spacing: 3) {
-          Text("爸爸的魔法工坊").font(.system(size: 15.5))
-          Text(PianoL10n.s(en: "Xiaohongshu ID: 947800577", zh: "小红书号：947800577")).font(.system(size: 13)).foregroundStyle(.secondary)
-          Text("© lenzhang · GPL-2.0-or-later · BSD-2-Clause-Patent").font(.system(size: 13)).foregroundStyle(.secondary)
-        }
-        Spacer()
-        picture("follow-xiaohongshu").frame(width: 96, height: 96).clipShape(RoundedRectangle(cornerRadius: 8))
-          .accessibilityLabel(PianoL10n.s(en: "QR code: follow on Xiaohongshu", zh: "二维码：在小红书关注"))
-      }
-      .padding(16)
-      PianoLine()
-      PianoLinkRow(id: "about.project", title: PianoL10n.s(en: "The project on GitHub", zh: "GitHub 项目主页"), symbol: "arrow.up.forward") { if let url = info?.projectURL { model.host?.open(url) } }
-      PianoLine()
-      PianoLinkRow(id: "about.notices", title: PianoL10n.s(en: "Third-party notices", zh: "第三方声明"), symbol: "arrow.up.forward") { if let url = info?.noticesURL { model.host?.open(url) } }
+      PianoLinkRow(id: "panel.report", title: PianoL10n.s(en: "Save a problem report…", zh: "保存问题记录…"),
+                   note: PianoL10n.s(en: "Say what happened; it is saved on the desktop together with the logs that help", zh: "说说发生了什么，和有用的日志一起存到桌面")) { model.openFeedback() }
     }
   }
 
   private var update: some View {
     PianoPill(id: "panel.update", title: store.updateButtonTitle, primary: store.newVersion != nil, enabled: store.updateAnswer != .checking) { store.triggerWirelessOTA() }
-  }
-
-  private func pack(_ id: String, _ pack: PianoPack, _ title: String) -> some View {
-    PianoRowLabel(title: title, note: model.readPack(pack).detail) {
-      PianoPill(id: id, title: model.copied == id ? PianoL10n.s(en: "Copied", zh: "已复制") : PianoL10n.s(en: "Copy Command", zh: "复制命令")) {
-        model.copy("sudo piano-update install --pack \(pack == .metal ? "directmetal" : "directinfer")", as: id)
-      }
-    }
-  }
-
-  @ViewBuilder private func picture(_ name: String) -> some View {
-    if let path = Bundle.main.path(forResource: name, ofType: "png"), let image = NSImage(contentsOfFile: path) {
-      Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-    } else {
-      Color.primary.opacity(0.08)
-    }
   }
 }
 
@@ -439,14 +373,9 @@ struct PianoBarPage: View {
       }
     }
     PianoGroup {
-      PianoSwitchRow(id: "cust.launchAtLogin", title: PianoL10n.s(en: "Open Piano Monitor at login", zh: "登录时自动打开 Piano Monitor"), isOn: model.launchesAtLogin) {
-        model.host?.launchesAtLogin = $0
-        model.hostChanged()
-      }
-      PianoLine()
       PianoLinkRow(id: "cust.reset", title: PianoL10n.s(en: "Put this page back to its defaults", zh: "把这一页恢复成默认"), symbol: "arrow.counterclockwise") { model.host?.resetPrefs(); model.hostChanged() }
       PianoLine()
-      PianoLinkRow(id: "menu.quitApp", title: PianoL10n.s(en: "Quit Piano Monitor", zh: "退出 Piano Monitor"),
+      PianoLinkRow(id: "menu.quitApp", title: PianoL10n.s(en: "Quit \(PianoL10n.appName)", zh: "退出「\(PianoL10n.appName)」"),
                    note: PianoL10n.s(en: "The menu bar item goes away until you open the app again", zh: "菜单栏上的图标会消失，直到再次打开应用"), symbol: "xmark.circle") { model.host?.quit() }
     }
   }

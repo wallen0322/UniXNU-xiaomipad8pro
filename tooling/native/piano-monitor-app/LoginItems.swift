@@ -6,13 +6,7 @@ import os
 enum LoginItems {
   static let commands = ["--configure-login-items", "--revert-login-items", "--verify-login-items", "--login-status"]
   static let main = "main"
-  static let mainOptOutKey = "MonitorLaunchAtLoginOptOut"
-
-  static func setMainEnabled(_ enabled: Bool) throws {
-    if enabled { try SMAppService.mainApp.register() }
-    else { try SMAppService.mainApp.unregister() }
-    UserDefaults.standard.set(!enabled, forKey: mainOptOutKey)
-  }
+  static let mainOptOutKey = "MonitorLaunchAtLoginOptOut"   // written by earlier versions, which had a switch of their own
 
   struct Failure: Error, CustomStringConvertible {
     let description: String

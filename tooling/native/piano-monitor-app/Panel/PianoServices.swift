@@ -34,8 +34,6 @@ final class PianoServices: NSObject, @preconcurrency PianoPanelServices {
   // The flight recorder writes to this tablet only; the feedback window is the one place that sends (Feedback/).
   let recorder = PianoLogRecorder()
   lazy var feedbackWindow = PianoFeedbackWindow(recorder: recorder)
-  lazy var onboardingController = PianoOnboardingWindowController(store: store)
-  var forceInitialOnboardingStep: PianoOnboardingStep? = nil
 
   weak var host: PianoPanelHost? {
     didSet {
@@ -93,7 +91,6 @@ final class PianoServices: NSObject, @preconcurrency PianoPanelServices {
       Task { [weak self] in await self?.settings.model.face.refresh() }   // without a PIN or a pattern the service forgets the face
     }
     page.onLook = { [weak self] in self?.look() }
-    page.openGuide = { [weak self] in self?.presentOnboarding() }
     page.openFeedback = { [weak self] in self?.presentFeedback() }
   }
 
@@ -199,18 +196,6 @@ final class PianoServices: NSObject, @preconcurrency PianoPanelServices {
     }
   }
 
-  func presentOnboardingIfNeeded() {
-    if let step = forceInitialOnboardingStep {
-      onboardingController.present(initialStep: step)
-      return
-    }
-    onboardingController.presentIfNeededOnFirstLogin()
-  }
-
-  func presentOnboarding() {
-    onboardingController.present(initialStep: .hello)
-  }
-
   func presentFeedback() {
     feedbackWindow.present()
   }
@@ -247,39 +232,10 @@ final class PianoServices: NSObject, @preconcurrency PianoPanelServices {
                                 onAC: onAC)
   }
 
-  func inspectSharedVolume(withOutGib outGib: UnsafeMutablePointer<Int32>?,
-                           outDefaultKeep: UnsafeMutablePointer<ObjCBool>?) -> Bool {
-    let info = PanelBoot.inspectSharedVolume()
-    if let outGib { outGib.pointee = Int32(info.gib) }
-    if let outDefaultKeep { outDefaultKeep.pointee = ObjCBool(info.defaultKeep) }
-    return info.present
-  }
-
-  func stageMaintUpgrade(forVersion version: String?,
-                         keepShared: NSNumber?,
-                         completion: @escaping (Bool, Bool, String?) -> Void) {
-    let ver = (version?.isEmpty == false) ? version : nil
-    let keep = keepShared?.boolValue
-    let req: (String, String?) -> BootFlagReply = { op, val in BootFlagClient.request(op: op, value: val) }
-    let stageReq: (String?, Bool?) -> BootFlagReply = { v, k in BootFlagClient.stageUpdate(version: v, keepShared: k) }
-    Task.detached(priority: .userInitiated) {
-      let probe = InstalledBootTargetProbe()
-      let workerBoot = PanelBoot(probe: probe, request: req, stageRequest: stageReq)
-      let result = workerBoot.stageMaintUpgrade(version: ver, keepShared: keep)
-      await MainActor.run {
-        completion(result.ok, result.unsupported, result.ok ? nil : result.error)
-      }
-    }
-  }
-
   func performMaintUpgrade() -> String? {
     boot.performMaintUpgrade()
   }
 
-  func loginEnabled(_ enabled: Bool) -> String? {
-    do { try LoginItems.setMainEnabled(enabled); return nil }
-    catch { return error.localizedDescription }
-  }
   func readBootState() -> PianoBootState { boot.snapshot() }
   func performBoot(_ identifier: String, persistent: Bool) -> String? {
     boot.perform(identifier, persistent: persistent)

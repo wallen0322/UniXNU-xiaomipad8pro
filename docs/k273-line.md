@@ -40,7 +40,7 @@ Approach (owner, 2026-11-12): migrate everything at once (every native kext of c
 | Apple kexts | vma2 kernelcache 26A434 (`$PIANO_K27_TREE/out/kc/kc27.bin`) | `kernelcache.release.mac17j` 26C5035r (sha256 d1003b51..., the profile's pin) | `tooling/k273/decompress-kernelcache.py` |
 | Kept kexts | `configs/kc-keep.txt` + the natives' libraries: 48 kexts | the same 48 (all present in mac17j; 0 kernel symbols they reference are missing from our kernel) | `tooling/k27/check-native-kexts.py` unchanged |
 | Native kexts | `configs/k27-native-kexts.txt` | the same list and objects; NativeGopDisplay with `NATIVE_GOP_IOMFB_ABI=2` (below) | `tooling/k27/build-native-gop-display.sh` |
-| ADT identity | `configs/k27-adt.toml` (VirtualMac2,1, chip 0x8011) | `configs/k273-adt.toml` (Mac17,11, K114c, K114cAP, chip 0x6050, board 4; product name "Xiaomi Pad 8 Pro"; vmm-present 0) | `make-piano-adt.py --identity` |
+| ADT identity | `configs/k27-adt.toml` (VirtualMac2,1, chip 0x8011) | `configs/k273-adt.toml` (Mac17,11, K114c, K114cAP, chip 0x6050, board 4; product name "MacBook Pro"; vmm-present 0) | `make-piano-adt.py --identity` |
 | Root | linux_rootfs: SHNGROOT + OS (27.0.1) + SystemOS (retired and cleared 2026-11-14) | **linux_rootfs since 2026-11-14**: SHNGROOT + OS (27.3 System volume) + SystemOS; `linux_data` held the root before §13.8 and now holds the 200 GiB Data store | `tooling/k273/make-systemos.sh`, `make-root-image.sh`; NativeUfs `native-ufs-root-part=linux_rootfs` |
 | Trust | 27.0.1 bundle | the same own module + 27.3's static, System and App trust caches | `tooling/k273/make-trust.py` |
 | Data seed | out/inputs/scratch-data.img | first images: the same seed (the daily Data as before an update), volatile (`data-persist=0`) | `make-root-image.sh` (`K273_SEED` for another) |
@@ -155,7 +155,7 @@ Checklist of the first 27.3 boot (each with the console line that answers it):
    84581E99...` then the root mounted (`k27: firmlink ...` lines, `owner cache` stage 6).
 3. launchd starts (`launchd` exec log), boot tasks run, no panic in the first 120 s (`piano-reset-after` returns to fastboot).
 4. The USB console and root shell (desk-dev profile): `pianousb-shell` reachable; `sw_vers` says 27.3 26C5035r; `sysctl hw.model`
-   Mac17,11; `ioreg -l | grep product-name` Xiaomi Pad 8 Pro.
+   Mac17,11; `ioreg -l | grep product-name` MacBook Pro.
 5. WindowServer and the login window on the A830 (`piano-gpu=2`): the panel shows the login window (webcam); NativeGopDisplay's
    swap lines carry IDs and dirty regions (the mac17j offsets work: a wrong offset shows as swaps never completing or garbage IDs).
 6. Input: keyboard cover keys reach the login field; touch taps (`piano-touch=2`).

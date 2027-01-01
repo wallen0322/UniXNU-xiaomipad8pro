@@ -24,11 +24,6 @@ struct PianoMonitorMain {
       catch { fputs("Piano Monitor: \(error)\n", stderr); exit(1) }
       return
     }
-    let services = PianoServices()
-    if let at = args.firstIndex(of: "--onboarding") {
-      let stepArg = (at + 1 < args.count && !args[at + 1].hasPrefix("-")) ? args[at + 1] : nil
-      services.forceInitialOnboardingStep = PianoOnboardingLaunchPolicy.parseStepArgument(stepArg) ?? .hello
-    }
-    PianoRunPanel(services)
+    PianoRunPanel(PianoServices())
   }
 }

@@ -26,9 +26,7 @@ SWIFT_CONTROL = re.compile(r'(?<![\w.])(?:Button|Toggle|Picker|TextField|TextEdi
 # The app's own rows and buttons take their name as the first argument.
 SWIFT_ID = re.compile(r'\(\s*id: ("[^"]*"|\w+)')
 # identifier prefix: the enum whose raw values end it
-SWIFT_NAMES = {'osk.': 'PianoOskLayoutMode', 'rate.': 'PianoRefreshPreset', 'settings.osk.': 'PianoOskLayoutMode', 'settings.rate.': 'PianoRefreshPreset',
-               'settings.tab.': 'PianoSettingsSection', 'guide.osk.': 'PianoOskLayoutMode', 'guide.rate.': 'PianoRefreshPreset',
-               'guide.touchMode.': 'PianoTouchMode', 'guide.step.': 'PianoOnboardingStep', 'feedback.category.': 'PianoFeedbackCategory'}
+SWIFT_NAMES = {'osk.': 'PianoOskLayoutMode', 'settings.osk.': 'PianoOskLayoutMode', 'settings.tab.': 'PianoSettingsSection', 'feedback.category.': 'PianoFeedbackCategory'}
 
 
 def closing(text, i):
@@ -207,7 +205,7 @@ class Table(unittest.TestCase):
     def test_every_control_of_the_app_has_an_entry(self):
         found, nameless = controls_in_the_sources()
         self.assertEqual(nameless, [], 'controls without an accessibility identifier')
-        self.assertGreater(len(found), 150)
+        self.assertGreater(len(found), 130)
         self.assertEqual({k: v for k, v in found.items() if k not in check.ENTRY}, {}, 'controls without an entry in verify_monitor_controls.CONTROLS')
         self.assertEqual(set(check.ENTRY) - set(found), set(), 'entries whose control is no longer in the sources')
         self.assertEqual(len(check.ENTRY), len(check.CONTROLS), 'two entries for one control')
@@ -272,12 +270,12 @@ class FakePad:
         self.typed, self.pin, self.drawn, self.clip, self.lock_log = {}, '', 0, ('other', 'sum-of-other'), []
         self.saved = self.clip
         self.pressed, self.lit_for, self.named_at, self.written, self.closed = set(), 0, 0.0, [], []
-        self.v = {'touch_mode': '0', 'panel_hz': '120', 'torch_ma': '0', 'torch_state': 'off', 'keep_awake': '0', 'smooth': '0', 'monitor_pid': '71', 'reports': '0',
+        self.v = {'touch_mode': '0', 'panel_hz': '120', 'torch_ma': '0', 'torch_state': 'off', 'keep_awake': '0', 'monitor_pid': '71', 'reports': '0',
                   'front': 'com.unixnu.piano-monitor', 'apps': 'com.apple.finder com.unixnu.piano-monitor', 'system.ChargeLimit': 'on',
                   'osk.LayoutMode': 'split', 'pref.LastUpdateCheck.a/b': 100.0, 'lock.vaultPresent': False, 'lock.vaultCorrupt': False,
                   'lock.pinEnabled': False, 'lock.patternEnabled': False, 'lock.authdbEnabled': False, 'lock.autoLoginEnabled': True,
                   'lock.defaultMode': 'pin', 'pref.showGPU': False, **values}
-        self.boxes = {'cust.launchAtLogin': 1, 'upgrade.keepShared': 1}
+        self.boxes = {}
 
     def clock(self):
         return self.now
@@ -308,7 +306,7 @@ class FakePad:
             found = {'boot.cancel'}
         page = self.open.get('settings')
         found = {i for i in found if not i.startswith('settings.tab.')} | (set(self.TABS) if page else set())
-        if self.popover in ('panel.keyboard', 'panel.rate'):
+        if self.popover == 'panel.keyboard':
             found.add('panel.back')
         if page in ('touchlock.pin', 'touchlock.pattern', 'touchlock.again', 'touchlock.password'):
             found.add('touchlock.cancel')
@@ -335,11 +333,6 @@ class FakePad:
                 found |= {c.id for c in check.CONTROLS if c.place in ('feedback', 'feedback.chosen') and c.do != 'skip'}
                 found -= {'feedback.record', 'feedback.recordStop', 'feedback.recordDrop'}
                 found.add({None: 'feedback.record', 'on': 'feedback.recordStop', 'done': 'feedback.recordDrop'}[self.recorded])
-        page = self.open.get('guide')
-        if page and page != 'guide':
-            found |= {c.id for c in check.CONTROLS if c.id.startswith('guide.step.')} | {'guide.back', 'guide.next'}
-            if page != 'guide.unlock':
-                found.discard('guide.later')
         return {i for i in found if f'gone:{i}' not in self.faults}
 
     def tree(self):
@@ -395,8 +388,6 @@ class FakePad:
             new = {'0': '1', '1': '0', 'on': 'off', 'off': 'on', True: False, False: True}[old]
         if c.value == 'system.AdaptiveRefresh' and new == 'on':
             self.v['panel_hz'] = '120'
-        if c.value == 'panel_hz':
-            self.v['system.AdaptiveRefresh'] = 'off'
         if new is None:
             self.v.pop(c.value, None)
         else:
@@ -413,7 +404,6 @@ class FakePad:
         self.lit_for += 1
         c = check.ENTRY[id]
         dialog = {'panel.upgrade': 'upgrade'}.get(id, 'boot' if id.startswith('panel.boot.') else None)
-        steps = {'touch': 'guide.touch', 'keyboard': 'guide.keyboard', 'displayPower': 'guide.display', 'unlock': 'guide.unlock', 'bootOta': 'guide.end', 'hello': 'guide'}
         if c.value.startswith('value:') and id in self.boxes:
             self.boxes[id] ^= 1
         elif c.do in ('toggle', 'choose') and ':' not in c.value:
@@ -426,17 +416,14 @@ class FakePad:
             self.popover = None if self.popover else 'panel'
         elif dialog:
             self.dialog = dialog
-        elif id in ('tile.keyboard', 'tile.rate', 'panel.back'):
-            self.popover = {'tile.keyboard': 'panel.keyboard', 'tile.rate': 'panel.rate'}.get(id, 'panel')
+        elif id in ('tile.keyboard', 'panel.back'):
+            self.popover = {'tile.keyboard': 'panel.keyboard'}.get(id, 'panel')
         elif id in self.TABS:
             self.settings(self.TABS[id])
-        elif id in ('panel.settings', 'panel.status', 'tile.torchLevels', 'settings.toCover', 'guide.pin', 'guide.pattern'):
-            self.settings({'panel.settings': self.page, 'panel.status': 'settings.energy', 'tile.torchLevels': 'settings.display', 'settings.toCover': 'settings.cover',
-                           'guide.pin': 'touchlock.pin', 'guide.pattern': 'touchlock.pattern'}[id])
+        elif id in ('panel.settings', 'panel.status', 'tile.torchLevels', 'settings.toCover'):
+            self.settings({'panel.settings': self.page, 'panel.status': 'settings.energy', 'tile.torchLevels': 'settings.display', 'settings.toCover': 'settings.cover'}[id])
         elif id == 'settings.close':
             del self.open['settings']
-        elif id == 'panel.guide':
-            self.window('guide', 'guide')
         elif id == 'panel.report':
             self.window('feedback', 'feedback')
         elif id == 'menu.showChangelog':
@@ -486,11 +473,6 @@ class FakePad:
                 del self.open['feedback']
             else:
                 self.open['feedback'] = 'feedback'
-        elif id in ('guide.begin', 'guide.back', 'guide.next', 'guide.later') or id.startswith('guide.step.'):
-            page = {'guide.begin': 'guide.touch', 'guide.back': 'guide', 'guide.next': 'guide.keyboard', 'guide.later': 'guide.end'}.get(id)
-            self.open['guide'] = page or steps[id.split('.')[2]]
-        elif id == 'guide.start':
-            del self.open['guide']
         elif id.startswith('touchlock.'):
             self.lock(id)
         return None
@@ -581,13 +563,13 @@ def operate(*faults, password=None, only=(), **values):
 
 
 class Runner(unittest.TestCase):
-    def test_adaptive_and_fixed_rates_preserve_the_earlier_choice(self):
-        for control in ('tile.adaptiveRefresh', 'settings.adaptiveRefresh'):
+    def test_the_adaptive_rate_leaves_a_fixed_choice_alone(self):
+        for control in ('tile.rate', 'settings.adaptiveRefresh'):
+            rows, pad = operate(only=[control])
+            self.assertEqual((rows[control][0], rows['END'][0], pad.v['panel_hz']), ('PASS', 'PASS', '120'))
             rows, pad = operate(only=[control], panel_hz='144')
-            self.assertEqual((rows[control][0], rows['END'][0], pad.v['panel_hz']), ('PASS', 'PASS', '144'))
+            self.assertEqual((rows[control][0], rows['END'][0], pad.v['panel_hz']), ('SKIP', 'PASS', '144'))
             self.assertEqual(operate('gone:' + control, only=[control])[0][control][0], 'SKIP')
-        rows, pad = operate(only=['rate.60'], **{'system.AdaptiveRefresh': 'on'})
-        self.assertEqual((rows['END'][0], pad.v['system.AdaptiveRefresh'], pad.v['panel_hz']), ('PASS', 'on', '120'))
 
     def wrong(self, rows, *allowed):
         return {k: v for k, v in rows.items() if v[0] not in ('PASS', 'SKIP', *allowed)}
@@ -623,21 +605,20 @@ class Runner(unittest.TestCase):
 
     def test_a_dead_control_fails(self):
         for c in check.CONTROLS:
-            if c.do in ('skip', 'types', 'taps', 'draws') or c.why == check.LOCK:
+            if c.do in ('skip', 'types', 'draws') or c.why == check.LOCK:
                 continue
             with self.subTest(control=c.id):
                 self.assertEqual(operate(f'dead:{c.id}', only=[c.id])[0][c.id][0], 'FAIL')
 
     def test_a_control_that_is_not_there_fails(self):
-        for id in ('tile.torch', 'panel.boot.macos', 'touchlock.grid', 'settings.tab.boot', 'guide.osk.1'):
+        for id in ('tile.torch', 'panel.boot.macos', 'touchlock.grid', 'settings.tab.boot', 'osk.1'):
             with self.subTest(control=id):
                 self.assertEqual(operate(f'gone:{id}', only=[id])[0][id][0], 'FAIL')
         self.assertEqual(operate('gone:panel.boot.ubuntu', only=['panel.boot.ubuntu'])[0]['panel.boot.ubuntu'][0], 'SKIP')
 
     def test_what_cannot_be_measured_is_void(self):
         self.assertEqual(operate('grey:tile.chargeLimit', only=['tile.chargeLimit'])[0]['tile.chargeLimit'][0], 'VOID')
-        self.assertEqual(operate('picture', only=['packs.metal'])[0]['packs.metal'][0], 'VOID')
-        self.assertEqual(operate(only=['rate.60'], panel_hz='75')[0]['rate.60'][0], 'VOID')
+        self.assertEqual(operate('picture', only=['telemetry.copy'])[0]['telemetry.copy'][0], 'VOID')
 
     def test_a_light_that_went_out_says_why(self):
         for fault, only in (('hot', ['torch.100']), ('hot', ['tile.torch']), ('warm', ['tile.torchLevels', 'torch.200', 'torch.400'])):
@@ -646,7 +627,7 @@ class Runner(unittest.TestCase):
                 self.assertEqual((rows[only[-1]], rows['END'][0]), (('FAIL', "the light is off; the driver's last reason: battery temperature"), 'PASS'))
                 self.assertEqual((pad.v['torch_ma'], pad.v.get('pref.TorchLevel', 100)), ('0', 100))
         # Its page is open from the row before, and the light was never on: it is switched on first.
-        rows, _ = operate(only=['tile.smoothFirst', 'torch.100'])
+        rows, _ = operate(only=['tile.autoRotate.row', 'torch.100'])
         self.assertEqual(self.wrong(rows), {})
 
     def test_an_app_that_starts_slowly_is_waited_for(self):
@@ -666,7 +647,7 @@ class Runner(unittest.TestCase):
                 self.assertIn('put back at the end: pref.ReverseMouseScroll', rows['END'][1])
                 self.assertEqual((pad.v.get('pref.ReverseMouseScroll'), pad.v['keep_awake'], pad.written, pad.quit_app), (before, '1', ['ReverseMouseScroll'], False))
         # A value of the system that no control brings back is named.
-        rows, _ = operate('once:tile.touchMode', 'gone:settings.touch.direct', 'gone:guide.touchMode.0', only=['tile.touchMode'])
+        rows, _ = operate('once:tile.touchMode', 'gone:settings.touch.direct', only=['tile.touchMode'])
         self.assertEqual(rows['END'], ('FAIL', 'not as before: touch_mode'))
         # An app that does not close.
         rows, _ = operate('stays', only=['panel.lockSettings'])
@@ -683,7 +664,7 @@ class Transport(unittest.TestCase):
         plist = base64.b64encode(plistlib.dumps({'ChargeLimit': 'on'})).decode()
         status = base64.b64encode(json.dumps({'pinEnabled': True}).encode()).decode()
         read = check.parse_values(f'touch_mode 1\ntorch_ma \nplist:system {plist}\nplist:com.unixnu.piano \njson:lock {status}\nfront com.apple.finder\n')
-        self.assertEqual(read, {'touch_mode': '1', 'torch_ma': '', 'system.ChargeLimit': 'on', 'lock.pinEnabled': True, 'front': 'com.apple.finder', 'smooth': '0'})
+        self.assertEqual(read, {'touch_mode': '1', 'torch_ma': '', 'system.ChargeLimit': 'on', 'lock.pinEnabled': True, 'front': 'com.apple.finder'})
 
     @unittest.skipUnless(sys.platform == 'darwin', 'session.sh uses the BSD tools of macOS')
     def test_requests(self):
@@ -715,8 +696,8 @@ class Transport(unittest.TestCase):
         self.assertEqual([a.strip() for a in answers[14:-1:2]], ['kill 4711', 'defaults write com.unixnu.piano-monitor BarControl.keep-awake -bool true',
                                                                  'defaults delete com.unixnu.piano-monitor TorchLevel'])
         read = check.parse_values(answers[12])
-        self.assertEqual({k: read[k] for k in ('panel_hz', 'torch_ma', 'torch_state', 'keep_awake', 'monitor_pid', 'reports', 'smooth', 'front', 'clip')},
-                         {'panel_hz': '120', 'torch_ma': '0', 'torch_state': 'off (battery temperature)', 'keep_awake': '0', 'monitor_pid': '71', 'reports': '0', 'smooth': '1',
+        self.assertEqual({k: read[k] for k in ('panel_hz', 'torch_ma', 'torch_state', 'keep_awake', 'monitor_pid', 'reports', 'front', 'clip')},
+                         {'panel_hz': '120', 'torch_ma': '0', 'torch_state': 'off (battery temperature)', 'keep_awake': '0', 'monitor_pid': '71', 'reports': '0',
                           'front': 'com.apple.finder', 'clip': 'other'})
 
     def test_one_connection(self):

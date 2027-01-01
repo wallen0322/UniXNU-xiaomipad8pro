@@ -599,7 +599,6 @@ goto :eof
 :print_banner
 echo ================================================================
 echo   Xiaomi Pad 8 Pro ^(piano^) · macOS Installer Launcher
-echo   © lenzhang · © yzddmr6
 echo ================================================================
 goto :eof
 

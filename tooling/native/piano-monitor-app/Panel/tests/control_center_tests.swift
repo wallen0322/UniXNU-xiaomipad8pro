@@ -1,181 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Host unit tests for PianoMonitor Unified Liquid Glass Control Center Core,
-// Fixed 60/90/120/144 Hz mode matching, Touch/OSK/Unlock state bridges, and
-// 6-Screen First-Boot "hello / 你好" Touch Onboarding guardrails & navigation.
+// Host unit tests for the panel's core: 60/90/120/144 Hz mode matching and the Touch/OSK/Unlock state bridges.
 
 import CoreGraphics
 import Darwin
 import AppKit
 
 @main
-struct OnboardingAndControlCenterTests {
+struct ControlCenterTests {
   static func main() throws {
-    testOnboardingGuardrails()
-    try testOnboardingNavigatorGeometryAndPersistence()
     testProMotionModeSelection()
     testTouchOskAndUnlockModels()
-    testReduceTransparencyBridge()
-    print("PASS onboarding guardrails, 6-step navigator, fixed refresh presets, Touch/OSK/Unlock core, Reduce Transparency bridge")
-  }
-
-  static func testOnboardingGuardrails() {
-    // 1. Normal first-login interactive console user (uid 501) -> MUST auto-present once
-    precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-      uid: 501,
-      euid: 501,
-      username: "user",
-      sessionOnConsole: true,
-      sessionScreenLocked: false,
-      environment: [:],
-      skipDefault: false,
-      automatedGuiTestRunning: false,
-      completedVersion: 0
-    ) == true)
-
-    // 2. Completed once (completedVersion == currentVersion) -> MUST NOT auto-present again
-    precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-      uid: 501,
-      euid: 501,
-      username: "user",
-      sessionOnConsole: true,
-      sessionScreenLocked: false,
-      environment: [:],
-      skipDefault: false,
-      automatedGuiTestRunning: false,
-      completedVersion: PianoOnboardingLaunchPolicy.currentVersion
-    ) == false)
-
-    // 3. LoginWindow / root / system accounts (uid < 500 or euid < 500 or _windowserver) -> NEVER auto-present
-    for (u, eu, name) in [(0 as uid_t, 0 as uid_t, "root"),
-                          (88 as uid_t, 88 as uid_t, "_windowserver"),
-                          (248 as uid_t, 248 as uid_t, "_mbsetupuser"),
-                          (501 as uid_t, 0 as uid_t, "user"),
-                          (501 as uid_t, 501 as uid_t, "_daemon")] {
-      precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-        uid: u,
-        euid: eu,
-        username: name,
-        sessionOnConsole: true,
-        sessionScreenLocked: false,
-        environment: [:],
-        skipDefault: false,
-        automatedGuiTestRunning: false,
-        completedVersion: 0
-      ) == false)
-    }
-
-    // 4. Off-console or locked screen -> NEVER auto-present
-    precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-      uid: 501, euid: 501, username: "user",
-      sessionOnConsole: false, sessionScreenLocked: false,
-      environment: [:], skipDefault: false, automatedGuiTestRunning: false, completedVersion: 0
-    ) == false)
-    precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-      uid: 501, euid: 501, username: "user",
-      sessionOnConsole: true, sessionScreenLocked: true,
-      environment: [:], skipDefault: false, automatedGuiTestRunning: false, completedVersion: 0
-    ) == false)
-
-    // 4b. Asked for by hand (menu replay, --onboarding): the same hard limits, whatever was completed before
-    func may(_ uid: uid_t = 501, _ euid: uid_t = 501, _ name: String = "user", console: Bool = true, locked: Bool = false,
-             env: [String: String] = [:]) -> Bool {
-      PianoOnboardingLaunchPolicy.mayPresent(uid: uid, euid: euid, username: name, sessionOnConsole: console,
-                                             sessionScreenLocked: locked, environment: env)
-    }
-    precondition(may())
-    precondition(!may(0, 0, "root") && !may(88, 88, "_windowserver") && !may(499, 499) && !may(501, 0))
-    precondition(!may(console: false) && !may(locked: true))
-    precondition(!may(env: ["PIANO_SKIP_ONBOARDING": "1"]) && may(env: ["PIANO_SKIP_ONBOARDING": "0"]))
-    // 4c. Started over SSH -> NEVER, by itself or asked for
-    for key in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
-      precondition(!may(env: [key: "192.0.2.1 50000 192.0.2.2 22"]))
-      precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-        uid: 501, euid: 501, username: "user", sessionOnConsole: true, sessionScreenLocked: false,
-        environment: [key: "x"], skipDefault: false, automatedGuiTestRunning: false, completedVersion: 0
-      ) == false)
-    }
-
-    // 5. PIANO_SKIP_ONBOARDING=1 / true / yes or skipDefault -> NEVER auto-present
-    for truthy in ["1", "true", "TRUE", "yes", "on"] {
-      precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-        uid: 501, euid: 501, username: "user",
-        sessionOnConsole: true, sessionScreenLocked: false,
-        environment: ["PIANO_SKIP_ONBOARDING": truthy],
-        skipDefault: false, automatedGuiTestRunning: false, completedVersion: 0
-      ) == false)
-    }
-    // PIANO_SKIP_ONBOARDING=0 allows onboarding
-    precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-      uid: 501, euid: 501, username: "user",
-      sessionOnConsole: true, sessionScreenLocked: false,
-      environment: ["PIANO_SKIP_ONBOARDING": "0"],
-      skipDefault: false, automatedGuiTestRunning: false, completedVersion: 0
-    ) == true)
-    precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-      uid: 501, euid: 501, username: "user",
-      sessionOnConsole: true, sessionScreenLocked: false,
-      environment: [:],
-      skipDefault: true, automatedGuiTestRunning: false, completedVersion: 0
-    ) == false)
-
-    // 6. Automated GUI test / CI / clivm / XCTest markers -> NEVER auto-present
-    for envKey in PianoOnboardingLaunchPolicy.automationEnvNames {
-      precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-        uid: 501, euid: 501, username: "user",
-        sessionOnConsole: true, sessionScreenLocked: false,
-        environment: [envKey: "1"],
-        skipDefault: false, automatedGuiTestRunning: false, completedVersion: 0
-      ) == false)
-    }
-    precondition(PianoOnboardingLaunchPolicy.shouldAutoPresent(
-      uid: 501, euid: 501, username: "user",
-      sessionOnConsole: true, sessionScreenLocked: false,
-      environment: [:],
-      skipDefault: false, automatedGuiTestRunning: true, completedVersion: 0
-    ) == false)
-  }
-
-  static func testOnboardingNavigatorGeometryAndPersistence() throws {
-    // 6-screen sequence: hello -> touch -> keyboard -> displayPower -> unlock -> bootOta
-    var nav = PianoOnboardingNavigator()
-    precondition(nav.steps.count == 6)
-    precondition(nav.currentStep == .hello && !nav.canGoBack && nav.canGoNext)
-    precondition(nav.goNext() && nav.currentStep == .touch && nav.lastDirection == 1)
-    precondition(nav.goNext() && nav.currentStep == .keyboard)
-    precondition(nav.goNext() && nav.currentStep == .displayPower)
-    precondition(nav.goNext() && nav.currentStep == .unlock && nav.currentStep.isOptionalStep)
-    precondition(nav.goNext() && nav.currentStep == .bootOta && !nav.canGoNext)
-    precondition(!nav.goNext() && nav.currentStep == .bootOta)
-    precondition(nav.goBack() && nav.currentStep == .unlock && nav.lastDirection == -1)
-    precondition(nav.jump(to: .touch) && nav.currentStep == .touch && nav.lastDirection == -1)
-    precondition(nav.jump(to: .bootOta) && nav.currentStep == .bootOta && nav.lastDirection == 1)
-
-    // Step CLI parser
-    precondition(PianoOnboardingLaunchPolicy.parseStepArgument("hello") == .hello)
-    precondition(PianoOnboardingLaunchPolicy.parseStepArgument("trackpad") == .touch)
-    precondition(PianoOnboardingLaunchPolicy.parseStepArgument("osk") == .keyboard)
-    precondition(PianoOnboardingLaunchPolicy.parseStepArgument("promotion") == .displayPower)
-    precondition(PianoOnboardingLaunchPolicy.parseStepArgument("pin") == .unlock)
-    precondition(PianoOnboardingLaunchPolicy.parseStepArgument("ota") == .bootOta)
-
-    // Responsive window geometry in landscape & portrait
-    let land = CGRect(x: 0, y: 0, width: 1600, height: 1040)
-    let lf = PianoOnboardingWindowGeometry.targetFrame(for: land)
-    precondition(land.contains(lf) && lf.width == 760 && lf.height == 560)
-    precondition(abs(lf.midX - land.midX) <= 1.0 && abs(lf.midY - land.midY) <= 1.0)
-
-    let port = CGRect(x: 0, y: 0, width: 853, height: 1250)
-    let pf = PianoOnboardingWindowGeometry.targetFrame(for: port)
-    precondition(port.contains(pf) && pf.width == 620 && pf.height == 680)
-
-    // Shared JSON persistence round-trip
-    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("piano-onb-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: tmp) }
-    let fileURL = PianoOnboardingSharedState.defaultFileURL(homeDirectory: tmp)
-    precondition(PianoOnboardingSharedState.load(from: fileURL) == nil)
-    let saved = PianoOnboardingSharedState(completedVersion: 1, completedAtEpochSec: 1_798_000_000)
-    try PianoOnboardingSharedState.save(saved, to: fileURL)
-    precondition(PianoOnboardingSharedState.load(from: fileURL) == saved)
+    print("PASS refresh presets, Touch/OSK/Unlock core")
   }
 
   static func testProMotionModeSelection() {
@@ -317,13 +152,6 @@ struct OnboardingAndControlCenterTests {
     ])
     precondition(both.isActive && both.pinEnabled && both.patternEnabled)
     precondition(both.subtitle.contains("手势"))
-  }
-
-  // Reads only: the setter would change this Mac's own desktop.
-  static func testReduceTransparencyBridge() {
-    precondition(PianoReduceTransparencyBridge.setterName == "UAReduceTransparencySetEnabled")
-    precondition(PianoReduceTransparencyBridge.isAvailable)
-    precondition(PianoReduceTransparencyBridge.read() == NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
   }
 
   static func testUnlockPrimaryAndFallbackSocketProbe() {

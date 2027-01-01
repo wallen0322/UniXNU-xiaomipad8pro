@@ -162,7 +162,7 @@ NSDictionary *ft_gop_properties(void)
                     if ([product[key] isKindOfClass:NSNumber.class])
                         result[key] = product[key];
                 // Only the fixed public product name is retained, never a user-assigned display name.
-                result[@"panel_product_name"] = @([product[@"ProductName"] isEqual:@"Xiaomi Pad 8 Pro"]);
+                result[@"panel_product_name"] = @([product[@"ProductName"] isEqual:@"Built-in Retina Display"]);
             }
             if ([attributes isKindOfClass:NSDictionary.class])
                 for (NSString *key in @[@"NativeFormatHorizontalPixels", @"NativeFormatVerticalPixels"])

@@ -24,7 +24,6 @@ NO_USB_CACHE=0
 print_banner() {
   printf '%s\n' '================================================================'
   printf '%s\n' '  Xiaomi Pad 8 Pro (piano) · macOS Installer Launcher'
-  printf '%s\n' '  © lenzhang · © yzddmr6'
   printf '%s\n' '================================================================'
 }
 

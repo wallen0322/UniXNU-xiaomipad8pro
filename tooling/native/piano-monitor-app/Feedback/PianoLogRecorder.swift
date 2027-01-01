@@ -403,10 +403,10 @@ final class PianoLogRecorder: @unchecked Sendable {   // every member below is u
   private static func summary(_ meta: PianoFeedbackMeta, category: PianoFeedbackCategory, states: [(String, String)], dropped: [String]) -> String {
     let value = Dictionary(states, uniquingKeysWith: { $1 })
     func firstLine(_ name: String) -> String { value["machdep." + name]?.split(whereSeparator: \.isNewline).first.map(String.init) ?? "-" }
-    var text = "# UniXNU 平板诊断摘要\n\n- 分类：\(category.title)\n"
+    var text = "# 平板诊断摘要\n\n- 分类：\(category.title)\n"
     if !meta.note.isEmpty { text += "- 描述：\(meta.note)\n" }
     if !meta.contact.isEmpty { text += "- 联系昵称：\(meta.contact)\n" }
-    text += "- 版本：UniXNU \(meta.piano_version.isEmpty ? "-" : meta.piano_version) · macOS \(meta.macos_build) · 内存 \(meta.ram_tier) · \(meta.storage_tier)\n"
+    text += "- 版本：\(meta.piano_version.isEmpty ? "-" : meta.piano_version) · macOS \(meta.macos_build) · 内存 \(meta.ram_tier) · \(meta.storage_tier)\n"
     if meta.repro_duration_sec > 0 { text += "- 复现录制：\(meta.repro_duration_sec) 秒\n" }
     text += "- 内核崩溃：\(meta.panic_count)\n- GPU：\(firstLine("piano_gpu_state"))\n- GPU 恢复：\(firstLine("piano_gpu_recovery"))\n- 上次关机：\(firstLine("piano_last_halt"))\n"
     if !meta.crash_headlines.isEmpty { text += "\n## 崩溃与卡死\n" + meta.crash_headlines.map { "- \($0)\n" }.joined() }

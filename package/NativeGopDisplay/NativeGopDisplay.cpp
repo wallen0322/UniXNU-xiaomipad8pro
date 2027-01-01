@@ -9773,7 +9773,7 @@ bool NativeGopDisplay::createDisplayAttributes()
         } else if (!(appendString(product, "ManufacturerID", "XMI") && appendNumber(product, "LegacyManufacturerID", 0x61a9) &&
                      appendNumber(product, "ProductID", fExternal ? pianodp::kFakeProductId : 0x8750) &&
                      appendNumber(product, "SerialNumber", width << 16 | height) &&
-                     appendString(product, "ProductName", fExternal ? pianodp::kFakeProductName : "Xiaomi Pad 8 Pro") &&
+                     appendString(product, "ProductName", fExternal ? pianodp::kFakeProductName : "Built-in Retina Display") &&
                      appendNumber(product, "WeekOfManufacture", 1) && appendNumber(product, "YearOfManufacture", 2025))) {
             break;
         }

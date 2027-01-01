@@ -88,12 +88,11 @@ monitor_values() {
         for domain in com.unixnu.piano com.unixnu.piano-monitor com.unixnu.piano.TouchKeyboard com.unixnu.piano-panel-rate com.unixnu.piano-rotated; do
             printf "plist:%s %s\n" "$domain" "$(defaults export "$domain" - 2>/dev/null | /usr/bin/base64)"
         done
-        printf "smooth %s\n" "$(defaults read com.apple.universalaccess reduceTransparency 2>/dev/null)"
         # macOS 27 answers with several lines, the name on the second; before, it was one: "CFBundleIdentifier"="NAME".
         printf "front %s\n" "$(lsappinfo info -only bundleid "$(lsappinfo front)" | sed -n "s/.*undleI[Dd][a-z]*\"*=\"\([^\"]*\)\".*/\1/p")"
         printf "apps %s\n" "$(lsappinfo list | sed -n "s/.*bundleID=\"\([^\"]*\)\".*/\1/p" | tr "\n" " ")"
         text=$(pbpaste)
-        case $text in *"--pack directmetal"*) kind=metal ;; *"--pack directinfer"*) kind=inference ;; "Device: Xiaomi Pad 8 Pro"*) kind=diagnostics ;; "") kind=empty ;; *) kind=other ;; esac
+        case $text in "Device: Xiaomi Pad 8 Pro"*) kind=diagnostics ;; "") kind=empty ;; *) kind=other ;; esac
         printf "clip %s\nclip_sum %s\n" "$kind" "$(printf %s "$text" | /usr/bin/shasum | cut -d" " -f1)"'
 }
 

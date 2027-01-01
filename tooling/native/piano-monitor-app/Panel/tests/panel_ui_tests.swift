@@ -26,7 +26,7 @@ final class Host: NSObject, @preconcurrency PianoPanelHost {
   let info = PianoAppInfo()
   var bootTargets: [ErhaiBootTarget] = []
   var bootState: PianoBootState?
-  var refreshSeconds = 5.0, launchesAtLogin = true
+  var refreshSeconds = 5.0
   let controls: [ErhaiControl]
   var flags: Set<UInt> = [], inBar: Set<String> = [], calls: [String] = []
 
@@ -105,7 +105,6 @@ final class Tablet {
     page.pen.read = { [unowned self] in pen }
     page.pen.tool = URL(fileURLWithPath: "/nonexistent/piano-pen-pair")
     services.host = host
-    page.readPack = { $0 == .metal ? PianoPackInfo(installed: true, detail: "v1.3.4 · ABI 6") : PianoPackInfo(detail: PianoL10n.s(en: "Not installed", zh: "未安装")) }
     store.readTouchMode = { [unowned self] in touch }
     store.writeTouchMode = { [unowned self] in if touchAnswers { touch = $0 } }
     store.readOskMode = { [unowned self] in osk }
@@ -126,8 +125,7 @@ final class Tablet {
     store.readRates = { [.power60, .smooth90, .balanced120, .max144] }
     store.applyRate = { [unowned self] p in wanted = p.rawValue; if refuses != p.rawValue { hz = Double(p.rawValue) }; return true }
     store.rateRefused = { [unowned self] p in refuses == p.rawValue }
-    store.readSmoothFirst = { false }
-    store.writeSmoothFirst = { _ in true }
+    store.openURL = { [unowned self] _ in host.calls.append("displays") }
     store.onSetTorchLevel = { [unowned self] ma in store.torchLevelMa = ma }
     store.answerTime = .milliseconds(60)
     services.setPanelOpen(true)   // reads everything once
@@ -297,58 +295,50 @@ struct PanelUITests {
     check(!s.node("tile.touchMode").on && s.node("tile.touchMode").label.contains("触屏没有回应"), "refused: " + s.node("tile.touchMode").label)
     t.touchAnswers = true
 
-    // Keyboard and refresh rate: a page of rows, chosen and back; the header stays
+    // Keyboard: a page of rows, chosen and back; the header stays
     s.press("tile.keyboard")
     check(s.nodes().contains { $0.id == "panel.status" } && !s.nodes().contains { $0.id == "tile.torch" } && s.node("osk.0").on, "the keyboard's page")
     fingers(s, "keyboard page", atLeast: 5)
     s.press("osk.2")
     check(t.osk == .floating && s.node("tile.keyboard").label.contains("悬浮"), s.node("tile.keyboard").label)
+    s.press("tile.keyboard")
+    store.panelOpens()
+    s.settle()
+    check(s.nodes().contains { $0.id == "tile.torch" }, "the panel opens on its first page")
+    // Refresh rate: a fixed one is macOS's (System Settings > Displays), which the tile opens while the driver has no adaptive one
     s.press("tile.rate")
-    fingers(s, "rate page", atLeast: 6)
-    s.press("panel.back")
-    s.press("tile.rate")
-    s.press("rate.60")
+    check(t.host.calls == ["close", "displays"], "\(t.host.calls)")
+    t.host.calls = []
+    store.selectRefreshPreset(.power60)
     s.settle(0.2)
     check(t.hz == 60 && s.node("tile.rate").label.contains("60 Hz"), s.node("tile.rate").label)
     t.refuses = 144
-    s.press("tile.rate")
-    s.press("rate.144")
+    store.selectRefreshPreset(.max144)
     s.settle(0.2)
     check(s.node("tile.rate").label.contains("屏幕不接受 144 Hz") && store.refreshPreset == .power60, "refused: " + s.node("tile.rate").label)
-    s.press("tile.rate")
     store.panelOpens()
     s.settle()
-    check(s.node("tile.rate").label.contains("60 Hz"), "the panel opens on its first page, with the rate in force")
-    let readRate = store.readRate, readRates = store.readRates
+    check(s.node("tile.rate").label.contains("60 Hz"), "the rate in force")
+    let readRate = store.readRate
     store.readRate = { PianoRefreshReading(configuredHz: 120) }
     store.syncRefreshRate()
     s.settle()
     check(s.node("tile.rate").label.contains("实测未知") && store.refreshPreset == .balanced120, "the setting is not a measurement")
     store.readRate = { PianoRefreshReading() }
     store.syncRefreshRate()
-    s.press("tile.rate")
-    check(!s.node("rate.120").on && !s.node("rate.60").on, "a missing setting clears the previous checkmark")
-    s.press("rate.90")
+    store.selectRefreshPreset(.smooth90)
     s.settle(0.2)
     check(t.wanted == 90 && store.refreshPreset == nil && s.node("tile.rate").label.contains("实测未知"), "a request is not a reading")
-    store.readRates = { [] }
-    store.syncRefreshRate()
-    s.press("tile.rate")
-    check(!s.nodes().contains { $0.id.hasPrefix("rate.") }, "no invented choices")
-    s.press("panel.back")
     store.readRate = readRate
-    store.readRates = readRates
     store.syncRefreshRate()
 
-    // The pen has a panel set to 144 at 120: the tile says why, the choice stays 144 and its row does nothing
+    // The pen has a panel set to 144 at 120: the tile says why, and the choice stays 144
     (t.refuses, t.hz, t.penInUse) = (0, 120, true)
     store.refreshLocalControls()
     s.settle()
     check(s.node("tile.rate").label.contains("用触控笔时为 120 Hz") && store.refreshPreset == .max144, "the pen: " + s.node("tile.rate").label)
-    s.press("tile.rate")
-    check(s.node("rate.144").on && !s.node("rate.120").on, "the pen: 144 stays chosen")
     t.wanted = 0
-    s.press("rate.144")
+    store.selectRefreshPreset(.max144)
     s.settle(0.2)
     check(t.wanted == 0 && t.hz == 120, "the pen: 144 is chosen already")
     (t.hz, t.penInUse) = (144, false)
@@ -363,9 +353,8 @@ struct PanelUITests {
       let says = s.node("tile.rate").label
       check(says.contains("当前显示大小下为 120 Hz") && !says.contains("144") && store.refreshPreset == .max144, "the size: " + says)
     }
-    s.press("tile.rate")
     t.wanted = 0
-    s.press("rate.144")
+    store.selectRefreshPreset(.max144)
     s.settle(0.2)
     check(t.wanted == 0 && t.hz == 120, "the size: 144 is chosen already")
     (t.hz, t.largest, t.penInUse) = (144, false, false)
@@ -425,32 +414,30 @@ struct PanelUITests {
   @MainActor static func adaptive() {
     let t = Tablet(), store = t.store
     let panel = Stage(PianoPanelView(store: store), nil)
-    panel.press("tile.rate")
-    check(!panel.nodes().contains { $0.id == "tile.adaptiveRefresh" }, "unsupported policy stays hidden")
+    check(panel.node("tile.rate").label.contains("刷新率") && !panel.node("tile.rate").label.contains("自适应"), "unsupported policy stays hidden")
     t.settings.adaptiveRefresh = PianoAdaptiveRefresh(requested: false, active: false)
     t.hz = 144
     t.services.setPanelOpen(true)
     panel.settle()
-    panel.press("tile.rate")
+    check(panel.node("tile.rate").label.contains("自适应刷新率") && !panel.node("tile.rate").on, panel.node("tile.rate").label)
     t.refuses = 120
-    panel.press("tile.adaptiveRefresh")
+    panel.press("tile.rate")
     panel.settle(0.2)
     check(t.adaptiveWrites.isEmpty && t.hz == 144 && store.refreshProblem != nil, "no policy write after a refused base mode")
     t.refuses = nil
     t.rejectAdaptive = true
-    panel.press("tile.adaptiveRefresh")
+    panel.press("tile.rate")
     panel.settle(0.2)
     check(t.adaptiveWrites == ["on"] && t.hz == 144 && store.refreshProblem != nil, "a denied activation restores the previous rate")
     t.rejectAdaptive = false
-    panel.press("tile.adaptiveRefresh")
+    panel.press("tile.rate")
     panel.settle(0.2)
-    check(t.adaptiveWrites == ["on", "on"] && t.hz == 120 && panel.node("tile.adaptiveRefresh").on && !panel.node("rate.120").on,
-          "adaptive selects 120 first and does not tick a fixed rate")
+    check(t.adaptiveWrites == ["on", "on"] && t.hz == 120 && panel.node("tile.rate").on, "adaptive selects 120 first")
     t.still = true
     var samples = PianoSamples()
     t.services.update(&samples)
     check(store.reading.speed.contains { $0.title == "当前扫描频率" && $0.value == "30 Hz" }, "the selected rate and scan stay distinct")
-    panel.press("panel.back")
+    panel.settle()
     check(panel.node("tile.rate").label.contains("自适应 30 Hz") && store.refreshReading.setting == "120 Hz", "live still scan")
     t.still = false
     t.services.update(&samples)
@@ -482,10 +469,10 @@ struct PanelUITests {
     t.page.section = .display
     let settings = Stage(PianoSettingsView(model: t.page, store: store) {}, PianoSettingsView.size)
     settings.press("settings.adaptiveRefresh")
-    check(!store.adaptiveChosen && settings.node("settings.rate.120").on, "turning off keeps fixed 120")
+    check(!store.adaptiveChosen && store.refreshPreset == .balanced120, "turning off keeps fixed 120")
     settings.press("settings.adaptiveRefresh")
     settings.settle(0.2)
-    settings.press("settings.rate.144")
+    store.selectRefreshPreset(.max144)
     settings.settle(0.2)
     check(!store.adaptiveChosen && t.hz == 144 && t.adaptiveWrites.suffix(2) == ["on", "off"], "manual 144 clears the saved policy")
     store.setAdaptiveRefresh(true)
@@ -500,7 +487,7 @@ struct PanelUITests {
     var closed = 0
     let s = Stage(PianoSettingsView(model: page, store: t.store) { closed += 1 }, PianoSettingsView.size)
     // How many controls each page has; the list at the left has 8 and the close button is one more.
-    let own: [PianoSettingsSection: Int] = [.touch: 8, .display: 9, .energy: 2, .cover: 8, .boot: 4, .help: 9, .bar: 21]
+    let own: [PianoSettingsSection: Int] = [.touch: 8, .display: 5, .energy: 2, .cover: 8, .boot: 4, .help: 4, .bar: 20]
     for section in PianoSettingsSection.allCases where section != .lock {
       s.press("settings.tab.\(section.rawValue)")
       check(page.section == section && s.node("settings.tab.\(section.rawValue)").on, "\(section)")
@@ -525,13 +512,14 @@ struct PanelUITests {
     page.section = .display; s.settle()
     t.store.toggleTorch()
     s.press("torch.200"); check(t.store.torchLevelMa == 200 && s.node("torch.200").on, "a light that is on follows the level")
-    s.press("settings.rate.90"); s.settle(0.2); check(t.hz == 90 && s.node("settings.rate.90").on, "rate row")
+    host.calls = []; s.press("settings.displays"); check(host.calls == ["open"], "macOS's own rates: \(host.calls)")
+    t.store.selectRefreshPreset(.max144)
     // Why the panel runs at 120: the size before the pen, and nothing once neither holds
     for (largest, pen, says) in [(true, true, "当前显示大小下为 120 Hz"), (false, true, "用触控笔时为 120 Hz"), (false, false, "")] {
       (t.hz, t.largest, t.penInUse) = (120, largest, pen)
       t.store.refreshLocalControls(); s.settle()
       let notes = s.nodes().map { ($0.element.accessibilityValue() as? String) ?? $0.label }.filter { $0.contains("下为 120 Hz") || $0.contains("时为 120 Hz") }
-      check(says.isEmpty ? notes.isEmpty && s.node("settings.rate.120").on : notes.count == 1 && notes[0].hasPrefix(says) && s.node("settings.rate.144").on, "why 120: \(notes)")
+      check(says.isEmpty ? notes.isEmpty : notes.count == 1 && notes[0].hasPrefix(says), "why 120: \(notes)")
     }
     page.section = .energy; s.settle()
     var copied = ""
@@ -575,15 +563,12 @@ struct PanelUITests {
     }
     PianoL10n.overrideIsChinese = true
     var windows: [String] = []
-    page.openFeedback = { windows.append("feedback") }; page.openGuide = { windows.append("guide") }
-    s.press("panel.report"); s.press("panel.guide"); check(windows == ["feedback", "guide"], "\(windows)")
-    s.press("packs.metal"); check(copied == "sudo piano-update install --pack directmetal", copied)
-    s.press("packs.inference"); check(copied == "sudo piano-update install --pack directinfer", copied)
+    page.openFeedback = { windows.append("feedback") }
+    s.press("panel.report"); check(windows == ["feedback"], "\(windows)")
     page.section = .bar; s.settle()
     s.press("cust.bar.memory"); check(host.flag(on: .ErhaiFlagBarMemory) && s.node("cust.bar.memory").on, "a flag")
     s.press("cust.refresh.10"); check(host.refreshSeconds == 10 && s.node("cust.refresh.10").on && !s.node("cust.refresh.5").on, "refresh")
     s.press("cust.place.bar.keep-awake"); check(host.inBar == ["keep-awake"], "own icon")
-    s.press("cust.launchAtLogin"); check(!host.launchesAtLogin, "login")
     host.calls = []; s.press("cust.reset"); s.press("menu.quitApp"); check(host.calls == ["reset", "quit"], "\(host.calls)")
     print("PASS window: 7 pages, every row pressed and read back, sizes")
   }
@@ -942,7 +927,6 @@ struct Pictures {
       panel(t, "panel-\(l)")
       panel(t, "panel-dark-\(l)", dark)
       t.store.panelPage = .keyboard; panel(t, "panel-keyboard-\(l)")
-      t.store.panelPage = .rate; panel(t, "panel-rate-\(l)")
       t.store.panelPage = .tiles
       t.power.charging = true; t.power.percent = 62; t.power.timeToFullMin = 75
       t.store.selectTouchMode(.trackpad); t.store.toggleKeepAwake(); t.store.toggleTorch(); t.store.showUpdateAnswer(.available("1.3.5"))
@@ -975,7 +959,7 @@ struct Pictures {
       t.page.leaveLock()
       for s in PianoSettingsSection.allCases where s != .lock { section(t, s); window(t, "\(s.rawValue)-\(l)") }
       (t.host.controls[2] as! Control).on = .needsAuthorization; section(t, .touch); t.page.hostChanged(); window(t, "touch-scroll-not-allowed-\(l)")
-      t.host.newVersionHeadline = "拖动窗口跑满 120 Hz · 刷新率可切换到 144 Hz · 新的 Piano Monitor 界面 · PIN 一笔划过解锁"
+      t.host.newVersionHeadline = "拖动窗口跑满 120 Hz · 刷新率可切换到 144 Hz · 新的设置界面 · PIN 一笔划过解锁"
       t.store.showUpdateAnswer(.available("1.3.5")); section(t, .help); window(t, "help-new-version-\(l)"); window(t, "help-new-version-dark-\(l)", dark)
       window(t, "help-new-version-800x534-\(l)", large)
       t.host.bootState!.pending = "HyperOS"; section(t, .boot); t.page.hostChanged(); window(t, "boot-pending-\(l)")

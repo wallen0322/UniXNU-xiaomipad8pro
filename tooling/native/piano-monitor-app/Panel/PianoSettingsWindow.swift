@@ -67,9 +67,7 @@ final class PianoSettingsModel {
   @ObservationIgnored let lock: PianoTouchLockModel
   @ObservationIgnored let face: PianoFaceModel
   @ObservationIgnored let pen: PianoPenModel
-  @ObservationIgnored var readPack: (PianoPack) -> PianoPackInfo = PianoPackInfo.read
   @ObservationIgnored var onLook: () -> Void = {}
-  @ObservationIgnored var openGuide: () -> Void = {}
   @ObservationIgnored var openFeedback: () -> Void = {}
   @ObservationIgnored var copy: (String) -> Void = { text in
     NSPasteboard.general.clearContents()
@@ -91,7 +89,6 @@ final class PianoSettingsModel {
   func flag(_ flag: ErhaiFlag) -> Bool { _ = hostRevision; return host?.flag(on: flag) ?? false }
   func inBar(_ control: ErhaiControl) -> Bool { _ = hostRevision; return host?.control(inBar: control) ?? false }
   var refreshSeconds: Double { _ = hostRevision; return host?.refreshSeconds ?? 0 }
-  var launchesAtLogin: Bool { _ = hostRevision; return host?.launchesAtLogin ?? false }
   var bootTargets: [ErhaiBootTarget] { _ = hostRevision; return host?.bootTargets.filter(\.button) ?? [] }
   var pendingBoot: String? { _ = hostRevision; return host?.bootState?.pending }
   func set(_ flag: ErhaiFlag, _ on: Bool) { host?.setFlag(flag, on: on); hostChanged() }
@@ -161,9 +158,6 @@ struct PianoSettingsView: View {
         .accessibilityIdentifier("settings.tab.\(s.rawValue)")
       }
       Spacer(minLength: 0)
-      if let version = model.host?.info.systemVersion {
-        Text("UniXNU \(version)").font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).padding(10)
-      }
     }
     .padding(.horizontal, 12).padding(.top, 8)
     .frame(width: Self.sidebar)
@@ -179,7 +173,7 @@ struct PianoSettingsView: View {
           switch model.section {
           case .lock: PianoTouchLockView(model: model.lock, face: model.face)
           case .touch: PianoTouchPage(model: model, store: store)
-          case .display: PianoDisplayPage(store: store)
+          case .display: PianoDisplayPage(model: model, store: store)
           case .energy: PianoEnergyPage(model: model, store: store)
           case .cover: PianoCoverPage(model: model, store: store)
           case .boot: PianoBootPage(model: model)
@@ -217,7 +211,7 @@ final class PianoSettingsWindow: NSObject, NSWindowDelegate {
     let made = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
     made.contentView = NSHostingView(rootView: PianoSettingsView(model: model, store: model.store) { [weak self] in self?.window?.close() })
     (made.contentView as? NSHostingView<PianoSettingsView>)?.sizingOptions = []
-    made.title = PianoL10n.s(en: "Piano Monitor Settings", zh: "Piano Monitor 设置")
+    made.title = PianoL10n.appName
     made.titleVisibility = .hidden
     made.titlebarAppearsTransparent = true
     made.isReleasedWhenClosed = false

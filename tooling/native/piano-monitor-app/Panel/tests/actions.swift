@@ -55,7 +55,6 @@ struct Actions {
     for key in ["ShowCPU", "showCPU", "showGPU", "showTemp", "ShowMemory", "ShowBarNetwork", "showPower", "ShowPowerOnBattery"] {
       precondition(profile.defaultPrefs[key] as? Bool == false, key)
     }
-    precondition(defaults.bool(forKey: PianoOnboardingLaunchPolicy.skipDefaultKey))
     var menuSample = Sample()
     menuSample.skinMC = 36000
     func label() -> String {
@@ -145,7 +144,7 @@ struct Actions {
     precondition(maintBoot.checkMaintUpgradeReady(batteryPercent: 20, hasBattery: true, onAC: true) == nil)
     precondition(maintBoot.checkMaintUpgradeReady(batteryPercent: 30, hasBattery: true, onAC: false) == nil)
     maintOk = false
-    precondition(maintBoot.checkMaintUpgradeReady(batteryPercent: 80, hasBattery: true, onAC: false)?.contains("install.sh") == true)
+    precondition(maintBoot.checkMaintUpgradeReady(batteryPercent: 80, hasBattery: true, onAC: false)?.contains("选项 › 工具") == true)
     maintOk = true; maintByte = -1
     precondition(maintBoot.checkMaintUpgradeReady(batteryPercent: 80, hasBattery: true, onAC: false)?.contains("PS_BF_READ_FAILED") == true)
     maintByte = 0; maintEntry = false
@@ -156,7 +155,7 @@ struct Actions {
     // Refused bootflag=11 never triggers restart.
     for code in [2, 3, 4, 6] {
       maintSeen = []; maintBfStatus = code; maintByte = 0; restarts = 0
-      precondition(maintBoot.performMaintUpgrade()?.contains("install.sh") == true)
+      precondition(maintBoot.performMaintUpgrade()?.contains("选项 › 工具") == true)
       precondition(maintSeen == ["11"] && restarts == 0)
     }
     // Successful bootflag=11 verifies 0xB0 and invokes kAERestart closure exactly once.
@@ -164,36 +163,7 @@ struct Actions {
     precondition(maintBoot.performMaintUpgrade() == nil)
     precondition(maintSeen == ["11"] && restarts == 1)
 
-    // Pre-reboot stage-update XPC path: staged ok, legacy daemon fallback (.unsupported), and hard failure (.failed).
-    var stageReply = BootFlagReply(ok: true)
-    var stageCalls: [(String, String?)] = []
-    let stageBoot = PanelBoot(probe: probe, request: { op, val in
-      stageCalls.append((op, val))
-      return stageReply
-    })
-    precondition(stageBoot.stageMaintUpgrade(version: "1.2.0") == (true, false, ""))
-    precondition(stageCalls.count == 1 && stageCalls[0].0 == "stage-update" && stageCalls[0].1 == "1.2.0")
-    stageReply = BootFlagReply(ok: false, error: "op must be get, set, bootflag, bootflag-set, restart, restart-fastboot or update")
-    let legacy1 = stageBoot.stageMaintUpgrade(version: "1.2.0")
-    precondition(!legacy1.ok && legacy1.unsupported)
-    stageReply = BootFlagReply(ok: false, error: "unknown operation")
-    let legacy2 = stageBoot.stageMaintUpgrade(version: nil)
-    precondition(!legacy2.ok && legacy2.unsupported)
-    stageReply = BootFlagReply(ok: false, error: "GitHub download timed out")
-    precondition(stageBoot.stageMaintUpgrade(version: "1.2.0") == (false, false, "GitHub download timed out"))
-
-    // Shared volume policy inspection: <= 8 GiB empty defaults to merge (false); > 8 GiB or user files defaults to keep (true).
-    let shTmp = FileManager.default.temporaryDirectory.appendingPathComponent("piano-shared-\(UUID().uuidString)")
-    try! FileManager.default.createDirectory(at: shTmp.appendingPathComponent("piano-update"), withIntermediateDirectories: true)
-    let smallEmpty = PanelBoot.inspectSharedVolume(at: shTmp.path, overrideSizeBytes: 4 * (1 << 30))
-    precondition(smallEmpty.present && smallEmpty.gib == 4 && !smallEmpty.defaultKeep)
-    let largeCustom = PanelBoot.inspectSharedVolume(at: shTmp.path, overrideSizeBytes: 165 * (1 << 30))
-    precondition(largeCustom.present && largeCustom.gib == 165 && largeCustom.defaultKeep)
-    try! Data("keep".utf8).write(to: shTmp.appendingPathComponent("notes.txt"))
-    let smallWithUserFile = PanelBoot.inspectSharedVolume(at: shTmp.path, overrideSizeBytes: 4 * (1 << 30))
-    precondition(smallWithUserFile.present && smallWithUserFile.defaultKeep)
-    try? FileManager.default.removeItem(at: shTmp)
-    print("PASS bootflag=11 online upgrade precheck, stage-update, Shared policy, refusal, verify, restart")
+    print("PASS bootflag=11 online upgrade precheck, refusal, verify, restart")
 
     // Integrated Cover & Power Button + Auto-Brightness policy round-trip through MonitorModel.
     var stored = PowerSettingsSnapshot(ok: true, kernelOk: true, lidSleepOnBattery: true,
@@ -234,30 +204,13 @@ struct Actions {
     precondition(!policyModel.powerSettings.autoDeepSleep && writes.last! == ("AutoDeepSleepOnDisplayOff", "off"))
     policyModel.setAutoDeepSleep(true)
     precondition(policyModel.powerSettings.autoDeepSleep && writes.last! == ("AutoDeepSleepOnDisplayOff", "on"))
-    // Smoothness First: the tile follows macOS, and a macOS without the setter gets System Settings, not a tile that says on
     let cc = PianoControlCenterStore(registerNotifications: false)
-    var reduced = false, taken = true, opened = 0, dismissed = 0
-    cc.readSmoothFirst = { reduced }
-    cc.writeSmoothFirst = { on in if taken { reduced = on }; return taken }
-    cc.openSmoothFirstSettings = { opened += 1 }
-    cc.onDismissPopover = { dismissed += 1 }
-    cc.syncSmoothFirst()
-    precondition(!cc.smoothFirstOn)
-    cc.toggleSmoothFirst()
-    precondition(cc.smoothFirstOn && reduced && opened == 0)
-    reduced = false   // changed in System Settings
-    cc.syncSmoothFirst()
-    precondition(!cc.smoothFirstOn)
-    taken = false
-    cc.toggleSmoothFirst()
-    precondition(!cc.smoothFirstOn && opened == 1 && dismissed == 1)
-    print("PASS Smoothness First on, changed elsewhere, refused")
-    // Touch Lock: the tile and the guide open the app's own window, the guide at the method it shows
+    // Touch Lock: what leads to it opens the app's own window, at the method it names
     var opens: [String?] = []
     cc.onOpenTouchLock = { opens.append($0) }
     cc.openTouchUnlockSettings()
     cc.openTouchUnlockSettings(preferredMode: "pattern")
-    precondition(opens == [nil, "pattern"] && dismissed == 3)
+    precondition(opens == [nil, "pattern"])
     precondition(PianoTouchLockModel.Method(rawValue: "pin") == .pin && PianoTouchLockModel.Method(rawValue: "pattern") == .pattern)
     print("PASS Touch Lock opens the app's own window")
     // Check for updates: the button shows where the check is, and only a check the user asked for is said aloud

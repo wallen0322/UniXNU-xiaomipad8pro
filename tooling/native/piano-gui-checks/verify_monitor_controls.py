@@ -37,10 +37,10 @@ SLOW = {'feedback.previewBack': 60, 'feedback.done': 60}   # the report's log is
 UPDATE_WAIT_S = 45    # GitHub, then the mirrors
 SERVICE_WAIT_S = 70   # piano-unlockd changes the login rights
 ANSWERS = {'touch_mode': 'machdep.piano_touch_mode', 'panel_hz': 'machdep.piano_dpu_idle_state selected_hz', 'torch_ma': 'ioreg PianoTorch piano-torch-ma',
-           'keep_awake': "pmset -g assertions 'PianoMonitor Keep Awake'", 'monitor_pid': 'pgrep PianoMonitor', 'smooth': 'com.apple.universalaccess reduceTransparency',
+           'keep_awake': "pmset -g assertions 'PianoMonitor Keep Awake'", 'monitor_pid': 'pgrep PianoMonitor', 
            'reports': '~/Desktop/piano-feedback-*.tar.gz', 'clip': 'the clipboard', 'front': 'the frontmost app'}
 DEFAULTS = {'system.LidCloseOnBattery': 'sleep', 'system.PowerKeyShortPress': 'displayOff', 'system.AutomaticBrightness': 'on', 'system.ChargeLimit': 'off',
-            'system.AutoDeepSleepOnDisplayOff': 'on', 'system.AdaptiveRefresh': 'off', 'osk.LayoutMode': 'docked', 'rotated.Locked': False, 'smooth': '0',
+            'system.AutoDeepSleepOnDisplayOff': 'on', 'system.AdaptiveRefresh': 'off', 'osk.LayoutMode': 'docked', 'rotated.Locked': False,
             'pref.BarNetDualStacked': False, 'pref.closedPollIntervalSeconds': 5.0, 'pref.TorchLevel': 100, 'piano.preferNativeAquaLockScreen': False}
 DOMAINS = {'com.unixnu.piano': 'piano', 'com.unixnu.piano-monitor': 'pref', 'com.unixnu.piano.TouchKeyboard': 'osk',
            'com.unixnu.piano-panel-rate': 'rate', 'com.unixnu.piano-rotated': 'rotated', 'system': 'system'}
@@ -79,26 +79,23 @@ def skip(id, why):
 
 
 RESTARTS = 'it restarts the tablet; the dialog it stands in is opened and cancelled'
-RATE = 'this rate is not offered at the present size'
 ADAPTIVE = 'adaptive refresh needs a supported driver, settings service and 120 Hz mode'
 LOCK = 'a PIN is stored only with --set-lock, on a tablet without one'
 MONITOR_FLAGS = {'cust.bar.cpu': 'ShowCPU', 'cust.bar.clock': 'showCPU', 'cust.bar.gpu': 'showGPU', 'cust.bar.skin': 'showTemp', 'cust.bar.memory': 'ShowMemory',
                  'cust.bar.network': 'ShowBarNetwork', 'cust.bar.power': 'showPower', 'cust.bar.powerBattery': 'ShowPowerOnBattery'}
 SWITCHES = {'auto-rotate': 'rotated.Locked', 'keep-awake': 'keep_awake', 'reverse-mouse': 'pref.ReverseMouseScroll', 'reverse-trackpad': 'pref.ReverseTrackpadScroll'}
 OSK = {0: 'docked', 1: 'split', 2: 'floating'}
-RATES = (60, 90, 120, 144)
 CATEGORIES = ('wifi', 'bluetooth', 'input', 'display', 'audio', 'power', 'crash', 'other')
 
 # The settings window's pages: the row that says which one is shown
-PAGES = {'lock': 'touchlock.setPin', 'touch': 'settings.touch.direct', 'display': 'tile.smoothFirst', 'energy': 'telemetry.copy', 'cover': 'panel.lid.sleep',
-         'boot': 'panel.boot.fastboot', 'help': 'panel.update', 'bar': 'cust.launchAtLogin'}
+PAGES = {'lock': 'touchlock.setPin', 'touch': 'settings.touch.direct', 'display': 'settings.displays', 'energy': 'telemetry.copy', 'cover': 'panel.lid.sleep',
+         'boot': 'panel.boot.fastboot', 'help': 'panel.update', 'bar': 'cust.reset'}
 
 # place: (the place it opens from, the control that opens it, what is there once it is open)
 PLACES = {
     'bar': (None, None, 'bar.monitor'),
     'panel': ('bar', 'bar.monitor', 'panel.settings'),
     'panel.keyboard': ('panel', 'tile.keyboard', 'osk.0'),
-    'panel.rate': ('panel', 'tile.rate', 'rate.60'),
     'panel.lit': ('panel', 'tile.torch', 'tile.torchLevels'),
     'settings': ('panel', 'panel.settings', 'settings.close'),
     **{'touchlock' if page == 'lock' else f'settings.{page}': ('settings', f'settings.tab.{page}', row) for page, row in PAGES.items()},
@@ -114,12 +111,6 @@ PLACES = {
     'feedback.recorded': ('feedback.recording', 'feedback.recordStop', 'feedback.recordDrop'),
     'feedback.preview': ('feedback.chosen', 'feedback.preview', 'feedback.previewBack'),
     'feedback.saved': ('feedback.chosen', 'feedback.save', 'feedback.done'),
-    'guide': ('settings.help', 'panel.guide', 'guide.begin'),
-    'guide.touch': ('guide', 'guide.begin', 'guide.touchMode.0'),
-    'guide.keyboard': ('guide.touch', 'guide.step.keyboard', 'guide.osk.0'),
-    'guide.display': ('guide.touch', 'guide.step.displayPower', 'guide.chargeLimit'),
-    'guide.unlock': ('guide.touch', 'guide.step.unlock', 'guide.pin'),
-    'guide.end': ('guide.touch', 'guide.step.bootOta', 'guide.start'),
     'touchlock.pin': ('touchlock', 'touchlock.setPin', 'touchlock.key1'),
     'touchlock.pattern': ('touchlock', 'touchlock.setPattern', 'touchlock.grid'),
     **{f'bar.{name}': ('settings.bar', f'cust.place.bar.{name}', f'bar.control.{name}') for name in SWITCHES},
@@ -132,14 +123,12 @@ CONTROLS = [
     toggle('tile.touchMode', 'panel', 'touch_mode'),
     toggle('tile.autoRotate', 'panel', 'rotated.Locked'),
     opens('tile.keyboard', 'panel', 'osk.0', 'panel.back'),
-    opens('tile.rate', 'panel', 'rate.60', 'panel.back'),
+    Control('tile.rate', 'panel', 'toggle', 'system.AdaptiveRefresh', why=ADAPTIVE),
     toggle('tile.keepAwake', 'panel', 'keep_awake'),
     toggle('tile.torch', 'panel', 'torch_ma'),
     opens('tile.torchLevels', 'panel.lit', 'torch.100', 'settings.close'),
     opens('panel.settings', 'panel', 'settings.close', 'settings.close'),
     *[choose(f'osk.{n}', 'panel.keyboard', 'osk.LayoutMode', mode) for n, mode in OSK.items()],
-    Control('tile.adaptiveRefresh', 'panel.rate', 'toggle', 'system.AdaptiveRefresh', why=ADAPTIVE),
-    *[choose(f'rate.{hz}', 'panel.rate', 'panel_hz', str(hz), RATE) for hz in RATES],
     leaves('panel.back', 'panel.keyboard'),
 
     # The settings window: every page is opened from another one
@@ -159,9 +148,8 @@ CONTROLS = [
 
     # Display and flashlight
     Control('settings.adaptiveRefresh', 'settings.display', 'toggle', 'system.AdaptiveRefresh', why=ADAPTIVE),
-    *[choose(f'settings.rate.{hz}', 'settings.display', 'panel_hz', str(hz), RATE) for hz in RATES],
+    front('settings.displays', 'settings.display', 'com.apple.systempreferences'),
     toggle('tile.autoRotate.row', 'settings.display', 'rotated.Locked'),
-    toggle('tile.smoothFirst', 'settings.display', 'smooth'),
     *[choose(f'torch.{ma}', 'settings.lit', 'torch_ma', str(ma)) for ma in (100, 200, 400)],
 
     # Battery and speed
@@ -186,15 +174,12 @@ CONTROLS = [
     opens('panel.upgrade', 'settings.help', 'upgrade.cancel', 'upgrade.cancel'),
     leaves('boot.cancel', 'boot'),
     leaves('upgrade.cancel', 'upgrade'),
-    toggle('upgrade.keepShared', 'upgrade', 'value:upgrade.keepShared'),
     opens('upgrade.news', 'upgrade', 'changelog.window', 'close:changelog.window'),
     opens('changelog.upgrade', 'changelog.asked', 'upgrade.cancel', 'upgrade.cancel'),   # back to the question
     skip('boot.once', RESTARTS),
     skip('boot.default', RESTARTS),
     skip('upgrade.start', RESTARTS),
     skip('panel.boot.cancelPending', 'shown only while another system is chosen for the next start; choosing one restarts the tablet'),
-    skip('stageFailed.restart', RESTARTS),
-    skip('stageFailed.cancel', 'shown only when the download of an upgrade failed'),
     skip('message.ok', 'shown only when an action was refused'),
 
     # Updates and help
@@ -203,11 +188,6 @@ CONTROLS = [
     leaves('changelog.close', 'changelog', 'changelog.window'),
     front('changelog.releases', 'changelog'),
     opens('panel.report', 'settings.help', 'feedback.window', 'close:feedback.window'),
-    opens('panel.guide', 'settings.help', 'guide.window', 'close:guide.window'),
-    copies('packs.metal', 'settings.help', 'metal'),
-    copies('packs.inference', 'settings.help', 'inference'),
-    front('about.project', 'settings.help'),
-    front('about.notices', 'settings.help'),
 
     # The menu bar
     *[toggle(id, 'settings.bar', 'pref.' + key) for id, key in MONITOR_FLAGS.items()],
@@ -216,13 +196,12 @@ CONTROLS = [
     *[choose(f'cust.refresh.{n}', 'settings.bar', 'pref.closedPollIntervalSeconds', float(n)) for n in (1, 2, 5, 10)],
     *[toggle(f'cust.place.bar.{name}', 'settings.bar', f'pref.BarControl.{name}') for name in SWITCHES],
     *[toggle(f'bar.control.{name}', f'bar.{name}', value) for name, value in SWITCHES.items()],
-    toggle('cust.launchAtLogin', 'settings.bar', 'value:cust.launchAtLogin'),   # the row shows what SMAppService answers after the change
     Control('cust.reset', 'settings.bar', 'resets', 'pref.ShowMemory'),
 
     # Report a problem: nothing is sent
     *[Control(f'feedback.category.{name}', 'feedback', 'selects', f'selected:feedback.category.{name}') for name in CATEGORIES],
     types('feedback.note', 'feedback'),
-    types('feedback.contact', 'feedback'),
+    skip('feedback.contact', 'shown only in a build with an address to send reports to'),
     opens('feedback.record', 'feedback', 'feedback.recordStop', 'feedback.recordStop feedback.recordDrop'),
     leaves('feedback.recordStop', 'feedback.recording'),
     leaves('feedback.recordDrop', 'feedback.recorded'),
@@ -232,32 +211,7 @@ CONTROLS = [
     front('feedback.show', 'feedback.saved', 'com.apple.finder'),
     leaves('feedback.back', 'feedback.saved'),
     leaves('feedback.done', 'feedback.saved', 'feedback.window'),
-    skip('feedback.send', 'it uploads a report'),
-
-    # The welcome guide
-    Control('guide.hello', 'guide', 'taps', 'window:guide.window'),
-    opens('guide.begin', 'guide', 'guide.touchMode.0', 'guide.back'),
-    Control('guide.touchPad', 'guide.touch', 'taps', 'window:guide.window'),
-    choose('guide.touchMode.0', 'guide.touch', 'touch_mode', '0'),
-    choose('guide.touchMode.1', 'guide.touch', 'touch_mode', '1'),
-    leaves('guide.back', 'guide.touch', 'guide.touchMode.0'),
-    leaves('guide.next', 'guide.touch', 'guide.touchMode.0'),
-    leaves('guide.step.hello', 'guide.touch', 'guide.touchMode.0'),
-    opens('guide.step.touch', 'guide.keyboard', 'guide.touchMode.0', 'guide.step.keyboard'),
-    opens('guide.step.keyboard', 'guide.touch', 'guide.osk.0', 'guide.step.touch'),
-    opens('guide.step.displayPower', 'guide.touch', 'guide.chargeLimit', 'guide.step.touch'),
-    opens('guide.step.unlock', 'guide.touch', 'guide.pin', 'guide.step.touch'),
-    opens('guide.step.bootOta', 'guide.touch', 'guide.start', 'guide.step.touch'),
-    *[choose(f'guide.osk.{n}', 'guide.keyboard', 'osk.LayoutMode', mode) for n, mode in OSK.items()],
-    types('guide.sample', 'guide.keyboard'),
-    *[choose(f'guide.rate.{hz}', 'guide.display', 'panel_hz', str(hz), RATE) for hz in RATES],
-    toggle('guide.chargeLimit', 'guide.display', 'system.ChargeLimit'),
-    toggle('guide.deepSleep', 'guide.display', 'system.AutoDeepSleepOnDisplayOff'),
-    toggle('guide.autoRotate', 'guide.display', 'rotated.Locked'),
-    opens('guide.pin', 'guide.unlock', 'touchlock.key1', 'touchlock.cancel close:settings.window'),
-    opens('guide.pattern', 'guide.unlock', 'touchlock.grid', 'touchlock.cancel close:settings.window'),
-    leaves('guide.later', 'guide.unlock', 'guide.pin'),
-    leaves('guide.start', 'guide.end', 'guide.window'),
+    skip('feedback.send', 'shown only in a build with an address to send reports to'),
 
     # The touch lock
     choose('touchlock.screen.tablet', 'touchlock', 'piano.preferNativeAquaLockScreen', False),
@@ -291,10 +245,10 @@ CONTROLS = [
 ]
 PLACES['touchlock.password'] = ('touchlock.pin', None, 'touchlock.password')   # Run.password_page types its way there
 ENTRY = {control.id: control for control in CONTROLS}
-DIALOGS = ('boot.cancel', 'upgrade.cancel', 'stageFailed.cancel', 'message.ok')
+DIALOGS = ('boot.cancel', 'upgrade.cancel', 'message.ok')
 # Pressed, or closed, when they stand in the way of the place to go to.
-UNWIND = DIALOGS + ('touchlock.cancel', 'touchlock.back', 'feedback.previewBack', 'feedback.back', 'guide.step.hello', 'panel.back')
-WINDOWS = {'settings.window': 'settings', 'feedback.window': 'feedback', 'guide.window': 'guide', 'changelog.window': 'changelog'}
+UNWIND = DIALOGS + ('touchlock.cancel', 'touchlock.back', 'feedback.previewBack', 'feedback.back', 'panel.back')
+WINDOWS = {'settings.window': 'settings', 'feedback.window': 'feedback', 'changelog.window': 'changelog'}
 NO_ANSWER = ('No Answer · Try Again', '没有回应 · 重试')   # PianoUpdateAnswer.failed's button title
 PATTERN = ('0.17,0.17', '0.83,0.17', '0.83,0.83', '0.17,0.83')   # 1-2-3-6-9-8-7 over the grid
 
@@ -440,6 +394,8 @@ class Run:
     # One method for each kind of action. Each returns what it saw; what it changed is as before.
     def toggle(self, c):
         before = self.get(c.value)
+        if c.value == 'system.AdaptiveRefresh' and self.get('panel_hz') != '120':
+            raise Skip(f'it would leave the panel at 120 Hz, not at the {self.get("panel_hz")} Hz chosen in System Settings')
         self.press(c.id)
         changed, now = self.becomes(c.value, lambda v: v != before)
         if not changed:
@@ -577,13 +533,6 @@ class Run:
             if self.pad.type(c.id, text) or not self.becomes(c.value, lambda v: (v or 0) == len(text))[0]:
                 raise Fail(f'the field does not take {len(text)} characters')
         return 'took 5 characters and gave them back'
-
-    def taps(self, c):   # an animation: nothing on the system changes
-        if self.pad.pointer(c.id, '0.5,0.5'):
-            raise Fail('no place to tap')
-        if not self.get(c.value):
-            raise Fail('the window is gone')
-        return 'tapped with the pointer; the guide stays'
 
     def selects(self, c):
         self.press(c.id)
@@ -873,7 +822,6 @@ def parse_values(text):
             read.update({f'{prefix}.{k}': v for k, v in fields.items()})
         elif name:
             read[name] = value.strip()
-    read['smooth'] = read.get('smooth') or '0'
     return read
 
 

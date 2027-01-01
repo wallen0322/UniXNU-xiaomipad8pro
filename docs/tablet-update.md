@@ -1,5 +1,8 @@
 # The tablet updates itself
 
+This page is about updates from a server of your own on the home network. The normal way, from a release or over the cable, is in
+[INSTALL.en.md](INSTALL.en.md): macOS only restarts into the installer, and the installer does the rest.
+
 The Mac builds; the tablet fetches the build over the home network and installs all of it, kernel side and userland, without a cable:
 macOS asks for it, the maintenance Linux writes it, macOS puts the matching programs in place. Nothing goes to the internet.
 
@@ -74,7 +77,7 @@ From the Mac, with the tablet connected as for any install:
 - After an update everything staged in `EFI/UniXNU/Cache` on the hidden ESP goes, except `uefi/`: the UEFI modules under their
   SHA-256 (175 files, 7.5 MB), nearly the same from version to version. Both the maintenance Linux and macOS leave them; the next
   `stage-system` checks each one, downloads only what is missing and drops what the new recipe does not name.
-- The Wi-Fi password lies readable in `/Volumes/Shared/piano-update/config.json`: the maintenance system must read it, and Shared keeps
+- The home server's Wi-Fi password lies readable in `/Volumes/Shared/piano-update/config.json`: the maintenance system must read it, and Shared keeps
   no owners.
 - `serve` answers private addresses only, below a random path. The connection is not encrypted; the signature decides what is installed.
 - The server's name may be the Mac's `.local` name: macOS resolves it at each update and hands Linux the address.

@@ -135,6 +135,7 @@ final class PianoFeedbackModel {
 }
 
 struct PianoFeedbackView: View {
+  private let online = !kPianoFeedbackEndpoint.isEmpty   // without an inbox a report is saved and nothing else
   @Bindable var model: PianoFeedbackModel
   let close: () -> Void
 
@@ -171,24 +172,33 @@ struct PianoFeedbackView: View {
       }
       TextField(PianoL10n.s(en: "What happened? One sentence is enough", zh: "发生了什么？一句话就够"), text: $model.note, axis: .vertical).lineLimit(2...5)
         .accessibilityIdentifier("feedback.note")
-      TextField(PianoL10n.s(en: "Nickname, so we can reach you (optional)", zh: "联系昵称（选填，方便我们找到你）"), text: $model.contact)
-        .accessibilityIdentifier("feedback.contact")
+      if online {
+        TextField(PianoL10n.s(en: "Nickname, so we can reach you (optional)", zh: "联系昵称（选填，方便我们找到你）"), text: $model.contact)
+          .accessibilityIdentifier("feedback.contact")
+      }
       recordingRow
-      Text(PianoL10n.s(
+      Text(online ? PianoL10n.s(
         en: "Sent only when you press Send. Serial numbers, network names, addresses and user names are removed first, and nothing you type on a keyboard is included. Bundles are deleted after 30 days.",
-        zh: "只有点「提交反馈」才会上传。上传前会去掉序列号、网络名称、地址和用户名，不含任何键盘输入。诊断包 30 天后删除。"))
+        zh: "只有点「提交反馈」才会上传。上传前会去掉序列号、网络名称、地址和用户名，不含任何键盘输入。诊断包 30 天后删除。")
+        : PianoL10n.s(
+        en: "The report stays on this tablet: nothing is uploaded. Serial numbers, network names, addresses and user names are removed, and nothing you type on a keyboard is included.",
+        zh: "记录只存在这台平板上，不会上传。里面已去掉序列号、网络名称、地址和用户名，也不含任何键盘输入。"))
         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       HStack {
         Button(PianoL10n.s(en: "Preview", zh: "预览脱敏摘要")) { Task { await model.showPreview() } }.disabled(!model.ready).accessibilityIdentifier("feedback.preview")
-        Button(PianoL10n.s(en: "Save to Desktop", zh: "存到桌面")) { Task { await model.saveToDesktop() } }.disabled(!model.ready).accessibilityIdentifier("feedback.save")
+        if online { saveButton }
         Spacer()
         if model.busy { ProgressView().controlSize(.small) }
-        sendButton
+        if online { sendButton } else { saveButton.buttonStyle(.borderedProminent) }
       }
     }
     .textFieldStyle(.roundedBorder)
     .controlSize(.large)
     .disabled(model.busy)
+  }
+
+  private var saveButton: some View {
+    Button(PianoL10n.s(en: "Save to Desktop", zh: "存到桌面")) { Task { await model.saveToDesktop() } }.disabled(!model.ready).accessibilityIdentifier("feedback.save")
   }
 
   private var sendButton: some View {
@@ -229,10 +239,10 @@ struct PianoFeedbackView: View {
       .frame(height: 380)
       HStack {
         Button(PianoL10n.s(en: "Back", zh: "返回")) { model.hidePreview() }.accessibilityIdentifier("feedback.previewBack")
-        Text(PianoL10n.s(en: "Upload size: ", zh: "上传大小：") + ByteCountFormatter.string(fromByteCount: Int64(bundle.archive.count), countStyle: .file))
+        Text(PianoL10n.s(en: "Size: ", zh: "大小：") + ByteCountFormatter.string(fromByteCount: Int64(bundle.archive.count), countStyle: .file))
           .font(.callout).foregroundStyle(.secondary)
         Spacer()
-        sendButton
+        if online { sendButton } else { saveButton.buttonStyle(.borderedProminent) }
       }
     }
     .controlSize(.large)
@@ -267,7 +277,7 @@ final class PianoFeedbackWindow {
     if window == nil {
       let host = NSHostingController(rootView: PianoFeedbackView(model: model) { [weak self] in self?.window?.close() })
       let made = NSWindow(contentViewController: host)
-      made.title = PianoL10n.s(en: "Report a Problem", zh: "问题反馈")
+      made.title = PianoL10n.s(en: "Problem Report", zh: "问题记录")
       made.styleMask = [.titled, .closable, .miniaturizable]
       made.setAccessibilityIdentifier("feedback.window")
       made.isReleasedWhenClosed = false

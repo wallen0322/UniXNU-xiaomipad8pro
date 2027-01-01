@@ -201,8 +201,8 @@ def manifest_tests(tmp):
         f'{app}/Contents/Resources/../Info.plist', f'{app}/x', '/Library/Application Support/x'))),
           'the only destination with a space is the touch keyboard\'s')
     monitor = '/Applications/PianoMonitor.app/Contents'
-    resources = [f'{monitor}/Resources/{name}' for name in ('AppIcon.icns', 'NOTICE', 'VERSION', 'en.lproj/Localizable.strings',
-                                                            'status-profile.json5', 'zh-Hans.lproj/Localizable.strings')]
+    resources = [f'{monitor}/Resources/{name}' for name in ('AppIcon.icns', 'NOTICE', 'VERSION', 'en.lproj/InfoPlist.strings', 'en.lproj/Localizable.strings',
+                                                            'status-profile.json5', 'zh-Hans.lproj/InfoPlist.strings', 'zh-Hans.lproj/Localizable.strings')]
     check({f['dest'] for f in names['piano-monitor-app']['files']} >= set(resources) and
           all(stage.dest_kind(d) == 'file' for d in resources) and
           not any(map(stage.dest_kind, (f'{monitor}/Resources/../x', f'{monitor}/Resources/.x', f'{monitor}/Resources/a/b'))),

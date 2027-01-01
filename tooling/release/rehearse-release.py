@@ -655,6 +655,11 @@ def _version_tuple(ver_str):
     return tuple(nums + [0] * (3 - len(nums)))
 
 
+def _has_v130_units(ver_str):
+    """Whether VER_STR's package carries what v1.3.0 added. This project's own numbers start again at 0.0.1, behind upstream's v1.3.7."""
+    return not (1, 0, 0) <= _version_tuple(ver_str) < (1, 3, 0)
+
+
 def gate_g5_userland_camera_wallpaper_sip(rel):
     """G5 (W-378 / W-379 / W-384): userland SHA256SUMS, retired apps absent, camera sysext pre-trust, wallpaper, lp-sip0."""
     problems = []
@@ -724,7 +729,7 @@ def gate_g5_userland_camera_wallpaper_sip(rel):
                 for req in required_dests:
                     if req not in active_dests:
                         problems.append(f'userland-update.tar missing required destination {req}')
-                if _version_tuple(manifest_ver) >= (1, 3, 0):
+                if _has_v130_units(manifest_ver):
                     v130_dests = (
                         '/Applications/PianoMonitor.app/Contents/Resources/VERSION',
                         '/usr/local/libexec/piano-unlockd',
@@ -1174,8 +1179,11 @@ class _VirtualHTTPHandler(BaseHTTPRequestHandler):
 class MockReleaseNetwork:
     """Loopback HTTP server simulating github.com, api.github.com, raw.githubusercontent.com, ghfast.top and Apple CDN."""
 
-    def __init__(self, releases_by_ver, uefi_blobs=None, apple_blobs=None):
+    def __init__(self, releases_by_ver, uefi_blobs=None, apple_blobs=None, newest=None):
         self.releases_by_ver = dict(releases_by_ver)  # {'1.1.0': Path(dist), '1.0.0': Path(prev)}
+        # NEWEST is the version that is rehearsed. The ones above it are the base project's, of its own numbering and in its own repository:
+        # they can be downloaded by their address, and no list offers them.
+        self.offered = {ver: folder for ver, folder in self.releases_by_ver.items() if not newest or self.order(ver) <= self.order(newest)}
         self.uefi_blobs = dict(uefi_blobs or {})
         self.apple_blobs = dict(apple_blobs or {})
         self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), _VirtualHTTPHandler)
@@ -1205,16 +1213,16 @@ class MockReleaseNetwork:
             return list(self.httpd.requests)
 
     def _latest_version(self):
-        if not self.releases_by_ver:
-            return None
-        def key(ver):
-            nums = [int(x) for x in re.findall(r'\d+', ver)[:3]]
-            return tuple(nums + [0] * (3 - len(nums)))
-        return max(self.releases_by_ver, key=key)
+        return max(self.offered, key=self.order) if self.offered else None
+
+    @staticmethod
+    def order(ver):
+        nums = [int(x) for x in re.findall(r'\d+', ver)[:3]]
+        return tuple(nums + [0] * (3 - len(nums)))
 
     def _releases_api_json(self):
         entries = []
-        for ver, folder in sorted(self.releases_by_ver.items()):
+        for ver, folder in sorted(self.offered.items()):
             base = f'https://github.com/lenzhang/UniXNU-xiaomipad8pro/releases/download/v{ver}'
             assets = []
             for name in (prebuilt.SUMS_NAME, prebuilt.MANIFEST_NAME, prebuilt.INSTALLER_NAME, *prebuilt.ARCHIVE_NAMES.values()):
@@ -2592,7 +2600,7 @@ def _build_preupgrade_v121_userland(rel, out_dir):
     sync_dir = Path(os.environ.get('PIANO_V121_SYNC_DIR', '/tmp/v121-sync'))
     real_tar = sync_dir / 'userland-update.tar'
     real_apply = sync_dir / 'apply-update.sh'
-    if is_full_desktop and _version_tuple(rel.manifest.get('version')) >= (1, 3, 0) and real_tar.is_file() and real_apply.is_file():
+    if is_full_desktop and _has_v130_units(rel.manifest.get('version')) and real_tar.is_file() and real_apply.is_file():
         return real_tar, real_apply, 'real-v1.2.1-package'
 
     # Synthesize a genuine 1.2.1 pre-upgrade userland package from target_files:
@@ -2730,7 +2738,7 @@ def run_part_b(rel, prev_rel=None, strict_zero_proxy=False):
     from concurrent.futures import ThreadPoolExecutor
 
     def make_net():
-        return MockReleaseNetwork(releases_map, uefi_blobs={uefi_url: uefi_test_blob.encode()})
+        return MockReleaseNetwork(releases_map, uefi_blobs={uefi_url: uefi_test_blob.encode()}, newest=claimed_ver)
 
     def sim1():
         t0 = time.monotonic()
@@ -3354,7 +3362,7 @@ def run_part_b(rel, prev_rel=None, strict_zero_proxy=False):
                             '/usr/local/libexec/piano-still-wallpaper',
                             '/usr/local/libexec/piano-update/piano-esp-fat',
                         ]
-                        if _version_tuple(cur_ver) >= (1, 3, 0):
+                        if _has_v130_units(cur_ver):
                             must_verify.extend([
                                 '/usr/local/libexec/piano-unlockd',
                                 '/usr/local/bin/piano-unlock-ctl',

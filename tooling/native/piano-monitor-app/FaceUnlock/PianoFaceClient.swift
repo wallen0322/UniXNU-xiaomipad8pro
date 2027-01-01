@@ -265,7 +265,7 @@ final class PianoFaceModel {
     case "user_changed": return PianoL10n.s(en: "The user or the PIN or pattern changed during the recording. Nothing was stored.", zh: "录入过程中切换了用户，或更改了 PIN 或手势，没有保存任何内容。")
     case "busy": return PianoL10n.s(en: "The camera is in use for face unlock. Try again in a moment.", zh: "面容解锁正在使用摄像头，请稍后再试。")
     case "not_saved": return PianoL10n.s(en: "The face could not be stored.", zh: "面容数据没能保存。")
-    case "unauthorized": return PianoL10n.s(en: "The unlock service refused this app. Open Piano Monitor from the Applications folder.", zh: "解锁服务拒绝了请求，请从“应用程序”文件夹打开 Piano Monitor。")
+    case "unauthorized": return PianoL10n.s(en: "The unlock service refused this app. Open \(PianoL10n.appName) from the Applications folder.", zh: "解锁服务拒绝了请求，请从“应用程序”文件夹打开“\(PianoL10n.appName)”。")
     default: return PianoL10n.s(en: "The unlock service did not answer.", zh: "解锁服务没有回应。")
     }
   }

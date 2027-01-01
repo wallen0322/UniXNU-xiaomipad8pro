@@ -21,17 +21,6 @@ extension PianoOskLayoutMode {
   }
 }
 
-extension PianoRefreshPreset {
-  var plainNote: String {
-    switch self {
-    case .power60: PianoL10n.s(en: "Uses the least power", zh: "最省电")
-    case .smooth90: PianoL10n.s(en: "Smoother, little more power", zh: "更顺一些，耗电不多")
-    case .balanced120: PianoL10n.s(en: "For every day", zh: "日常使用")
-    case .max144: PianoL10n.s(en: "Higher power use", zh: "耗电较多")
-    }
-  }
-}
-
 struct PianoPanelView: View {
   static let size = CGSize(width: 460, height: 504)
   @ObservedObject var store: PianoControlCenterStore
@@ -56,23 +45,6 @@ struct PianoPanelView: View {
           if m != .docked { PianoLine() }
           PianoChoiceRow(id: "osk.\(m.rawValue)", title: m.plainTitle, note: m.plainNote, chosen: store.oskMode == m) {
             store.selectOskMode(m)
-            store.panelPage = .tiles
-          }
-        }
-      }
-      case .rate: choices(PianoL10n.s(en: "Refresh Rate", zh: "刷新率")) {
-        PianoNote(text: store.refreshReading.summary).padding(.vertical, 8)
-        if store.adaptiveAvailable {
-          PianoSwitchRow(id: "tile.adaptiveRefresh", title: PianoL10n.s(en: "Adaptive 30–120 Hz", zh: "自适应 30–120 Hz"),
-                         note: store.adaptiveNote, isOn: store.adaptiveChosen, enabled: store.refreshWish == nil) { store.setAdaptiveRefresh($0) }
-          PianoLine()
-        }
-        if let problem = store.refreshProblem { PianoNote(text: problem, color: PianoPanelColor.warning) }
-        if store.refreshPresets.isEmpty { PianoNote(text: PianoRefreshPreset.unavailableText) }
-        ForEach(store.refreshPresets) { p in
-          if p != store.refreshPresets.first { PianoLine() }
-          PianoChoiceRow(id: "rate.\(p.rawValue)", title: "\(p.rawValue) Hz", note: p.plainNote, chosen: store.refreshPreset == p) {
-            store.selectRefreshPreset(p)
             store.panelPage = .tiles
           }
         }
@@ -134,9 +106,11 @@ struct PianoPanelView: View {
         PianoTile(id: "tile.keyboard", symbol: "keyboard", title: PianoL10n.s(en: "Keyboard", zh: "屏幕键盘"), state: store.oskMode.plainTitle, more: true) {
           store.panelPage = .keyboard
         }
-        PianoTile(id: "tile.rate", symbol: "gauge.with.dots.needle.67percent", title: PianoL10n.s(en: "Refresh Rate", zh: "刷新率"),
-                  state: rateState, problem: store.refreshProblem != nil, more: true) {
-          store.panelPage = .rate
+        // A fixed rate is chosen in System Settings > Displays: the tile has what macOS lacks, and leads there when the driver has none of it.
+        PianoTile(id: "tile.rate", symbol: "gauge.with.dots.needle.67percent",
+                  title: store.adaptiveAvailable ? PianoL10n.s(en: "Adaptive Refresh", zh: "自适应刷新率") : PianoL10n.s(en: "Refresh Rate", zh: "刷新率"),
+                  state: rateState, problem: store.refreshProblem != nil, on: store.adaptiveAvailable && store.adaptiveChosen, more: !store.adaptiveAvailable) {
+          if store.adaptiveAvailable { store.setAdaptiveRefresh(!store.adaptiveChosen) } else { store.openDisplays() }
         }
       }
       HStack(spacing: 12) {

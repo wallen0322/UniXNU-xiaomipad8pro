@@ -28,8 +28,6 @@ typedef struct {
 @property (nonatomic, copy) NSString *macOSLabel;
 @property (nonatomic, copy) NSString *systemVersion;      // as a user reads it, also while kernel and components differ
 @property (nonatomic, copy, nullable) NSString *kernelRelease;
-@property (nonatomic, copy, nullable) NSURL *projectURL;
-@property (nonatomic, copy, nullable) NSURL *noticesURL;
 @end
 
 // main.m's side: the menu bar, the dialogs, the preferences and the update check.
@@ -51,7 +49,6 @@ typedef struct {
 - (BOOL)flagOn:(ErhaiFlag)flag;
 - (void)setFlag:(ErhaiFlag)flag on:(BOOL)on;
 @property (nonatomic) double refreshSeconds;
-@property (nonatomic) BOOL launchesAtLogin;
 - (void)resetPrefs;
 @property (nonatomic, readonly, copy) NSArray<ErhaiControl *> *controls;
 - (BOOL)controlInBar:(ErhaiControl *)control;
@@ -63,16 +60,10 @@ typedef struct {
 - (PianoBootState *)readBootState;
 - (nullable NSString *)performBoot:(NSString *)identifier persistent:(BOOL)persistent;
 - (nullable NSString *)checkMaintUpgradeReadyWithBatteryPercent:(int)percent hasBattery:(BOOL)hasBattery onAC:(BOOL)onAC;
-- (BOOL)inspectSharedVolumeWithOutGib:(int *_Nullable)outGib outDefaultKeep:(BOOL *_Nullable)outDefaultKeep;
-- (void)stageMaintUpgradeForVersion:(nullable NSString *)version
-                         keepShared:(nullable NSNumber *)keepShared
-                         completion:(void (^)(BOOL ok, BOOL unsupported, NSString *_Nullable error))completion;
 - (nullable NSString *)performMaintUpgrade;
 // The version is the new one while one is available, and the installed one while there is none.
 - (void)showUpdateCheck:(ErhaiUpdateState)state version:(nullable NSString *)version;
 @property (nonatomic, readonly) BOOL updateOffered;   // by the home server
-- (void)presentOnboardingIfNeeded;
-- (nullable NSString *)loginEnabled:(BOOL)enabled;
 @property (nonatomic, readonly) NSViewController *panelController;
 - (void)fitPanel:(CGFloat)available;                  // the height below the menu bar
 @property (nonatomic, readonly) NSString *barText;

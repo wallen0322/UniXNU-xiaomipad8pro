@@ -172,66 +172,48 @@ static void list(void) {
 // MARK: The question and back
 
 @interface Services : NSObject
-@property (nonatomic) BOOL updateOffered, defaultKeep, present;
-@property (nonatomic, strong) NSNumber *staged;
+@property (nonatomic) BOOL updateOffered;
+@property (nonatomic) unsigned restarts;
 @end
 @implementation Services
 - (NSString *)checkMaintUpgradeReadyWithBatteryPercent:(int)p hasBattery:(BOOL)b onAC:(BOOL)ac { (void)p; (void)b; (void)ac; return nil; }
-- (BOOL)inspectSharedVolumeWithOutGib:(int *)gib outDefaultKeep:(BOOL *)keep { *gib = 64; *keep = self.defaultKeep; return self.present; }
-- (void)stageMaintUpgradeForVersion:(NSString *)v keepShared:(NSNumber *)keep completion:(id)done { (void)v; (void)done; self.staged = keep ?: @(-1); }
+- (NSString *)performMaintUpgrade { self.restarts++; return nil; }
 @end
 
 static void question(void) {
     ErhaiStatusApp *app = [ErhaiStatusApp new];
     Services *services = [Services new];
-    services.present = services.defaultKeep = YES;
     ErhaiUpdateController *u = updater();
     [u handleReleasesJSON:threeReleases() fromMirror:NO];
     [app setValue:services forKey:@"services"];
     [app setValue:u forKey:@"platformUpdater"];
     __block unsigned questions = 0;
-    __block NSControlStateValue box = -1;
     __block NSModalResponse next = NSAlertSecondButtonReturn;
-    __block BOOL untick = NO;
     answer = ^NSModalResponse(NSAlert *alert) {
         questions++;
         CHECK(alert.buttons.count == 3 && [alert.buttons[2].title isEqualToString:L(@"upgrade.newsButton")] &&
               [alert.buttons[2].accessibilityIdentifier isEqualToString:@"upgrade.news"], @"%@", [alert.buttons valueForKey:@"title"]);
         for (NSButton *b in alert.buttons) CHECK(NSHeight(b.frame) >= 44, @"%@ is %g high", b.title, NSHeight(b.frame));
-        NSButton *keep = (NSButton *)alert.accessoryView;
-        box = keep ? keep.state : -1;
-        CHECK(!keep || NSHeight(keep.frame) >= 44, @"the checkbox is %g high", NSHeight(keep.frame));
-        if (untick) keep.state = NSControlStateValueOff;
         return next;
     };
     shown = 0;
     [app askToUpgrade];
-    CHECK(questions == 1 && box == NSControlStateValueOn && !shown && !services.staged, @"cancel");
-    // Unticked, then to the list and back: still unticked, and what is staged says so.
-    next = NSAlertThirdButtonReturn; untick = YES;
+    CHECK(questions == 1 && !shown && !services.restarts, @"cancel");
+    next = NSAlertThirdButtonReturn;   // to the list, whose button asks again
     [app askToUpgrade];
-    CHECK(questions == 2 && shown == 1 && !services.staged, @"the list opens once and nothing starts: %u %u", questions, shown);
-    next = NSAlertFirstButtonReturn; untick = NO;
-    [button(window(u).contentView, @"changelog.upgrade") performClick:nil];
-    CHECK(questions == 3 && box == NSControlStateValueOff && [services.staged isEqual:@NO], @"the choice is kept: %ld, staged %@", (long)box, services.staged);
-    // Unticked, to the list, and closed there: the next question starts from the default again, from the page or from the list.
-    services.staged = nil;
-    next = NSAlertThirdButtonReturn; untick = YES;
-    [app askToUpgrade];
-    [button(window(u).contentView, @"changelog.close") performClick:nil];
-    next = NSAlertSecondButtonReturn; untick = NO;
-    [app askToUpgrade];
-    CHECK(box == NSControlStateValueOn, @"a choice of a question that was left comes back");
-    [app showChangelog];
-    [button(window(u).contentView, @"changelog.upgrade") performClick:nil];
-    CHECK(questions == 6 && box == NSControlStateValueOn && !services.staged, @"from the page's list");
-    // No Shared volume: nothing is chosen, and nothing appears on the way back.
-    services.present = NO; next = NSAlertThirdButtonReturn;
-    [app askToUpgrade];
+    CHECK(questions == 2 && shown == 1 && !services.restarts, @"the list opens once and nothing starts: %u %u", questions, shown);
     next = NSAlertFirstButtonReturn;
     [button(window(u).contentView, @"changelog.upgrade") performClick:nil];
-    CHECK(box == -1 && [services.staged isEqual:@(-1)], @"staged %@", services.staged);
-    puts("PASS question: three buttons, to the list and back with the choice, closed and cancelled without it");
+    CHECK(questions == 3 && services.restarts == 1, @"%u, %u restarts", questions, services.restarts);
+    next = NSAlertThirdButtonReturn;
+    [app askToUpgrade];
+    [button(window(u).contentView, @"changelog.close") performClick:nil];
+    CHECK(questions == 4 && services.restarts == 1, @"closing the list starts nothing");
+    next = NSAlertSecondButtonReturn;
+    [app showChangelog];
+    [button(window(u).contentView, @"changelog.upgrade") performClick:nil];
+    CHECK(questions == 5 && services.restarts == 1, @"from the page's list, and cancelled");
+    puts("PASS question: three buttons, to the list and back, closed and cancelled; one yes, one restart");
 }
 
 // MARK: Pictures

@@ -47,7 +47,7 @@ class ComputerName(unittest.TestCase):
         for table in ('k27-adt.toml', 'k273-adt.toml'):
             with self.subTest(table=table), (ROOT / 'configs' / table).open('rb') as stream:
                 product = tomllib.load(stream)['adt']['product']['string']
-                self.assertEqual(product['product-name'], 'Xiaomi Pad 8 Pro')
+                self.assertEqual(product['product-name'], 'MacBook Pro')
                 self.assertEqual(product['product-description'], product['product-name'])
 
     def test_automatic_naming_is_neither_installed_nor_scheduled(self):

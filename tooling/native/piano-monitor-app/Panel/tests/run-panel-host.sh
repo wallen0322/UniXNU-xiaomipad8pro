@@ -18,10 +18,10 @@ for t in format_test version_test; do
 done
 nice -n 19 python3 -B tests/localization_test.py
 nice -n 19 python3 -B tests/restart_route.py "$work"
-for locale in en zh-Hans; do nice -n 19 plutil -lint "$locale.lproj/Localizable.strings"; done
+for locale in en zh-Hans; do nice -n 19 plutil -lint "$locale.lproj/"*.strings; done
 app="$work/PianoMonitor.app"
 nice -n 19 bash compile-panel.sh "$app"
-cp "$app/Contents/Resources/"{VERSION,status-profile.json5,xiaohongshu-avatar.png,follow-xiaohongshu.png} "$work/"
+cp "$app/Contents/Resources/"{VERSION,status-profile.json5} "$work/"
 objects=("$app.objects/"*.o)
 frameworks=(-lc++ -framework AppKit -framework CoreServices -framework QuartzCore -framework ApplicationServices -framework IOKit
             -framework ServiceManagement -framework SystemConfiguration)
@@ -44,7 +44,7 @@ compile() {   # OUT TEST DIRECTORY-OF-THE-KEYS [OPTION]
   nice -n 19 xcrun swiftc -j 2 -target arm64e-apple-macos26.0 -enable-bare-slash-regex -import-objc-header PianoPanel.h ${4:-} \
     "$monitor/"{MonitorCore,LoginItems}.swift \
     {PanelBoot,PianoServices,TabletUpdate,PianoReading,PianoControlCenterCore,PianoControlCenterStore,PianoPanelView,PianoSettingsParts,PianoPen,PianoSettingsPages,PianoSettingsWindow}.swift \
-    "$monitor/Onboarding/"{PianoOnboardingCore,PianoOnboardingAnimations,PianoOnboardingViews}.swift "$monitor/FaceUnlock/"{PianoFaceClient,PianoFaceView}.swift \
+    "$monitor/FaceUnlock/"{PianoFaceClient,PianoFaceView}.swift \
     "$monitor/Feedback/"{PianoLogSanitizer,PianoDiagCore,PianoLogRecorder,PianoPictureLog,PianoFeedbackClient,PianoFeedbackView}.swift "$app.objects/PianoFeedbackEndpoint.swift" \
     "$monitor/TouchLock/"{PianoTouchLockModel,PianoTouchLockView}.swift "$monitor/../piano-unlock/Plugin/PianoLockScreenPolicyCore.swift" "$3/"{PianoPatternGridView,PianoPinPadView}.swift \
     "$monitor/../piano-torch/TorchCommands.swift" "tests/$2" "$startup/"{BootFlagBridge,BootTargetProbe}.swift "${objects[@]}" "${frameworks[@]}" -o "$1"
@@ -62,7 +62,7 @@ if [ $# -gt 0 ]; then
   wait "$zh"
 fi
 nice -n 19 xcrun swiftc -j 2 -target arm64e-apple-macos26.0 -enable-bare-slash-regex \
-  PianoControlCenterCore.swift "$monitor/Onboarding/PianoOnboardingCore.swift" tests/onboarding_cc_tests.swift \
+  PianoControlCenterCore.swift tests/control_center_tests.swift \
   -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework IOKit \
-  -o "$work/onboarding_cc_tests"
-nice -n 19 "$work/onboarding_cc_tests"
+  -o "$work/control_center_tests"
+nice -n 19 "$work/control_center_tests"

@@ -2,7 +2,7 @@
 // Copyright (c) 2026, OPPO Pad Mini (OPD2515) Native macOS Port contributors. All rights reserved.
 // Copyright (c) 2026, Leo Zhang. All rights reserved.
 //
-// The capsule at the bottom of the screen and the state behind the panel, the settings window and the welcome guide
+// The capsule at the bottom of the screen and the state behind the panel, the settings window
 // (Xiaomi Pad 8 Pro, piano / SM8750). Adapted from GuangYiDing/OPPO-Pad-Mini-macOS-Release
 // tools/tablet/OPDTouchControl/OPDLiquidGlassUI.swift (BSD-2-Clause-Patent).
 
@@ -96,8 +96,8 @@ final class PianoGlassHUDController {
 
     let initContent = PianoHUDContent(
       icon: "sparkles",
-      title: "Piano Monitor",
-      subtitle: "Xiaomi Pad 8 Pro"
+      title: PianoL10n.appName,
+      subtitle: ""
     )
     let h = NSHostingView(rootView: PianoGlassHUDView(content: initContent))
     h.sizingOptions = []
@@ -149,10 +149,10 @@ final class PianoGlassHUDController {
   }
 }
 
-// MARK: - What the panel, the settings window and the guide show and do
+// MARK: - What the panel and the settings window show and do
 
 /// The panel's content: the tiles, or the choices of one of them.
-enum PianoPanelPage: Equatable { case tiles, keyboard, rate }
+enum PianoPanelPage: Equatable { case tiles, keyboard }
 
 @MainActor
 final class PianoControlCenterStore: ObservableObject {
@@ -192,7 +192,6 @@ final class PianoControlCenterStore: ObservableObject {
   @Published var autoDeepSleepOn: Bool = true
   @Published var autoBrightnessOn: Bool = true
   @Published var autoRotateOn: Bool = true
-  @Published var smoothFirstOn: Bool = false
 
   @Published var torchAvailable: Bool = false
   @Published var torchLevelMa: Int32 = 0
@@ -224,11 +223,8 @@ final class PianoControlCenterStore: ObservableObject {
   let hud = PianoGlassHUDController()
   private var notifyTokens: [Int32] = []
   private nonisolated(unsafe) var distributedObservers: [NSObjectProtocol] = []
-  private nonisolated(unsafe) var workspaceObserver: NSObjectProtocol?
   // Host tests put their own in: the real ones change the whole desktop.
-  var readSmoothFirst: () -> Bool = PianoReduceTransparencyBridge.read
-  var writeSmoothFirst: (Bool) -> Bool = PianoReduceTransparencyBridge.write
-  var openSmoothFirstSettings: () -> Void = { PianoReduceTransparencyBridge.openSettings() }
+  var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
   var readTouchMode: () -> PianoTouchMode = PianoTouchModeBridge.read
   var writeTouchMode: (PianoTouchMode) -> Void = PianoTouchModeBridge.write
   var readOskMode: () -> PianoOskLayoutMode = PianoOskModeBridge.read
@@ -257,12 +253,6 @@ final class PianoControlCenterStore: ObservableObject {
     if registerNotifications {
       registerDarwinNotifications()
       registerDistributedNotifications()
-      // System Settings, or the tile once WindowServer has taken it.
-      workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-        forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.syncSmoothFirst() }
-      }
     }
   }
 
@@ -273,7 +263,6 @@ final class PianoControlCenterStore: ObservableObject {
     for obs in distributedObservers {
       DistributedNotificationCenter.default().removeObserver(obs)
     }
-    if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
   }
 
   private func registerDarwinNotifications() {
@@ -359,14 +348,8 @@ final class PianoControlCenterStore: ObservableObject {
     oskMode = readOskMode()
     autoRotateOn = readAutoRotate()
     keepAwakeOn = keepAwake?.isOn() ?? false
-    syncSmoothFirst()
     syncRefreshRate()
     refreshUnlockStatusAsync()
-  }
-
-  func syncSmoothFirst() {
-    let next = readSmoothFirst()
-    if smoothFirstOn != next { smoothFirstOn = next }
   }
 
   func refreshUnlockStatusAsync() {
@@ -584,21 +567,6 @@ final class PianoControlCenterStore: ObservableObject {
 
   // Smoothness First: one tap turns macOS's Reduce Transparency on or off. The tile shows what macOS says a second later, so a
   // setting that did not take falls back.
-  func toggleSmoothFirst() {
-    let next = !smoothFirstOn
-    guard writeSmoothFirst(next) else {
-      onDismissPopover?()
-      openSmoothFirstSettings()
-      return
-    }
-    smoothFirstOn = next
-    onStateMutated?()
-    Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(1))
-      self?.syncSmoothFirst()
-    }
-  }
-
   /// Also without the driver: the answer then says so.
   func toggleTorch() {
     onSetTorchLevel?(torchLevelMa > 0 ? 0 : torchChoiceMa)   // the driver's answer sets torchLevelMa
@@ -620,6 +588,11 @@ final class PianoControlCenterStore: ObservableObject {
   func openSettings(_ section: PianoSettingsSection? = nil) {
     onDismissPopover?()
     onOpenSettings?(section)
+  }
+
+  func openDisplays() {
+    onDismissPopover?()
+    openURL(PianoSystemSettings.displays)
   }
 
   /// A new version, from GitHub or from the home server.

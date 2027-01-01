@@ -89,7 +89,7 @@ static NSScreen *select_screen(bool mainDisplay)
             (unsigned)pixels.width, (unsigned)pixels.height, CGDisplayIsBuiltin(display),
             verified, [driver[@"NativeFormatHorizontalPixels"] unsignedIntValue],
             [driver[@"NativeFormatVerticalPixels"] unsignedIntValue], [driver[@"builtin"] boolValue],
-            [driver[@"panel_product_name"] boolValue] && [screen.localizedName isEqual:@"Xiaomi Pad 8 Pro"]);
+            [driver[@"panel_product_name"] boolValue] && [screen.localizedName isEqual:@"Built-in Retina Display"]);
         if (rank > best) {
             best = rank;
             matches = 0;

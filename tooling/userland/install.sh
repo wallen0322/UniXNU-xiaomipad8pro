@@ -593,6 +593,11 @@ SIGNED_BUNDLES=$(staged_signed_bundles) || exit 1
 STAGED_BUNDLES=$(LC_ALL=C awk -F '\t' '!/^#/ && match($9, /\.[bB][uU][nN][dD][lL][eE]\//) {
   root=substr($9, 1, RSTART+RLENGTH-2)
   if (!seen[root]++) print root
+}
+# An app, a driver or a settings pane with a staged seal: the seal names every file, so one put back into it breaks it too.
+!/^#/ && match($9, /\/Contents\/_CodeSignature\/CodeResources$/) {
+  root=substr($9, 1, RSTART-1)
+  if (!seen[root]++) print root
 }' \
   "$MANIFEST") || exit 1
 
@@ -1521,12 +1526,30 @@ ensure_piano_dsp_dir() {
 
 ensure_piano_dsp_dir
 
+# Piano Monitor's seal. Every file of this app is in the manifest: one that is not (an earlier installer put back two pictures the
+# new version had dropped) only breaks the seal, and with it the app's restart. It goes, and the seal is read again.
+monitor_sealed() {
+  local file
+  /usr/bin/codesign --verify --strict "$R$MONITOR_APP" && return 0
+  [ "$MODE" != --check ] && in_staged_bundle "$MONITOR_APP/Contents" && safe_parents "$MONITOR_APP/Contents" || return 1
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    drop "$R$file" || return 1
+    say "$file: removed (not a file of this version)"
+  done <<EOF
+$(find "$R$MONITOR_APP" \( -type f -o -type l \) -print | awk -F '\t' -v skip="${#R}" '
+  FILENAME == ARGV[1] { ours[tolower($9)]=1; next }
+  { path=substr($0, skip+1); if (!ours[tolower(path)]) print path }' "$MANIFEST" -)
+EOF
+  /usr/bin/codesign --verify --strict "$R$MONITOR_APP"
+}
+
 first_login_queued=0
 # A rollback has handed the registrations over already (startup_restore_choices).
 if [ "$FAILED" = 0 ] && [ "$startup_direction" != rollback ] && { [ -n "$startup_new" ] || [ "$startup_pending" = 0 ]; } &&
    awk -F '\t' -v file="$FIRST_LOGIN" '$9 == file && $3 == 1 {seen=1} END {exit !seen}' "$MANIFEST"; then
   if [ "$MODE" = --check ]; then first_mode=--check; else first_mode=--queue; fi
-  if /usr/bin/codesign --verify --strict "$R/Applications/PianoMonitor.app"; then
+  if monitor_sealed; then
     if retire_stale_user_app && "$R$FIRST_LOGIN" "$first_mode" "$MANIFEST"; then
       first_login_queued=1
     else FAILED=1; fi

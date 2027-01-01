@@ -530,6 +530,11 @@ change() {      # change VERSION STAGE [LIVE_OK]: make STAGE the installed userl
     result "the programs of $1 could not be installed: $STATE/live.log"
     return 1
   fi
+  # The stage is in place, but its installer found something it could not finish: say so, or nobody learns of it.
+  if grep -q ' done: failed' "$STATE/last.txt" 2>/dev/null; then
+    log "some programs of $1 were not installed completely"
+    result "some programs of $1 were not installed completely: $STATE/live.log"
+  fi
   if [ "${3:-0}" = 1 ] && live_ready; then
     esp_rm_path "${U:?}/$1"
     esp_rm_path "$U/package.tar"

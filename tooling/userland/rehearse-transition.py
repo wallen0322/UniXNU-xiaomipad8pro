@@ -3,7 +3,7 @@
 # Copyright (c) 2026, Leo Zhang. All rights reserved.
 """Rehearse an installed-stage -> full-stage update with the real on-tablet installer on a scratch root (no tablet, no root, no launchd).
 
-  rehearse-transition.py --old STAGE --new STAGING [--rollback] [--installer INSTALL.SH] [--work DIR] [--json FILE]
+  rehearse-transition.py --old STAGE --new STAGING [--seeded] [--rollback] [--installer INSTALL.SH] [--work DIR] [--json FILE]
 
 STAGE is a copy of the installed staging directory, STAGING a `stage.py --live` output's staging directory (full-userland.py's
 DIR/live/staging). install.sh --boot installs the old stage into a scratch root (test-stage.py's Rig: a root directory, launchctl and
@@ -13,6 +13,7 @@ boots the old stage. Checks, each one a failure when it does not hold: the scrat
 install and after the rollback, and the new manifest after the update (sha256, mode, links), every row a stage dropped is gone from
 the root after the next boot, a second --live changes and restarts nothing, --check passes. Prints what launchd would have been told
 (bootout/bootstrap/kickstart per job) and which jobs the next boot has more or fewer: the review list of the update.
+--seeded: the old stage's files are on the root before its first install, as on a tablet whose Data volume the installer made.
 What it cannot show: a real launchd, an Aqua login (the jobs that move into PianoMonitor.app are registered by piano-first-login), the
 trust cache. Exit 0 = all checks hold.
 """
@@ -101,13 +102,26 @@ def move(rig, source, target, installer, what):
     return problems, calls, dropped
 
 
-def rehearse(old, new, work, installer=None, rollback=False):
+def seed(rig, stage):
+    """STAGE's files where its manifest puts them, with no receipt: what a Data volume the installer made starts with."""
+    for dest, c in manifest(stage).items():
+        path, data = rig.root(dest), (stage / c[7]).read_bytes()
+        if c[1] == 'link':
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(data.decode().strip())
+        else:
+            ts.write(path, data, int(c[3], 8))
+
+
+def rehearse(old, new, work, installer=None, rollback=False, seeded=False):
     problems = []
     rig = ts.Rig(work, '/bin/sh')
     point = '/System/Volumes/Preboot/Cryptexes/App/System/Library'
     ts.write(work / 'bin/mount', f'#!/bin/sh\necho "{stage_module.GPU_APP_LIBRARY} on {point} (bindfs, local, read-only, union)"\n', 0o755)
     shutil.rmtree(work / 'stage')
     shutil.copytree(old, work / 'stage')
+    if seeded:
+        seed(rig, old)
     code, out = rig.run('--boot')
     if code:
         problems.append(f'the old stage does not install on the scratch root (rc {code}): {out[-300:]}')
@@ -133,13 +147,14 @@ def main():
     p.add_argument('--installer', type=Path,
                    help='installer used on the target stage, for rolling back across a receipt-format change')
     p.add_argument('--rollback', action='store_true', help='then roll back with the new stage\'s installer, and boot the old stage')
+    p.add_argument('--seeded', action='store_true', help='the old stage\'s files are on the root before its first install')
     p.add_argument('--work', type=Path)
     p.add_argument('--json', type=Path)
     a = p.parse_args()
     with tempfile.TemporaryDirectory(prefix='transition-') as tmp:
         work = a.work or Path(tmp)
         work.mkdir(parents=True, exist_ok=True)
-        result = rehearse(a.old.resolve(), a.new.resolve(), work, a.installer.resolve() if a.installer else None, a.rollback)
+        result = rehearse(a.old.resolve(), a.new.resolve(), work, a.installer.resolve() if a.installer else None, a.rollback, a.seeded)
     print(f'old stage {result["old_rows"]} rows -> new stage {result["new_rows"]} rows; {len(result["dropped_rows"])} dropped, '
           f'{len(result["launchd_calls"])} launchd calls, {result["still_loaded"]} jobs stay loaded')
     for title, key in (('dropped rows', 'dropped_rows'), ('launchd calls', 'launchd_calls'), ('jobs the next boot no longer has', 'unloaded'), ('new jobs of the next boot', 'newly_loaded')):

@@ -739,6 +739,48 @@ def stale_user_app_tests(tmp):
               f'{tag}: moving the receipt backup back restores the original copy')
 
 
+def dropped_app_file_tests(tmp):
+    """A version that ships a sealed app without a file the one before had: the file goes, also when the first install had found it in
+    place (the 1.3.7 seed's two pictures came back into 0.0.1's Piano Monitor and broke its seal, 2027-01-02). A tablet that has such a
+    file already loses it with the next install."""
+    print('2a. a file dropped from a sealed app')
+    app, picture = '/Applications/PianoMonitor.app', 'Contents/Resources/old-picture.png'
+    exe = build_c(tmp / 'build', 'monitor', 'int main(void) { return 0; }\n').read_bytes()
+    worker = '/usr/local/libexec/piano-first-login'
+
+    def version(name, extra):
+        source = tmp / name / 'PianoMonitor.app'
+        for path, data in {'Contents/Info.plist': (D / 'tooling/native/piano-monitor-app/Info-app.plist').read_bytes(),
+                           'Contents/MacOS/PianoMonitor': exe, 'Contents/Resources/VERSION': name.encode(), **extra}.items():
+            write(source / path, data, 0o755 if '/MacOS/' in path else 0o644)
+        sh(['codesign', '--force', '--sign', '-', str(source)], timeout=60, check=True)
+        return {str(f.relative_to(source)): f.read_bytes() for f in sorted(source.rglob('*')) if f.is_file()}
+    old, new = version('old', {picture: b'a picture'}), version('new', {})
+    units = {n: [('piano-monitor-app', True, [(f'{app}/{p}', '0755' if '/MacOS/' in p else '0644', data) for p, data in files.items()]),
+                 ('piano-first-login', True, [(worker, '0755', (HERE / 'login-items/piano-first-login.sh').read_bytes())])]
+             for n, files in (('old', old), ('new', new))}
+    for shell in SHELLS:
+        tag = Path(shell).name
+        rig = Rig(tmp / tag, shell)
+        for path, data in old.items():   # the Data volume comes with the old version's files
+            write(rig.root(f'{app}/{path}'), data, 0o755 if '/MacOS/' in path else 0o644)
+        sealed = lambda: sh(['codesign', '--verify', '--strict', str(rig.root(app))], timeout=60, capture_output=True).returncode == 0
+        rig.files(units['old'])
+        code, out = rig.run('--live')
+        check(code == 0 and sealed() and rig.root(f'/private/var/db/piano-userland/prev{app}/{picture}').is_file(),
+              f'{tag}: the old version adopts the files it finds' + (f'\n{out}' if code else ''))
+        rig.files(units['new'])
+        code, out = rig.run('--live')
+        check(code == 0 and sealed() and not rig.root(f'{app}/{picture}').exists() and 'the file it had replaced is back' not in out,
+              f'{tag}: the new version drops its file for good and the seal holds' + (f'\n{out}' if code else ''))
+        write(rig.root(f'{app}/{picture}'), b'a picture')
+        code, out = rig.run('--check')
+        check(code != 0 and rig.root(f'{app}/{picture}').is_file(), f'{tag}: --check reports a broken seal and changes nothing')
+        code, out = rig.run('--live')
+        check(code == 0 and sealed() and not rig.root(f'{app}/{picture}').exists() and 'not a file of this version' in out,
+              f'{tag}: the next install takes out a file an earlier one had put back' + (f'\n{out}' if code else ''))
+
+
 def applications_cleanup_tests(tmp):
     print('2b. retired desktop bundle cleanup and PianoCamera.app Finder hidden flag')
     retired = (
@@ -2624,6 +2666,7 @@ def main():
         if sys.platform == 'darwin':
             bundle_seal_tests(tmp / 'bundle-seal')
             stale_user_app_tests(tmp / 'stale-user-app')
+            dropped_app_file_tests(tmp / 'dropped-app-file')
             applications_cleanup_tests(tmp / 'apps-cleanup')
         boot_quiet_install_tests(tmp / 'boot-quiet')
         pmset_tests(tmp / 'p')

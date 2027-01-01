@@ -210,6 +210,16 @@ class Round(unittest.TestCase):
         self.assertTrue(self.macos())
         self.assertEqual(self.installed(), 'stage B')
 
+    def test_programs_that_were_not_installed_completely_are_reported(self):
+        self.macos()
+        last = self.mac / 'private/var/db/piano-userland/last.txt'
+        last.parent.mkdir(parents=True, exist_ok=True)
+        last.write_text('2027-01-01T17:32:03Z\n--live done: failed (changed: piano-monitor-app)\n')
+        self.update('B')
+        self.assertTrue(self.macos())
+        self.assertEqual(self.installed(), 'stage B')
+        self.assertIn('not installed completely', self.tool('status')[1])
+
     def test_the_programs_of_a_release_the_installer_put_in_place(self):
         self.macos()
         home = self.home / '0.3.0-1a2b3c4d'

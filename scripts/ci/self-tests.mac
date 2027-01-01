@@ -30,6 +30,8 @@ tooling/camera/extension/tests/run-default-host.sh  # Apple's toolchain (xcrun, 
 tooling/camera/negotiate/run-neg-host.sh  # Apple's toolchain (xcrun, arm64 Mach-O)
 tooling/camera/tests/run-live-isp-host.sh  # Apple's toolchain (xcrun, arm64 Mach-O)
 tooling/camera/tests/run-still-host.sh  # Apple's toolchain (xcrun, arm64 Mach-O)
+tooling/fingerprint/tests/test_sudo_interrupt.py  # macOS headers and frameworks
+tooling/fingerprint/tests/test_template_listing.py  # macOS headers and frameworks
 tooling/k27/test-check-kext-imports.py  # Apple's toolchain (xcrun, arm64 Mach-O)
 tooling/k27/test-coalesce-weak.py  # Apple's toolchain (xcrun, arm64 Mach-O)
 tooling/k27/test-k27-osmemberfunctioncast.py  # Apple's toolchain (xcrun, arm64 Mach-O) and upstream clang++

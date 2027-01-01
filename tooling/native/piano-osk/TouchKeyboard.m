@@ -834,7 +834,7 @@ static Keyboard *keyboard;
 
 - (void)syncQuickPillOnScreen:(NSScreen *)screen {
     const BOOL wantPill = desktopSession && quickPillEnabled && screen != nil && !focus.away &&
-                          rise.mode != OSK_ALWAYS && focus.takesText && !rise.up && !screenIsLocked();
+                          osk_show_quick_pill(&rise) && !screenIsLocked();
     if (wantPill) [quickPill showInVisibleFrame:screen.visibleFrame];
     else [quickPill hide];
 }

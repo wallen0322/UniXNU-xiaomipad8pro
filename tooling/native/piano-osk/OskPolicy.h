@@ -279,6 +279,11 @@ static inline void osk_set_mode(OskRise *k, enum OskMode mode) {
     k->mode = mode;
 }
 
+// The restore strip belongs to the touch keyboard. A physical keyboard leaves the menu icon available.
+static inline bool osk_show_quick_pill(const OskRise *k) {
+    return k->mode == OSK_AUTO && k->text && !k->up;
+}
+
 static inline void osk_pressed(OskRise *k, bool pointer) {
     k->pointer = pointer;
     if (!pointer && k->mode == OSK_ALWAYS) k->up = true;

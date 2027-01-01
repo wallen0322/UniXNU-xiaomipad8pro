@@ -48,7 +48,8 @@ the left. At 1600 x 1068 points a letter key is 15 x 12.6 mm whole, or 10.2 x 10
   `toggle`, `restore`, `pill-on`, `pill-off`) and numeric codes (`0` = docked, `1` = split, `2` = floating, `3` = collapsed), and
   every transition keeps `com.piano.osk` preferences (`mode` = `"docked"|"split"|"floating"`, `modeCode`, `floating`, `split`,
   `collapsed`, `quickPill`) synchronized.
-- When minimized while focus remains inside an editable text field on the desktop, a draggable **Collapsed Floating Quick Pill**
+- With a physical keyboard attached, the menu icon can still open the touch keyboard. The floating editing strip stays hidden.
+- In automatic touch mode, when minimized with an editable text field focused, a draggable **Collapsed Floating Quick Pill**
   (`Undo | Copy | Paste | Show Keyboard`, rendered purely with `CALayer`s) offers one-tap editing actions and instant keyboard restore.
 - The space bar held is a trackpad for the text cursor: it sends arrow keys. A space is typed when its finger lifts or the next key
   goes down.
@@ -84,12 +85,10 @@ and no physical keyboard is, the page shows its own.
 watch-session` goes to the login window as soon as a password is asked for: a new login window session, with its own `piano-osk` and
 `PianoTouchKeyboard` and the page.
 
-**Settings.** `piano-osk` adds none of the system's input sources and removes none: Pinyin is there where the user has added it in
-System Settings, Keyboard. Up to v1.3 it turned the system's Accessibility Keyboard on when ours did not show, and could leave it on.
-It turns that switch (`com.apple.universalaccess` `virtualKeyboardOnOff`) off once for each account, root's at the login window among
-them, notes that as `systemKeyboardTurnedOff` in `com.unixnu.piano`, and never looks at it again. The user's setting for clicking by
-resting the pointer (`dwellEnabled`) stays as it is, and with Switch Control on nothing is changed. The marks of the watcher before this
-one (`osk...` in `com.unixnu.piano`) are removed at the first start. To do without the keyboard, switch the task off
+**Settings.** `piano-osk` leaves the system's input sources, Accessibility Keyboard and dwell settings as the user chose them,
+including at the login window and on the first run after an upgrade. It removes only the previous watcher's own
+`osk...` marks in `com.unixnu.piano`. If an older version left Apple's keyboard on, its switch is in System Settings →
+Accessibility → Keyboard or the login window's accessibility menu. To do without the project's keyboard, switch the task off
 ([startup-jobs.md](startup-jobs.md), "Switching a task off").
 
 **Sleep.** While the display is off, at the login window, or in the active locked session, `piano-osk` reports local user

@@ -772,6 +772,23 @@ static void testFloatingPinchFlicksAndPill(Keyboard *k, NSData *abc) {
         assert(!k.isShown && k.quickPillNow.visible);
         assert([hostCfPrefs[@PIANO_OSK_SHARED_PREF_DOMAIN][@"collapsed"] boolValue]);
 
+        // Attaching the cover hides the strip without disabling it for the next touch-only session.
+        sendMode(OSK_HARDWARE);
+        finishSlide(k);
+        assert(!k.isShown && !k.quickPillNow.visible);
+        [k toggle];
+        finishSlide(k);
+        assert(k.isShown && !k.quickPillNow.visible);
+        [k toggle];
+        finishSlide(k);
+        assert(!k.isShown && !k.quickPillNow.visible);
+        sendMode(OSK_AUTO);
+        finishSlide(k);
+        assert(k.isShown && !k.quickPillNow.visible);
+        [k userModeNotification:[NSNotification notificationWithName:@PIANO_OSK_SET_MODE_NOTIFY object:nil userInfo:@{@"mode": @"collapsed"}]];
+        finishSlide(k);
+        assert(!k.isShown && k.quickPillNow.visible);
+
         // Tap Undo (slot 0 -> Cmd+Z 0x1d), Copy (slot 1 -> Cmd+C 0x06), Paste (slot 2 -> Cmd+V 0x19).
         const uint8_t wantUsages[3] = {0x1d, 0x06, 0x19};
         for (unsigned slot = 0; slot < 3; ++slot) {

@@ -77,7 +77,6 @@ _Static_assert(OSK_HID_PAGE_GENERIC_DESKTOP == kHIDPage_GenericDesktop &&
 #define OWN_DOMAIN CFSTR("com.unixnu.piano")
 
 typedef Boolean (*UABoolGetFn)(void);
-typedef void (*UAVirtualKeyboardSetFn)(Boolean enabled, Boolean dwell, Boolean startStopAssistiveControl, Boolean startStopDwell);
 typedef int (*MKBGetDeviceLockStateFn)(CFDictionaryRef options);
 
 typedef struct {
@@ -373,32 +372,6 @@ static void startPolicy(void) {
     reconcile("startup");
 }
 
-// Until v1.3 piano-osk turned the system's Accessibility Keyboard on when PianoTouchKeyboard did not show, and could leave it on. Off
-// once for each account, with a mark; from then on that switch is the user's, and nothing here reads or writes it.
-#define SYSTEM_KEYBOARD_MARK CFSTR("systemKeyboardTurnedOff")
-static void turnSystemKeyboardOffOnce(void) {
-    if (CFPreferencesGetAppBooleanValue(SYSTEM_KEYBOARD_MARK, OWN_DOMAIN, NULL)) return;
-    if (gSwitchControlEnabled && gSwitchControlEnabled()) return;  // the same process draws both
-    void *ua = openUniversalAccess();
-    const UABoolGetFn enabled = ua ? (UABoolGetFn)dlsym(ua, "UAVirtualKeyboardIsEnabled") : NULL;
-    const UAVirtualKeyboardSetFn set = ua ? (UAVirtualKeyboardSetFn)dlsym(ua, "UAVirtualKeyboardSetEnabled") : NULL;
-    if (!enabled || !set) return;
-    CFStringRef const domain = CFSTR("com.apple.universalaccess");
-    bool known = CFPreferencesAppSynchronize(domain);
-    const bool was = enabled();
-    if (was) {
-        // Apple's function also takes the user's own choice of clicking by resting the pointer: it gets the value that is there. The other
-        // two stop Assistive Control for the two.
-        set(false, CFPreferencesGetAppBooleanValue(CFSTR("dwellEnabled"), domain, NULL), true, true);
-        known = CFPreferencesAppSynchronize(domain);
-    }
-    const bool off = known && !enabled();
-    note("the system's keyboard, once: enabled=%d, %s", was, off ? "off" : "not off, again at the next start");
-    if (!off) return;
-    CFPreferencesSetAppValue(SYSTEM_KEYBOARD_MARK, kCFBooleanTrue, OWN_DOMAIN);
-    CFPreferencesAppSynchronize(OWN_DOMAIN);
-}
-
 // Held for good: the state of a notification is gone with its last listener.
 static void openNotifications(void) {
     char name[64];
@@ -411,7 +384,8 @@ static void openNotifications(void) {
     });
 }
 
-// The marks and settings of piano-osk-watch, the program before this one, and of its setup script: nothing reads them any more.
+// Retire only the old watcher's own marks. They cannot tell whether a user chose
+// the system Accessibility Keyboard. Preserve that choice even on first launch.
 static void removeOldMarks(void) {
     CFStringRef const old[] = {
         CFSTR("oskSessionProvisioned"), CFSTR("oskLoginWindowProvisioned"), CFSTR("oskLoginWindowUnavailable"), CFSTR("oskPinyinProvisioned"),
@@ -1005,7 +979,6 @@ int main(int argc, char **argv) {
         note("started (session=%s cover=%s ext=%u locked=%d)", atLoginWindow() ? "loginwindow" : "aqua",
              !gCoverKnown ? "unknown" : gCoverAttached ? "attached" : "away", gExternalCount, gLocked);
         startPolicy();
-        turnSystemKeyboardOffOnce();
         // The distributed center delivers on the main run loop, which also drains the main queue.
         CFRunLoopRun();
     }

@@ -93,6 +93,29 @@ static void testRules() {
     }
 }
 
+static void testQuickPill() {
+    OskRise k = {};
+    osk_set_mode(&k, OSK_AUTO);
+    assert(!osk_show_quick_pill(&k));
+    osk_focused(&k, true);
+    assert(k.up && !osk_show_quick_pill(&k));
+    k.up = false;
+    assert(osk_show_quick_pill(&k));
+    osk_set_mode(&k, OSK_HARDWARE);
+    assert(!k.up && !osk_show_quick_pill(&k));
+    osk_set_mode(&k, OSK_MANUAL);
+    assert(!osk_show_quick_pill(&k));
+    osk_set_mode(&k, OSK_ALWAYS);
+    k.up = false;
+    assert(!osk_show_quick_pill(&k));
+    osk_set_mode(&k, OSK_AUTO);
+    assert(k.up && !osk_show_quick_pill(&k));
+    k.up = false;
+    assert(osk_show_quick_pill(&k));
+    osk_focused(&k, false);
+    assert(!osk_show_quick_pill(&k));
+}
+
 static void testRise() {
     OskRise k = {};
     // By the icon alone beside a real keyboard: neither the focus nor a finger does anything.
@@ -328,6 +351,7 @@ int main() {
     testDeviceClassification();
     testRules();
     testRise();
+    testQuickPill();
     testFocus();
     testPenFocus();
     std::puts("osk policy PASS");

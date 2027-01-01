@@ -35,7 +35,6 @@ static struct {
     __unsafe_unretained NSString *name;
     uid_t uid;
     bool locked, switchControl, cover, probing;
-    int switchReads, switchWrites, refuses, badSyncs;  // of the system keyboard's switch; so many writes do nothing, so many synchronizations fail
     bool denyScreen, denyActivity, denyWakeHid, denyListenAccess;
     bool displayOff, noDisplayService, cgDisplayAsleep, unsealed;
     int screenOpens, screenCloses, wakeOpens, wakeCloses, openWakeDevices, declarations, releases;
@@ -57,7 +56,7 @@ static const io_service_t kCover = 1, kDisplay = 2, kRootDomain = 3;
 
 static NSString *at(CFStringRef key, CFStringRef domain) { return [NSString stringWithFormat:@"%@|%@", domain, key]; }
 static CFPropertyListRef copyValue(CFStringRef key, CFStringRef domain) { return CFBridgingRetain(prefs[at(key, domain)]); }
-static Boolean boolValue(CFStringRef key, CFStringRef domain, Boolean *valid) {
+__unused static Boolean boolValue(CFStringRef key, CFStringRef domain, Boolean *valid) {
     if (valid) *valid = prefs[at(key, domain)] != nil;
     return [prefs[at(key, domain)] boolValue];
 }
@@ -66,35 +65,19 @@ static void setValue(CFStringRef key, CFPropertyListRef value, CFStringRef domai
     [writes addObject:at(key, domain)];
 }
 static Boolean synchronize(CFStringRef domain) {
-    if (![(__bridge NSString *)domain isEqual:@"com.apple.universalaccess"] || !world.badSyncs) return true;
-    --world.badSyncs;
-    return false;
+    assert([(__bridge NSString *)domain isEqual:@"com.unixnu.piano"]);
+    return true;
 }
 
 static bool systemKeyboard(void) { return [prefs[@UA "virtualKeyboardOnOff"] boolValue]; }
-static Boolean uaIsEnabled(void) { ++world.switchReads; return systemKeyboard(); }
 static Boolean uaSwitchControl(void) { return world.switchControl; }
 static int mkbDeviceLockState(CFDictionaryRef options) {
     (void)options;
     return world.unsealed ? 0 : 1;
 }
-// What Apple's function does with its arguments (W-243; the sister port's 486cc9b0).
-static void uaSetEnabled(Boolean enabled, Boolean dwell, Boolean assistiveControl, Boolean dwellToo) {
-    assert(assistiveControl && dwellToo && !enabled);
-    ++world.switchWrites;
-    if (world.refuses) {
-        --world.refuses;
-        return;
-    }
-    setValue(CFSTR("virtualKeyboardOnOff"), enabled ? kCFBooleanTrue : kCFBooleanFalse, CFSTR("com.apple.universalaccess"));
-    const bool change = [prefs[@UA "dwellEnabled"] boolValue] != dwell;
-    if (change) setValue(CFSTR("dwellEnabled"), dwell ? kCFBooleanTrue : kCFBooleanFalse, CFSTR("com.apple.universalaccess"));
-}
 static void *openLibrary(const char *path, int mode) { (void)path, (void)mode; return &world; }
 static void *symbol(void *library, const char *name) {
     assert(library == &world);
-    if (!strcmp(name, "UAVirtualKeyboardIsEnabled")) return (void *)uaIsEnabled;
-    if (!strcmp(name, "UAVirtualKeyboardSetEnabled")) return (void *)uaSetEnabled;
     if (!strcmp(name, "MKBGetDeviceLockState")) return (void *)mkbDeviceLockState;
     assert(!strcmp(name, "UASwitchControlIsEnabled"));
     return (void *)uaSwitchControl;
@@ -471,14 +454,13 @@ static void begin(uid_t uid) {
     gRunning = true;
     syncWakeDevices();
     startPolicy();
-    turnSystemKeyboardOffOnce();
     pump(0.02);
 }
 
-// Our own marks alone, and once the switch of the system's keyboard: whatever else is written is somebody else's.
+// The only permitted writes retire the earlier watcher's own settings.
 static void onlyOurs(void) {
     for (NSString *write in writes)
-        if (![write hasPrefix:@OWN "osk"] && ![write isEqual:@MARK] && !([write isEqual:@UA "virtualKeyboardOnOff"] && world.switchWrites)) {
+        if (![write hasPrefix:@OWN "osk"]) {
             fprintf(stderr, "%s: an unrelated setting was written: %s\n", world.name.UTF8String, write.UTF8String);
             exit(1);
         }
@@ -705,7 +687,7 @@ static void testUnlockPage(void) {
         assert(!anyKeyboard());
         touchDeviceComes(0);
         timePasses(), timePasses();
-        assert(!anyKeyboard() && touchMode() == OSK_MANUAL && !world.switchWrites);
+        assert(!anyKeyboard() && touchMode() == OSK_MANUAL && !writes.count);
         setDisplayPower(false), setDisplayPower(true), lookAgain("wake");
         touchDeviceGoes(0), touchDeviceComes(0);
         assert(!anyKeyboard());
@@ -816,7 +798,7 @@ static void testDesktop(void) {
     lookAgain("wake");
     assert(touchMode() == OSK_MANUAL);
     setLocked(true);
-    assert(touchMode() == OSK_MANUAL && !world.switchWrites);
+    assert(touchMode() == OSK_MANUAL && !writes.count);
     onlyOurs();
 }
 
@@ -889,48 +871,45 @@ static void testLookAgain(void) {
     onlyOurs();
 }
 
-// What earlier versions left: their marks go at each start, the system keyboard goes off once, and then its switch is the user's.
+// An old setup marker says nothing about the user's current keyboard or dwell choice.
 static void testLeftovers(void) {
     static NSString *const old[] = {@"oskSessionProvisioned", @"oskLoginWindowProvisioned", @"oskLoginWindowUnavailable", @"oskPinyinProvisioned",
                                     @"oskAutoToggle", @"oskFloatingButton", @"oskLegacyRestart"};
-    for (int run = 0; run < 4; ++run) {
+    for (int run = 0; run < 8; ++run) {
         const uid_t uid = run & 1 ? 501 : 0;
-        const bool dwell = !(run & 2);
-        fresh([NSString stringWithFormat:@"the system keyboard left on, %s, clicking by resting %s", uid ? "desktop" : "login window", dwell ? "on" : "off"]);
-        for (size_t i = 0; i < sizeof(old) / sizeof(*old); ++i) prefs[[@OWN stringByAppendingString:old[i]]] = @YES;
+        const bool enabled = (run & 2) != 0;
+        const bool dwell = (run & 4) != 0;
+        fresh([NSString stringWithFormat:@"preserve %s keyboard %d, dwell %d", uid ? "desktop" : "login window", enabled, dwell]);
         prefs[@UA "dwellEnabled"] = @(dwell);
-        prefs[@UA "virtualKeyboardOnOff"] = @YES;
-        // Refused, and then an answer that did not come from the preferences' server: no mark, and no second try before the next start.
-        world.refuses = 1;
+        prefs[@UA "virtualKeyboardOnOff"] = @(enabled);
+        if (dwell) prefs[@MARK] = @YES;  // A previous release already ran its one-time migration.
+        NSDictionary *kept = prefs.copy;
+        for (size_t i = 0; i < sizeof(old) / sizeof(*old); ++i) prefs[[@OWN stringByAppendingString:old[i]]] = @YES;
         begin(uid);
-        assert(world.switchWrites == 1 && systemKeyboard() && !prefs[@MARK] && !later.count);
-        world.badSyncs = 2;
-        begin(uid);
-        assert(world.switchWrites == 2 && !prefs[@MARK]);
-        begin(uid);
-        assert(!systemKeyboard() && [prefs[@MARK] boolValue] && [prefs[@UA "dwellEnabled"] boolValue] == dwell);
-        for (size_t i = 0; i < sizeof(old) / sizeof(*old); ++i) assert(!prefs[[@OWN stringByAppendingString:old[i]]]);
+        assert([prefs isEqualToDictionary:kept]);
+        assert(writes.count == sizeof(old) / sizeof(*old));
         assert(touchMode() == (uid ? OSK_AUTO : OSK_ALWAYS));
         onlyOurs();
-        // The user turns it on. Neither a start nor anything that happens looks at it again.
-        prefs[@UA "virtualKeyboardOnOff"] = @YES;
-        world.switchReads = world.switchWrites = 0;
+
+        // The user changes the switch. Restart, wake and cover changes must leave it alone.
+        prefs[@UA "virtualKeyboardOnOff"] = @(!enabled);
+        kept = prefs.copy;
         [writes removeAllObjects];
         begin(uid);
         setLocked(true), setCover(true), setCover(false), lookAgain("wake"), setLocked(false);
         setDisplayPower(false), setDisplayPower(true);
-        assert(systemKeyboard() && !world.switchReads && !world.switchWrites && !writes.count);
+        assert([prefs isEqualToDictionary:kept] && !writes.count);
     }
 
-    fresh(@"an account that never had it: the mark alone");
+    fresh(@"no keyboard preference on a new account");
     begin(501);
-    assert(!world.switchWrites && [prefs[@MARK] boolValue]);
+    assert(!prefs.count && !writes.count);
 
-    fresh(@"Switch Control, whose process draws both, keeps it");
+    fresh(@"Switch Control keeps its keyboard");
     world.switchControl = true;
     prefs[@UA "virtualKeyboardOnOff"] = @YES;
     begin(501);
-    assert(systemKeyboard() && !world.switchWrites && !prefs[@MARK]);
+    assert(systemKeyboard() && !writes.count);
 }
 
 static void testDarkAndGraceLock(void) {

@@ -79,12 +79,17 @@ fault() {
   [ "${#jobs[@]}" -lt 4 ] || finish
 }
 echo 'faults put in:'
-fault 'the switch-off takes the choice of clicking by resting along' piano-osk.m 'CFPreferencesGetAppBooleanValue(CFSTR("dwellEnabled"), domain, NULL)' 'true'
-fault 'and leaves it off' piano-osk.m 'CFPreferencesGetAppBooleanValue(CFSTR("dwellEnabled"), domain, NULL)' 'false'
-fault "the system keyboard turned off again at every start" piano-osk.m 'if (CFPreferencesGetAppBooleanValue(SYSTEM_KEYBOARD_MARK, OWN_DOMAIN, NULL)) return;' ''
-fault 'a refused switch-off marked as done' piano-osk.m 'if (!off) return;' ''
-fault 'an answer that is not the server'"'"'s taken for one' piano-osk.m 'known && !enabled()' '!enabled()'
-fault "Switch Control's keyboard turned off" piano-osk.m 'if (gSwitchControlEnabled && gSwitchControlEnabled()) return;' ''
+# Inject unwanted changes into the daemon linked to the host's preference stand-ins.
+for pref in virtualKeyboardOnOff dwellEnabled; do
+  for value in True False; do
+    fault "overwrites $pref with $value" piano-osk.m 'static void removeOldMarks(void) {' \
+      "static void removeOldMarks(void) { CFPreferencesSetAppValue(CFSTR(\"$pref\"), kCFBoolean$value, CFSTR(\"com.apple.universalaccess\"));"
+  done
+done
+fault 'erases a prior migration receipt' piano-osk.m 'static void removeOldMarks(void) {' \
+  'static void removeOldMarks(void) { CFPreferencesSetAppValue(CFSTR("systemKeyboardTurnedOff"), NULL, OWN_DOMAIN);'
+fault 'requests control of the system keyboard' piano-osk.m 'static void removeOldMarks(void) {' \
+  'static void removeOldMarks(void) { (void)dlsym(openUniversalAccess(), "UAVirtualKeyboardSetEnabled");'
 fault 'a keyboard on the PIN page' OskPolicy.h '&& !now.pad' ''
 fault 'no keyboard for the system password' piano-osk.m 'unlockPage() == OSK_PAGE_PAD' 'unlockPage() != OSK_PAGE_NONE'
 fault "the page's word not looked at when it changes" piano-osk.m '(void)token;

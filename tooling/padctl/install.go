@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"time"
 
@@ -192,6 +193,10 @@ func fromMemory(c *config.Config, o options, t *tablet.Tablet, installer *image.
 	}
 	if err := t.Boot(installer.Path); err != nil {
 		return err
+	}
+	if runtime.GOOS == "windows" { // the link to the installer is for a Mac or Linux
+		fmt.Println("安装器正在启动。进了安装界面，把平板接到 Mac 上，运行 padctl push：它会先备份，再传安装文件")
+		return nil
 	}
 	return follow(c, files, o.port, installer, record, "没进安装界面：长按电源键重启，平板没有改动")
 }

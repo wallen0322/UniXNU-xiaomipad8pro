@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +69,9 @@ var errNone = errors.New("没找到平板：在安卓里打开 USB 调试，用�
 func (p Programs) Find(serial string) (*Tablet, error) {
 	for _, program := range []string{p.ADB, p.Fastboot} {
 		if _, err := exec.LookPath(program); err != nil {
+			if runtime.GOOS == "windows" {
+				return nil, fmt.Errorf("没找到 %s：把谷歌 platform-tools 的文件夹加进 PATH", program)
+			}
 			return nil, fmt.Errorf("没找到 %s：先运行 brew install --cask android-platform-tools", program)
 		}
 	}

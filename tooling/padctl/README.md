@@ -26,7 +26,19 @@
 - 安装器的内核、系统程序和字体不变。
 - 反馈按钮不再把日志发给上游，更新只看你自己的仓库。
 
-刷进平板的镜像和传过去的是同一个，安装完常驻在平板里的也是它。需要 `go`、`xz` 和 `python3`。
+刷进平板的镜像和传过去的是同一个，安装完常驻在平板里的也是它。需要 `go`、`git`、`xz` 和 `python3`。
+
+### 在 Windows 上打包
+
+内核、驱动和程序只能在 Mac 上编译（`payload/build` 要用苹果的编译工具和 SDK）。编译好以后，`padctl build` 这一步在 Windows 上也能做，改界面或安装脚本时不用回到 Mac：
+
+1. 装 Go、Git for Windows 和 Python 3.12，拉下这个仓库。
+2. 从 Mac 把 `private/install` 和 `private/payload` 两个文件夹拷到仓库的 `private/` 里。驱动或内核改了，要重新拷 `payload`。
+3. 在 `tooling\padctl` 里运行 `go build -o padctl.exe .`，再运行 `.\padctl.exe build`。
+
+同一个提交在两边打出来的安装器，文件内容相同；界面程序会随 Go 的版本不同，所以整个镜像的校验值可能不一样。做好的包要整个文件夹一起用，`installer.img` 和 `cache` 不能各拿一边的。
+
+`padctl install` 在 Windows 上能从官方 FASTBOOT 启动安装器。备份和传文件要把平板接回 Mac，运行 `padctl push`。
 
 ## 安装的过程
 

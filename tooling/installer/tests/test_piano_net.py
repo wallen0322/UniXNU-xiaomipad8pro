@@ -29,6 +29,8 @@ def load():
     spec = importlib.util.spec_from_loader('piano_net', loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
+    # The installer runs on Linux, where only the environment names a proxy. A Mac would add the one of its System Settings.
+    module.urllib.request.getproxies = module.urllib.request.getproxies_environment
     return module
 
 

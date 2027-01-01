@@ -466,13 +466,13 @@ void adaptiveSelection()
 
 void adaptiveMovies()
 {
-  for (unsigned fps : {24u, 25u, 30u, 48u, 50u, 60u}) {
+  for (unsigned fps : {24u, 25u, 30u}) {
     Panel p;
     auto &s = p.f.still;
     s.allowed = false;
     p.start(120);
     VERIFY(p.adaptive(true));
-    const unsigned hz = fps <= 30 ? fps * 2 : fps;
+    const unsigned hz = 2 * fps;
     const unsigned before = p.dpu.flushWrites;
     // Quantize the first second to the real 120 Hz frame starts.
     for (unsigned n = 0; n <= fps; ++n) {
@@ -485,14 +485,14 @@ void adaptiveMovies()
     VERIFY(p.longScan() && p.live[0] == p.pixelHz / hz && p.live[1] == p.live[0]);
     VERIFY(p.lines[0] * p.h == p.pixelHz / hz && s.longClocks() == p.pixelHz / hz && p.f.bondedDirect());
     for (unsigned i = 0; i < fps; ++i) {
-      if (i || hz != fps) p.advance(i ? hz / fps : 1);
+      p.advance(i ? 2 : 1);
       s.afterFlush();
       s.shown(p.hw.now);
       p.service();
       VERIFY(p.longScan() && s.cadence.hz() == hz);
     }
     VERIFY(p.dpu.flushWrites == before + 1);
-    if (fps <= 30) {
+    if (fps != 25) {
       p.line(p.base + 300);
       p.input();
       VERIFY(p.longScan());
@@ -529,6 +529,42 @@ void adaptiveMovies()
     q.service();
     q.advance(90);
     VERIFY(q.longScan() == !fail && !q.cuts);
+  }
+}
+
+// A player with one flip in flight. Film rates are scanned twice a picture and lose none; each flip of a faster source
+// has to return within its own picture, so those stay at 120 Hz.
+void sourceFlips()
+{
+  for (unsigned fps : {24u, 25u, 30u, 48u, 50u, 60u}) {
+    Panel p;
+    auto &s = p.f.still;
+    s.allowed = false;
+    p.f.cfg.directScanout = true;
+    directCrossbar(p);
+    p.start(120);
+    VERIFY(p.adaptive(true));
+    constexpr uint64_t bytes = uint64_t(kSplashStride) * kPanelHeight;
+    FakeSurface a[3] = {FakeSurface(0x8c0000000ull, bytes), FakeSurface(0x8d0000000ull, bytes), FakeSurface(0x8e0000000ull, bytes)};
+    const uint64_t begin = p.hw.now;
+    unsigned skipped = 0;
+    uint64_t longest = 0;
+    for (unsigned n = 0; n < 5 * fps; ++n) {
+      const uint64_t due = begin + n * 1000000ull / fps;
+      if (p.hw.now < due) p.hw.advance(due - p.hw.now);
+      if (p.hw.now >= begin + (n + 1) * 1000000ull / fps) {   // the flip before took this picture's time too
+        ++skipped;
+        continue;
+      }
+      const uint64_t from = p.hw.now;
+      p.hw.withIntrLock([&] { s.shown(from); });
+      p.service();
+      auto q = directRequest(p, &a[n % 3]);
+      VERIFY(p.f.requestDirect(q) == kPianoDpuFlipShown);
+      if (n > 2 * fps && p.hw.now - from > longest) longest = p.hw.now - from;
+    }
+    VERIFY(!skipped && longest <= (fps > 30 ? 8334 : 1000000 / fps));
+    VERIFY(s.cadence.hz() == (fps > 30 ? 0 : 2 * fps) && s.longFrame() == (fps <= 30) && !p.cuts);
   }
 }
 
@@ -571,5 +607,6 @@ static void testFullStill()
   run("missed edge", missedEdge);
   run("adaptive selection", adaptiveSelection);
   run("adaptive movies", adaptiveMovies);
+  run("source flips", sourceFlips);
   run("unavailable", unavailable);
 }

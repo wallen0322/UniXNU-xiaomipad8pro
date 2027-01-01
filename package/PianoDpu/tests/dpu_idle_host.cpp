@@ -47,8 +47,8 @@ void videoCadence()
 {
   idle::Cadence c;
   constexpr uint64_t start = uint64_t(UINT32_MAX) - 500000;
-  for (unsigned fps : {24u, 25u, 30u, 48u, 50u, 60u}) {
-    const unsigned target = fps <= 30 ? 2 * fps : fps;
+  for (unsigned fps : {24u, 25u, 30u}) {
+    const unsigned target = 2 * fps;
     c.reset();
     CHECK(!c.hz());
     // A 120 Hz compositor, then the same content on its matched panel
@@ -78,7 +78,7 @@ void videoCadence()
     CHECK(!c.hz());
   }
 
-  for (unsigned fps : {24u, 30u, 60u}) {
+  for (unsigned fps : {24u, 30u}) {
     c.reset();
     for (unsigned i = 0; i <= 10 * fps; ++i) {
       const uint64_t tick = (uint64_t(i) * 120 * 1001 + fps * 500) / (fps * 1000);
@@ -87,22 +87,22 @@ void videoCadence()
     }
   }
 
-  for (unsigned fps : {15u, 20u, 27u, 40u, 49u, 55u, 72u, 90u, 120u}) {
+  for (unsigned fps : {15u, 20u, 27u, 40u, 48u, 49u, 50u, 55u, 60u, 72u, 90u, 120u}) {
     c.reset();
     for (unsigned i = 0; i < 3 * fps; ++i) {
       c.shown(uint64_t(i) * 1000000 / fps);
       CHECK(!c.hz());
     }
   }
-  // Bursts spaced 8.33 / 25 ms average exactly 60 fps. Reject them
-  // both on a cold start and immediately after a good 60 fps lock.
+  // Bursts spaced 25 / 41.7 ms average exactly 30 fps. Reject them
+  // both on a cold start and immediately after a good 30 fps lock.
   for (bool warm : {false, true}) {
     c.reset();
     if (warm) {
-      for (unsigned i = 0; i < 60; ++i) c.shown(uint64_t(i) * 1000000 / 60);
+      for (unsigned i = 0; i < 30; ++i) c.shown(uint64_t(i) * 1000000 / 30);
     }
     for (unsigned i = 0; i <= 180; ++i) {
-      c.shown(1000000 + uint64_t(i * 2 - (i & 1)) * 1000000 / 120);
+      c.shown(1000000 + uint64_t(i * 4 - (i & 1)) * 1000000 / 120);
       if (!warm || i >= 4) CHECK(!c.hz());
     }
     c.reset();

@@ -78,7 +78,7 @@ struct Cadence {
   {
     if (count_ && (nowUs < last_ || nowUs - last_ >= kExpireUs)) reset();
   }
-  unsigned hz() const { return rate_ <= 30 ? 2 * rate_ : rate_; }
+  unsigned hz() const { return 2 * rate_; }
 
   void shown(uint64_t nowUs)
   {
@@ -87,11 +87,11 @@ struct Cadence {
     unsigned match = 0;
     for (unsigned i = 0; i < kRates && count_; ++i) {
       const unsigned fps = kFps[i];
-      // At 120 Hz, e.g. 50 fps alternates two and three ticks. Over
-      // five frames it always takes twelve ticks. Also accept even spacing
+      // At 120 Hz, 25 fps alternates four and five ticks. Over five
+      // frames it always takes 24 ticks. Also accept even spacing
       // once the panel follows the source. Check both scales so bursts
       // with the right mean cannot be mistaken for a movie.
-      const unsigned stride = fps == 48 ? 2 : (fps == 25 || fps == 50) ? 5 : 1;
+      const unsigned stride = fps == 25 ? 5 : 1;
       const uint32_t dt = ago(nowUs, 1);
       const bool bad = dt + kJitterUs < (120 / fps) * 1000000 / 120 ||
                        dt > ((120 + fps - 1) / fps) * 1000000 / 120 + kJitterUs ||
@@ -117,14 +117,17 @@ struct Cadence {
   }
 
  private:
-  static constexpr unsigned kFps[] = {24, 25, 30, 48, 50, 60};
+  // Scanned twice each. A flip in a stretched frame proves itself over two
+  // scans (Flipper::edgeProof), which is one picture here. 48, 50 and 60 fps
+  // would be scanned once and miss every second flip: they stay at 120 Hz.
+  static constexpr unsigned kFps[] = {24, 25, 30};
   static constexpr unsigned kRates = sizeof(kFps) / sizeof(kFps[0]);
-  static constexpr unsigned kHistory = 60, kJitterUs = 2500;
+  static constexpr unsigned kHistory = 30, kJitterUs = 2500;
   uint64_t last_ = 0, misses_[kRates] = {};
   uint32_t times_[kHistory] = {};
   unsigned next_ = 0, count_ = 0, rate_ = 0;
 
-  // The oldest possible sample is < 60 * 250 ms behind us. Unsigned
+  // The oldest possible sample is < 30 * 250 ms behind us. Unsigned
   // differences therefore work even across a 32-bit microsecond wrap.
   uint32_t ago(uint64_t nowUs, unsigned frames) const
   {

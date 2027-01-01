@@ -12,6 +12,17 @@
 | [yzddmr6/onepluspad-2pro-macos](https://github.com/yzddmr6/onepluspad-2pro-macos) | 一加平板 2 Pro，同为 SM8750 | 同看 `main` 和 `dev`，关注 GPU、拖窗、睡眠、NPU 和保留数据升级 | [合并光标与桌面更新](https://github.com/yzddmr6/onepluspad-2pro-macos/pull/1275) |
 | [UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng) | 小米平板 6S Pro，跨机型参考 | Touch ID、系统设置与应用授权。6S Pro 使用 FPC1020，8 Pro 使用 Goodix，需分别验证 | [NativeTouchID 发布说明](https://github.com/UniXNU/UniXNU-sheng/releases/tag/v1.1.0) |
 
+### 2027-01-01 对比后吸收了什么
+
+| 来源 | 内容 | 落点 |
+|---|---|---|
+| mccding | 从本机 `batterysecret` 提取小米充电器密钥，由模型文件现场生成指纹启动命令 | [mipps_keys.py](../tooling/charging/mipps_keys.py)、[goodix_files.py](../tooling/fingerprint/goodix_files.py)，由安装器自动完成 |
+| yzddmr6 | 逐个启动处理器核心，避免某个核心睡眠后不再醒来；只有 HE、没有 VHT 的网络不声明 VHT | [k27 0225](../patches/k27/0225-k27-the-CPUs-start-one-at-a-time.patch)、`package/PianoWifi/WifiSta.h` |
+| 已持平或更新 | 摄像头与自动对焦、120 Hz、Wi-Fi 80/160 MHz、触控空闲功耗、电池历史 | 无需移植 |
+| 暂未吸收 | 触控节奏（yzddmr6 PR 1190，未合并）、系统设置里的触控 ID 页面（UniXNU-sheng、mccding PR 18）、完整的深度睡眠路径（mccding PR 20、yzddmr6 `dev`） | 先在平板上确认 0225 的效果 |
+
+以上都还没有在小米平板 8 Pro 上实测。
+
 ### 给巡检助手的提示词
 
 > 每天北京时间 09:00 只读检查上表五个仓库。首次查最近 7 天，重要的未合并 PR 回看 30 天。之后从上次成功检查的时间继续，覆盖发布、提交、开发分支、PR、Issue、维护者回复和已开启的 Discussions。

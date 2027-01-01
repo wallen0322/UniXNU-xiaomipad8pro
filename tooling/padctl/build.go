@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -174,18 +175,18 @@ func ours(i *image.Installer, repo string, parts *payload) error {
 	} else if len(changed) > 0 {
 		fmt.Println("注意：仓库里有没提交的改动，它们会进安装包，但包里记的是上一次提交")
 	}
-	runs, err := programsOf(repo)
+	kinds, err := kindsOf(repo)
 	if err != nil {
 		return err
 	}
 	i.Remove(strings.TrimSuffix(sources, "/"))
 	put := func(from, to string) error {
-		data, err := os.ReadFile(filepath.Join(repo, from))
+		data, err := read(repo, from, kinds)
 		if err != nil {
 			return err
 		}
 		mode := uint32(0o644)
-		if runs[from] {
+		if kinds[from] == program {
 			mode = 0o755
 		}
 		switch from {
@@ -220,19 +221,35 @@ func ours(i *image.Installer, repo string, parts *payload) error {
 	return record(i, parts, list.Macos)
 }
 
-// programsOf is which files of the repository at REPO are programs. Git knows it, also on Windows, where files have no such mark.
-func programsOf(repo string) (map[string]bool, error) {
+// What git knows of a file besides its bytes, also on Windows, where files have no such marks and a link is a file with a path in it.
+const program, symlink = "100755", "120000"
+
+// kindsOf is git's mode of every file of the repository at REPO.
+func kindsOf(repo string) (map[string]string, error) {
 	out, err := output(repo, nil, "git", "ls-files", "-s", "-z")
 	if err != nil {
 		return nil, err
 	}
-	runs := map[string]bool{}
+	kinds := map[string]string{}
 	for _, line := range strings.Split(string(out), "\x00") {
-		if about, name, ok := strings.Cut(line, "\t"); ok && strings.HasPrefix(about, "100755 ") {
-			runs[name] = true
+		if about, name, ok := strings.Cut(line, "\t"); ok {
+			kinds[name] = about[:6]
 		}
 	}
-	return runs, nil
+	return kinds, nil
+}
+
+// read is what the file NAME of the repository holds, or the file it links to.
+func read(repo, name string, kinds map[string]string) ([]byte, error) {
+	data, err := os.ReadFile(filepath.Join(repo, name))
+	if err != nil || kinds[name] != symlink {
+		return data, err
+	}
+	about, err := os.Lstat(filepath.Join(repo, name))
+	if err != nil || about.Mode()&fs.ModeSymlink != 0 {
+		return data, err // it was followed
+	}
+	return os.ReadFile(filepath.Join(repo, path.Join(path.Dir(name), strings.TrimSpace(string(data)))))
 }
 
 // python is Python's name: on Windows python3 is only a link to the shop.

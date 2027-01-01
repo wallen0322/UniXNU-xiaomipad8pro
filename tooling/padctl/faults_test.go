@@ -120,7 +120,7 @@ func (p pad) run(words ...string) (string, bool) {
 	return string(out), err == nil
 }
 
-var path = regexp.MustCompile(`\S+/installer\.img`)
+var named = regexp.MustCompile(`\S+/installer\.img`)
 
 // did is what was done to the tablet since the last time, without the questions.
 func (p pad) did() []string {
@@ -129,7 +129,7 @@ func (p pad) did() []string {
 		if line == "" || strings.HasSuffix(line, " devices") || strings.Contains(line, " getvar ") || strings.Contains(line, " shell ") {
 			continue
 		}
-		done = append(done, path.ReplaceAllString(strings.Replace(line, " -s AAA", "", 1), "IMAGE"))
+		done = append(done, named.ReplaceAllString(strings.Replace(line, " -s AAA", "", 1), "IMAGE"))
 	}
 	p.put("log", "")
 	return done

@@ -106,3 +106,27 @@ func TestReplace(t *testing.T) {
 		t.Error("a folder with something else in it was replaced")
 	}
 }
+
+// A checkout on Windows has neither links nor marks of programs: git says which files are which.
+func TestReadWithoutLinks(t *testing.T) {
+	repo := t.TempDir()
+	put(t, repo, map[string]string{"a/real.h": "text", "b/link.h": "../a/real.h", "b/plain": "../a/real.h"})
+	kinds := map[string]string{"a/real.h": "100644", "b/link.h": symlink, "b/plain": "100644", "b/true.h": symlink}
+	if err := os.Symlink("../a/real.h", filepath.Join(repo, "b/true.h")); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"a/real.h": "text", "b/link.h": "text", "b/true.h": "text", "b/plain": "../a/real.h"} {
+		if data, err := read(repo, name, kinds); string(data) != want || err != nil {
+			t.Errorf("%s: %q %v", name, data, err)
+		}
+	}
+	// The repository's own: one that is a program, and every link leads to a file.
+	repo = mustAbs(t, "../..")
+	kinds, err := kindsOf(repo)
+	if err != nil {
+		t.Skip("no git here")
+	}
+	if kinds["tooling/padctl/payload/build"] != program || kinds["tooling/padctl/build.go"] != "100644" {
+		t.Error(kinds["tooling/padctl/payload/build"], kinds["tooling/padctl/build.go"])
+	}
+}

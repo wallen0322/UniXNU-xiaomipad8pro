@@ -23,8 +23,15 @@ pkgutil --expand-full "$W"/mnt/*.pkg "$W/pkg"
 hdiutil detach -quiet "$W/mnt"
 attached=0
 payload=$(find "$W/pkg" -type d -path '*Payload/Library/Developer/KDKs/*.kdk' -print -quit)
-[ -n "$payload" ] || { echo 'no KDK payload in the verified DMG' >&2; exit 1; }
-rsync -a --include='*/' --include='*.h' --include='*.modulemap' --include='*.plist' --exclude='*' \
-  "$payload/System" "$payload/usr" "$W/headers/"
+if [ -n "$payload" ]; then
+  trees=("$payload/System" "$payload/usr")
+else   # KDK 26.5: its two packages name the .kdk folder as their install location, and their payload begins inside it
+  trees=()
+  for tree in "$W"/pkg/*.pkg/Payload/System "$W"/pkg/*.pkg/Payload/usr; do
+    [ -d "$tree" ] && grep -q 'install-location="/Library/Developer/KDKs/[^/"]*\.kdk"' "${tree%/Payload/*}/PackageInfo" && trees+=("$tree")
+  done
+fi
+[ "${#trees[@]}" -gt 0 ] || { echo 'no KDK payload in the verified DMG' >&2; exit 1; }
+rsync -a --include='*/' --include='*.h' --include='*.modulemap' --include='*.plist' --exclude='*' "${trees[@]}" "$W/headers/"
 find "$W/headers" -iname '*Tightbeam*' -prune -exec rm -rf {} +
 mv "$W/headers" "$DEST"
